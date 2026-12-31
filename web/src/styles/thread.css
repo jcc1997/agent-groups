@@ -76,10 +76,12 @@
   align-self: flex-start;
   gap: 6px;
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
   margin-top: 8px;
   padding: 3px 8px 3px 5px;
   border: 1px solid var(--hair);
-  border-radius: 999px;
+  border-radius: 12px;
   background: var(--sheet-2);
   color: var(--ink-2);
   font-size: 11px;
@@ -114,7 +116,13 @@
   font-weight: 600;
 }
 .thread-summary-sep { color: var(--muted); }
-.thread-summary-text { min-width: 0; }
+.thread-summary-text {
+  flex: 0 1 auto;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
 .thread-summary-chevron { flex: 0 0 auto; color: var(--muted); }
 
 /* Right-side thread panel: fixed 380px beside the still-usable conversation. */

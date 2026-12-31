@@ -346,14 +346,14 @@ func conformanceReadPID(agentDir, rt string) int {
 func conformanceReadEnvDump(t *testing.T, path string) map[string]string {
 	t.Helper()
 	var out map[string]string
-	readJSONFile(t, path, &out)
+	eventuallyJSON(t, path, &out)
 	return out
 }
 
 func conformanceReadArgs(t *testing.T, path string) []string {
 	t.Helper()
 	var args []string
-	readJSONFile(t, path, &args)
+	eventuallyJSON(t, path, &args)
 	return args
 }
 

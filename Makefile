@@ -1,4 +1,4 @@
-.PHONY: build build-linux release node-dist web test fmt run dev dev-hub clean check lint fmt-check web-check test-web test-preview test-architecture test-helpers test-contract test-distributed test-race verify e2e
+.PHONY: build build-linux release node-dist web test fmt run dev dev-hub clean check lint fmt-check web-check test-web test-preview test-frontend verify-web test-architecture test-helpers test-contract test-distributed test-distributed-only test-race verify e2e e2e-only gate
 
 VERSION ?= 0.1.0-dev
 # Target OS/arch for the local `make build` (release builds always use
@@ -84,10 +84,15 @@ test-helpers:
 	fi
 	bash scripts/test-bootstrap-watch.sh
 	python3 scripts/test-check-job.py
+	bash scripts/test-heavy-gate.sh
+	node scripts/test-gate.mjs
 	bash scripts/test-dev-watch.sh
 	bash test/trials/run-tests.sh
 	bash scripts/test-dev-task-scripts.sh
+	bash scripts/test-dev-gc-worktrees.sh
+	bash scripts/test-dev-migrate-repo.sh
 	bash scripts/test-deploy-backup.sh
+	bash scripts/test-release-record.sh
 
 # G2 architecture boundaries + workflow/CI gate structure (non-cached).
 test-architecture:
@@ -107,29 +112,72 @@ test-contract: test-architecture
 # Distributed harness against the real binary: F1–F11 in strict mode (a SKIP
 # fails too). Single runner; do not run alongside `make e2e`.
 test-distributed: build
+	$(MAKE) test-distributed-only
+
+test-distributed-only:
 	node test/distributed/run.mjs --strict --bin ./bin/agent-groups
 
 # Race detector over Node lifecycle, all runtime packages, and the control
 # plane packages that handle delivery, concurrency and SQLite persistence.
+# Give the run headroom on loaded or slow machines (`go test`'s default 10m
+# timeout has tripped `make verify` under load); package coverage is unchanged.
 test-race:
-	go test -race ./internal/node ./internal/runtime/... ./internal/app ./internal/hub ./internal/infra/sqlite -count=1
+	go test -race ./internal/node ./internal/runtime/... ./internal/app ./internal/hub ./internal/infra/sqlite -count=1 -timeout=20m
 
 # main gate (D6 §5.2): build the real binary, then run every Playwright spec in
 # parallel shards (default 4; each shard has its own hub and Vite port).
 # Override with E2E_SHARDS=N E2E_PORT_BASE=P.
 e2e: build
+	$(MAKE) e2e-only
+
+e2e-only:
 	node test/e2e/run-shards.mjs --shards $${E2E_SHARDS:-4} --base-port $${E2E_PORT_BASE:-46400}
 
-# Full local verification ladder for a candidate SHA (G3): sequential and
-# fail-fast, since the distributed harness and E2E both assume a single runner
-# (shared ports/temp state). Prerequisites: docs/engineering/ci.md.
+# Unified frontend verification entry (issue #68 T2): one shared `make build`
+# (web/dist + bin/agent-groups), then typecheck + Vitest + Playwright with a
+# single log directory and summary (`.dev/test-frontend/<ts>/summary.md`).
+#   make test-frontend                               # full: build + Vitest + Playwright
+#   make test-frontend SMALL=1 CHANGED="web/src/..." # changed-paths quick set
+#   make test-frontend LIST=1                        # print the plan only
+#   make test-frontend ONLY=e2e SKIP_BUILD=1         # reuse existing build artifacts
+#   make test-frontend PARALLEL=1 SHARDS=2           # Vitest + e2e concurrently
+#   make test-frontend WITH_PREVIEW=1                # also run preview toolchain suite
+# `make build` runs `vue-tsc --noEmit` via `pnpm build`, so a full run reports
+# typecheck as covered by the build; with SKIP_BUILD=1 (or a quick set without
+# e2e) the script runs `pnpm typecheck` separately.
+test-frontend:
+	node scripts/test-frontend.mjs \
+		$(if $(CHANGED),--changed "$(CHANGED)") \
+		$(if $(SMALL),--small) \
+		$(if $(SKIP_BUILD),--skip-build) \
+		$(if $(ONLY),--only "$(ONLY)") \
+		$(if $(SHARDS),--shards $(SHARDS)) \
+		$(if $(BASE_PORT),--base-port $(BASE_PORT)) \
+		$(if $(PARALLEL),--parallel) \
+		$(if $(WITH_PREVIEW),--with-preview) \
+		$(if $(LIST),--list)
+
+# Alias for the unified frontend verification entry.
+verify-web: test-frontend
+
+# Full local verification ladder for a candidate SHA (G3): independent stages
+# run in parallel (stage 1), then build the binary once and run distributed ->
+# e2e serially (stage 2); fail-fast with per-stage logs and timing in
+# .dev/evidence/verify-<sha>-<utc>/. The e2e stage goes through the unified
+# `test-frontend SKIP_BUILD=1 ONLY=e2e` entry (#68) so it reuses the build from
+# test-distributed. Prerequisites: docs/engineering/ci.md.
 verify:
-	$(MAKE) check
-	$(MAKE) test-contract
-	$(MAKE) test-race
-	$(MAKE) test-distributed
-	$(MAKE) e2e
-	@echo "VERIFY OK"
+	./scripts/verify-parallel.sh
+
+# Unified verification entry (issue #67 Phase 1, plan B): builds the check plan
+# from changed paths (`scripts/changed-checks.mjs --json`), runs every planned
+# command through the heavy-gate mutex (`scripts/heavy-gate.sh`) fail-fast, and
+# records one TSV row per check under `.dev/evidence/gates/`.
+#   make gate                  # plan + run for the current diff vs origin/main
+#   GATE_BASE=<ref> make gate  # diff against another base
+#   GATE_DRY=1 make gate       # print the plan only (no checks run)
+gate:
+	GATE_BASE="$(GATE_BASE)" GATE_DRY="$(GATE_DRY)" node scripts/gate.mjs
 
 run: build
 	./bin/agent-groups hub --data-dir ./data

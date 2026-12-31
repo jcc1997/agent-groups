@@ -51,6 +51,15 @@ func newReconcilerFixture(t *testing.T, agentStatus string) *reconcilerFixture {
 	return &reconcilerFixture{env: env, node: node, conn: conn, agentID: res.Agent.ID, ctx: ctx}
 }
 
+// enableAgentSilentAutoCancel opts into the legacy bound auto-cancel flow for
+// tests whose purpose is the cancel/token/quota/backoff behavior.
+func enableAgentSilentAutoCancel(t *testing.T, env *appEnv) {
+	t.Helper()
+	if _, _, err := env.app.UpdateSettings([]byte(`{"health":{"agentSilentAutoCancel":true}}`)); err != nil {
+		t.Fatalf("enable health.agent_silent_auto_cancel: %v", err)
+	}
+}
+
 func (f *reconcilerFixture) agent(t *testing.T) shared.Agent {
 	t.Helper()
 	ag, found, err := f.env.store.GetAgent(f.ctx, f.agentID)
@@ -505,6 +514,7 @@ func TestReconcilerAgentProjectionFallbackWake(t *testing.T) {
 
 func TestReconcilerAgentSilentCancelAndHealthEvents(t *testing.T) {
 	f := newReconcilerFixture(t, shared.AgentRunning)
+	enableAgentSilentAutoCancel(t, f.env)
 	now := time.Now().UTC()
 	// Baseline healthy turn (recent activity) => normal.
 	f.heartbeat(t, activeDigest(f.agentID))
@@ -551,6 +561,65 @@ func TestReconcilerAgentSilentCancelAndHealthEvents(t *testing.T) {
 	}
 	if got := f.agent(t).Status; got != shared.AgentRunning {
 		t.Fatalf("agent status after cancel = %q, want unchanged running", got)
+	}
+}
+
+func TestReconcilerAgentSilentDefaultWarnOnly(t *testing.T) {
+	f := newReconcilerFixture(t, shared.AgentRunning)
+	now := time.Now().UTC()
+	// Baseline healthy turn (recent activity) => normal.
+	f.heartbeat(t, activeDigest(f.agentID))
+	f.tick(t, now)
+
+	// Active turn goes silent past agentSilentWindow with default config.
+	silent := activeDigest(f.agentID)
+	silent.TurnActive = true
+	silent.TurnToken = "turn-silent-default"
+	silent.TurnRev = 4
+	silent.LastEventAt = now.Add(-agentSilentWindow - time.Minute).Format(time.RFC3339Nano)
+	f.heartbeat(t, silent)
+	before := f.env.app.bus.LastID()
+	f.tick(t, now)
+
+	if cancels := f.conn.framesOfType(nodewire.TypeAgentCancel); len(cancels) != 0 {
+		t.Fatalf("default agent_silent sent %d hub.agent.cancel frame(s), want 0", len(cancels))
+	}
+	if n := reconcilerAuditCount(t, f.env, autoRecoverAuditAction, f.agentID); n != 0 {
+		t.Fatalf("default agent_silent auto_recover audits = %d, want 0", n)
+	}
+	if n := reconcilerAuditCount(t, f.env, "agent.health_degraded", f.agentID); n != 1 {
+		t.Fatalf("default agent_silent agent.health_degraded audits = %d, want 1", n)
+	}
+	healthEv := requireBusEvent(t, f.env, before, "agent.health")
+	if healthEv["overall"] != healthInboundDown || healthEv["reason"] != reasonAgentSilent {
+		t.Fatalf("default agent_silent agent.health payload = %v", healthEv)
+	}
+	requireNoBusEvent(t, f.env, before, "agent.recovered")
+	h := f.env.app.ChannelHealthForAgent(f.agent(t), now)
+	requireHealth(t, h, "down", "ok", healthInboundDown, reasonAgentSilent)
+	if got := f.agent(t).Status; got != shared.AgentRunning {
+		t.Fatalf("agent status after default agent_silent = %q, want unchanged running", got)
+	}
+
+	// Repeated silent tick stays warn-only and does not accumulate auto_recover.
+	f.tick(t, now.Add(time.Second))
+	if cancels := f.conn.framesOfType(nodewire.TypeAgentCancel); len(cancels) != 0 {
+		t.Fatalf("repeated default agent_silent sent %d hub.agent.cancel frame(s), want 0", len(cancels))
+	}
+	if n := reconcilerAuditCount(t, f.env, autoRecoverAuditAction, f.agentID); n != 0 {
+		t.Fatalf("repeated default agent_silent auto_recover audits = %d, want 0", n)
+	}
+
+	// Fresh turn activity recovers health as before.
+	f.heartbeat(t, activeDigest(f.agentID))
+	before = f.env.app.bus.LastID()
+	f.tick(t, now.Add(2*time.Second))
+	if n := reconcilerAuditCount(t, f.env, "agent.health_recovered", f.agentID); n != 1 {
+		t.Fatalf("agent.health_recovered audits after silent turn recovers = %d, want 1", n)
+	}
+	recovered := requireBusEvent(t, f.env, before, "agent.health")
+	if recovered["overall"] != healthNormal {
+		t.Fatalf("agent.health recovered payload = %v", recovered)
 	}
 }
 
@@ -784,6 +853,7 @@ func (n *tokenCancelNode) cancelsFor(agentID string) []nodewire.AgentCancel {
 func TestReconcilerAutoCancelRequiresMatchingTurnToken(t *testing.T) {
 	t.Run("old node without digest turnToken is not auto-cancelled", func(t *testing.T) {
 		f := newReconcilerFixture(t, shared.AgentRunning)
+		enableAgentSilentAutoCancel(t, f.env)
 		now := time.Now().UTC()
 		f.heartbeat(t, silentTurnDigest(f.agentID, "", now))
 		f.tick(t, now)
@@ -805,6 +875,7 @@ func TestReconcilerAutoCancelRequiresMatchingTurnToken(t *testing.T) {
 
 	t.Run("token from digest cancels matching active turn", func(t *testing.T) {
 		f := newReconcilerFixture(t, shared.AgentRunning)
+		enableAgentSilentAutoCancel(t, f.env)
 		now := time.Now().UTC()
 		node := installTokenCancelNode(f.env, f.node.ID, f.conn)
 		node.setCurrent(f.agentID, "turn-1")
@@ -830,6 +901,7 @@ func TestReconcilerAutoCancelRequiresMatchingTurnToken(t *testing.T) {
 
 	t.Run("stale digest token cannot cancel a newer turn", func(t *testing.T) {
 		f := newReconcilerFixture(t, shared.AgentRunning)
+		enableAgentSilentAutoCancel(t, f.env)
 		now := time.Now().UTC()
 		node := installTokenCancelNode(f.env, f.node.ID, f.conn)
 		// The digest observed silent turn-1, but turn-2 started on the node
@@ -860,6 +932,7 @@ func TestReconcilerAutoCancelRequiresMatchingTurnToken(t *testing.T) {
 
 	t.Run("projection showing a newer turn token skips cancel", func(t *testing.T) {
 		f := newReconcilerFixture(t, shared.AgentRunning)
+		enableAgentSilentAutoCancel(t, f.env)
 		now := time.Now().UTC()
 		f.heartbeat(t, silentTurnDigest(f.agentID, "turn-1", now))
 		f.env.app.broker.applySnapshot(f.node.ID, []nodewire.AgentSnapshot{{
@@ -877,6 +950,7 @@ func TestReconcilerAutoCancelRequiresMatchingTurnToken(t *testing.T) {
 
 	t.Run("projection showing an inactive turn skips cancel", func(t *testing.T) {
 		f := newReconcilerFixture(t, shared.AgentRunning)
+		enableAgentSilentAutoCancel(t, f.env)
 		now := time.Now().UTC()
 		f.heartbeat(t, silentTurnDigest(f.agentID, "turn-1", now))
 		f.env.app.broker.applySnapshot(f.node.ID, []nodewire.AgentSnapshot{{
@@ -918,6 +992,7 @@ func (g *gatedNodeConn) Send(ctx context.Context, frame nodewire.Frame) error {
 
 func TestReconcilerAsyncActionsDoNotBlockSweep(t *testing.T) {
 	f := newReconcilerFixture(t, shared.AgentRunning)
+	enableAgentSilentAutoCancel(t, f.env)
 	now := time.Now().UTC()
 	niuma, err := f.env.app.CreateNiuma(f.ctx, f.agentID, shared.WorkerCreateInput{
 		Prompt: "async worker", Runtime: shared.RuntimeFake, NodeID: f.node.ID,
@@ -1000,6 +1075,7 @@ func TestReconcilerActionTimeoutIsBoundedAndRetryable(t *testing.T) {
 	t.Cleanup(func() { reconcilerActionTimeoutCancel = oldTimeout })
 
 	f := newReconcilerFixture(t, shared.AgentRunning)
+	enableAgentSilentAutoCancel(t, f.env)
 	now := time.Now().UTC()
 	var gate atomic.Bool
 	gate.Store(true)

@@ -145,7 +145,7 @@ func TestIssueUpdatePreservesConcurrentCancelState(t *testing.T) {
 	})
 	issueID := created["id"].(string)
 	if _, toolErr := env.callTool(f.cosID, "issue_update", map[string]any{
-		"issueId": issueID, "status": shared.IssueOpen,
+		"issueId": issueID, "status": shared.IssueInProgress,
 	}); toolErr != nil {
 		t.Fatalf("open issue: %v", toolErr)
 	}
@@ -188,7 +188,7 @@ func TestIssueUpdateConcurrentBossCancelAndReopen(t *testing.T) {
 		})
 		issueID := created["id"].(string)
 		if _, toolErr := env.callTool(f.cosID, "issue_update", map[string]any{
-			"issueId": issueID, "status": shared.IssueOpen,
+			"issueId": issueID, "status": shared.IssueInProgress,
 		}); toolErr != nil {
 			t.Fatalf("open issue %d: %v", i, toolErr)
 		}
@@ -247,7 +247,7 @@ func TestIssueUpdateConcurrentBossCancelAndReopen(t *testing.T) {
 			t.Fatalf("reopen goal update race %d: %v", i, updateErr)
 		}
 		got = f.stored(t, reopenID)
-		if got.Status != shared.IssueOpen || got.AcceptanceRound != 1 || got.ClosedAt != "" || got.Goal != reopenGoal {
+		if got.Status != shared.IssueReady || got.AcceptanceRound != 1 || got.ClosedAt != "" || got.Goal != reopenGoal {
 			t.Fatalf("reopen race %d lost state: %+v", i, got)
 		}
 	}

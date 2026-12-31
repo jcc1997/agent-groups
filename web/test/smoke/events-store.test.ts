@@ -7,6 +7,9 @@ import { useCoSStore } from '../../src/stores/cos'
 import { useSitesStore } from '../../src/stores/sites'
 import { useWorkingStore } from '../../src/stores/working'
 import { useViewContextStore } from '../../src/stores/viewContext'
+import { useUiStore } from '../../src/stores/ui'
+import { useDeliveryFailuresStore } from '../../src/stores/deliveryFailures'
+import { normalizeCoSInfo } from '../../src/api/cos'
 
 /**
  * Events store on the real Pinia stores: a hand-built SSE stream goes through
@@ -302,6 +305,171 @@ describe('events store SSE handling', () => {
   })
 })
 
+
+describe('events store delivery.failed routing', () => {
+  function seedCos(agentId = 'cos-1'): void {
+    const cos = useCoSStore()
+    cos.info = normalizeCoSInfo({
+      agent: { id: agentId, name: 'CoS', role: 'cos', runtime: 'opencode', status: 'error', statusRaw: 'error' },
+      roomId: 'room-boss',
+      currentRoomId: 'room-boss',
+      config: {},
+      prompt: '',
+      skills: [],
+    })
+    cos.loaded = true
+  }
+
+  it('toasts only the CoS target and records the non-CoS target without a toast', async () => {
+    stubGlobalLoaders()
+    seedCos('cos-1')
+    const agents = useAgentsStore()
+    agents.upsert({
+      id: 'leader-1',
+      name: 'Leader One',
+      role: 'leader',
+      runtime: 'opencode',
+      status: 'error',
+      statusRaw: 'error',
+    })
+    const stream = pendingResponse()
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(stream.response)))
+    const events = useEventsStore()
+    const ui = useUiStore()
+    const deliveryFailures = useDeliveryFailuresStore()
+    events.start()
+    await flush()
+
+    stream.push(
+      frame('1', 'delivery.failed', {
+        agentId: 'cos-1',
+        roomId: 'room-boss',
+        messages: 1,
+        error: 'agent is error: provider down',
+      }),
+    )
+    stream.push(
+      frame('2', 'delivery.failed', {
+        agentId: 'leader-1',
+        roomId: 'room-1',
+        messages: 1,
+        error: 'agent is error: model unavailable',
+      }),
+    )
+    await flush()
+
+    expect(ui.toasts).toHaveLength(1)
+    expect(ui.toasts[0]).toMatchObject({
+      message: '投递失败：agent is error: provider down',
+      tone: 'error',
+    })
+    expect(deliveryFailures.failureOf('cos-1')).toBeUndefined()
+    expect(deliveryFailures.failureOf('leader-1')).toMatchObject({
+      agentId: 'leader-1',
+      agentName: 'Leader One',
+      roomId: 'room-1',
+      error: 'agent is error: model unavailable',
+    })
+    expect(typeof deliveryFailures.failureOf('leader-1')?.at).toBe('string')
+    expect(deliveryFailures.failuresInRoom('room-1')).toHaveLength(1)
+    events.stop()
+  })
+
+  it('keeps the CoS toast when the payload carries role=cos before cos.id is loaded', async () => {
+    stubGlobalLoaders()
+    const stream = pendingResponse()
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(stream.response)))
+    const events = useEventsStore()
+    const ui = useUiStore()
+    const deliveryFailures = useDeliveryFailuresStore()
+    events.start()
+    await flush()
+
+    stream.push(
+      frame('1', 'delivery.failed', {
+        agentId: 'unloaded-cos',
+        roomId: 'room-boss',
+        role: 'cos',
+        error: 'agent is stopped',
+      }),
+    )
+    await flush()
+
+    expect(ui.toasts).toHaveLength(1)
+    expect(ui.toasts[0]).toMatchObject({ message: '投递失败：agent is stopped', tone: 'error' })
+    expect(deliveryFailures.byAgent).toEqual({})
+    events.stop()
+  })
+
+  it('keeps system.notice info toasts unchanged', async () => {
+    stubGlobalLoaders()
+    const stream = pendingResponse()
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(stream.response)))
+    const events = useEventsStore()
+    const ui = useUiStore()
+    events.start()
+    await flush()
+
+    stream.push(frame('1', 'system.notice', { message: '系统维护通知' }))
+    await flush()
+
+    expect(ui.toasts).toHaveLength(1)
+    expect(ui.toasts[0]).toMatchObject({ message: '系统维护通知', tone: 'info' })
+    events.stop()
+  })
+
+  it('clears a recorded failure on a non-error agent.status or agent.working=true, not on error', async () => {
+    stubGlobalLoaders()
+    const stream = pendingResponse()
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(stream.response)))
+    const events = useEventsStore()
+    const deliveryFailures = useDeliveryFailuresStore()
+    const failure = { agentId: 'niuma-1', roomId: 'room-1', messages: 1, error: 'agent is error: boom' }
+    events.start()
+    await flush()
+
+    stream.push(frame('1', 'delivery.failed', failure))
+    await flush()
+    expect(deliveryFailures.failureOf('niuma-1')).toBeDefined()
+
+    // Still failing: an error status must not hide the failure line.
+    stream.push(frame('2', 'agent.status', { agentId: 'niuma-1', status: 'error' }))
+    await flush()
+    expect(deliveryFailures.failureOf('niuma-1')).toBeDefined()
+
+    // Non-error status clears the stale failure.
+    stream.push(frame('3', 'agent.status', { agentId: 'niuma-1', status: 'idle' }))
+    await flush()
+    expect(deliveryFailures.failureOf('niuma-1')).toBeUndefined()
+
+    stream.push(frame('4', 'delivery.failed', failure))
+    await flush()
+    expect(deliveryFailures.failureOf('niuma-1')).toBeDefined()
+
+    // Working again clears it too.
+    stream.push(frame('5', 'agent.working', { agentId: 'niuma-1', roomId: 'room-1', working: true }))
+    await flush()
+    expect(deliveryFailures.failureOf('niuma-1')).toBeUndefined()
+    events.stop()
+  })
+
+  it('clears recorded failures on reset()', async () => {
+    stubGlobalLoaders()
+    const stream = pendingResponse()
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(stream.response)))
+    const events = useEventsStore()
+    const deliveryFailures = useDeliveryFailuresStore()
+    events.start()
+    await flush()
+
+    stream.push(frame('1', 'delivery.failed', { agentId: 'niuma-1', roomId: 'room-1', error: 'boom' }))
+    await flush()
+    expect(deliveryFailures.failureOf('niuma-1')).toBeDefined()
+
+    events.reset()
+    expect(deliveryFailures.byAgent).toEqual({})
+  })
+})
 
 describe('events store ui.navigate + viewId', () => {
   it('connects with the memory viewId and sends id-less ui.navigate to page_router without touching cursor/global state', async () => {

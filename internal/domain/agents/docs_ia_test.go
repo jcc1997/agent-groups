@@ -319,24 +319,30 @@ func TestDocsIAMigratedDocsArePointersOrIndexes(t *testing.T) {
 		}
 	}
 
-	// Single-page pointers must stay short and point at the Hub knowledge base.
+	// #84 T3: these four pointer pages were deleted together with their
+	// (expired) Hub pages; the repo must not keep pointing at them.
 	for _, rel := range []string{
 		"docs/concepts.md",
 		"docs/project/strategy.md",
 		"docs/project/agent-as-user.md",
 		"docs/project/prd.md",
-		"FOUNDERS-LETTER.md",
 	} {
-		info, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel)))
-		if err != nil {
-			t.Fatalf("stat %s: %v", rel, err)
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel))); err == nil {
+			t.Errorf("%s must be deleted after the Hub page expired (#84 T3)", rel)
 		}
-		if info.Size() >= 1500 {
-			t.Errorf("%s must stay a short pointer page (< 1500 bytes), got %d bytes", rel, info.Size())
-		}
-		if body := readRepoFileForPromptTest(t, rel); !strings.Contains(body, "Hub 项目知识库") {
-			t.Errorf("%s pointer page must point at the Hub knowledge base (missing %q)", rel, "Hub 项目知识库")
-		}
+	}
+
+	// FOUNDERS-LETTER.md is still a pointer page to the Hub knowledge base.
+	const foundersLetter = "FOUNDERS-LETTER.md"
+	info, err := os.Stat(filepath.Join(root, filepath.FromSlash(foundersLetter)))
+	if err != nil {
+		t.Fatalf("stat %s: %v", foundersLetter, err)
+	}
+	if info.Size() >= 1500 {
+		t.Errorf("%s must stay a short pointer page (< 1500 bytes), got %d bytes", foundersLetter, info.Size())
+	}
+	if body := readRepoFileForPromptTest(t, foundersLetter); !strings.Contains(body, "Hub 项目知识库") {
+		t.Errorf("%s pointer page must point at the Hub knowledge base (missing %q)", foundersLetter, "Hub 项目知识库")
 	}
 
 	// Playbook stays a pointer page to the Hub authoritative source.
@@ -355,7 +361,7 @@ func TestDocsIAMigratedDocsArePointersOrIndexes(t *testing.T) {
 	// Trials evidence stays in the repo (blocked from kb_write): 14 JSON files.
 	evidenceDir := filepath.Join(root, "docs", "project", "trials", "evidence")
 	jsonCount := 0
-	err := filepath.WalkDir(evidenceDir, func(path string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(evidenceDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}

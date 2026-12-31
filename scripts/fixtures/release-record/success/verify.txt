@@ -1,0 +1,4 @@
+make check ... PR gate OK
+make test-contract ... ok
+e2e (2 shards) ... 64 tests / 64 passed
+VERIFY OK

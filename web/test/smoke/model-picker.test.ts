@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { nextTick } from 'vue'
 import { mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
@@ -136,6 +138,134 @@ describe('ModelPicker.vue', () => {
     const chip = wrapper.get('[data-testid="model-selected"]')
     expect(chip.text()).toContain('acme/custom-1')
     expect(chip.findAll('[data-testid="model-source-badge"]')).toHaveLength(0)
+  })
+
+  it('36: centres the clear × on the right of the selected chip', () => {
+    const wrapper = mount(ModelPicker, {
+      props: { options: PROBE_OPTIONS, modelValue: 'opencode-go/hy4-flash', source: 'probe' },
+    })
+    const chip = wrapper.get('[data-testid="model-selected"]')
+    const main = chip.get('.model-selected-main')
+    const clear = chip.get('[data-testid="model-clear"]')
+    // The text group wraps inside the chip; the clear button stays a direct
+    // flex child so align-items:center centres it on the full chip height.
+    expect(main.element.parentElement).toBe(chip.element)
+    expect(clear.element.parentElement).toBe(chip.element)
+    expect(main.text()).toContain('HY4 Flash')
+
+    const sfc = readFileSync(resolve(process.cwd(), 'src/components/ui/ModelPicker.vue'), 'utf8')
+    const selectedRule = sfc.slice(sfc.indexOf('.model-selected {'), sfc.indexOf('.model-selected-main {'))
+    expect(selectedRule).toContain('align-items: center;')
+    expect(sfc).toMatch(/\.model-selected-main\s*\{[^}]*flex-wrap:\s*wrap;/)
+    expect(sfc).toMatch(/\.model-selected-label\s*\{[^}]*text-overflow:\s*ellipsis;/)
+    expect(sfc).toMatch(/\.model-clear\s*\{[^}]*flex:\s*0 0 auto;/)
+  })
+})
+
+describe('ModelPicker.vue background refresh (issue #1)', () => {
+  it('keeps the typed search when the parent passes an equivalent new options array', async () => {
+    const wrapper = mount(ModelPicker, {
+      props: { options: PROBE_OPTIONS, modelValue: '', source: 'probe' },
+    })
+    const input = wrapper.get<HTMLInputElement>('[data-testid="model-search-input"]')
+    await input.setValue('hy4')
+    expect(wrapper.findAll('[data-testid="model-option"]')).toHaveLength(1)
+
+    // Parent re-fetches nodes/models: same content, brand-new array identity.
+    await wrapper.setProps({ options: PROBE_OPTIONS.map((option) => ({ ...option })) })
+    await nextTick()
+    expect(input.element.value).toBe('hy4')
+    const rows = wrapper.findAll('[data-testid="model-option"]')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]!.text()).toContain('HY4 Flash')
+  })
+
+  it('keeps the typed search when options gain a model and filters by the current query', async () => {
+    const wrapper = mount(ModelPicker, {
+      props: { options: PROBE_OPTIONS, modelValue: '', source: 'probe' },
+    })
+    const input = wrapper.get<HTMLInputElement>('[data-testid="model-search-input"]')
+    await input.setValue('hy4')
+
+    await wrapper.setProps({
+      options: [...PROBE_OPTIONS, { id: 'sonnet', label: modelLabel('sonnet') }],
+    })
+    await nextTick()
+    expect(input.element.value).toBe('hy4')
+    const rows = wrapper.findAll('[data-testid="model-option"]')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]!.text()).toContain('HY4 Flash')
+
+    // Clearing the search later reveals the refreshed full list.
+    await input.setValue('')
+    expect(wrapper.findAll('[data-testid="model-option"]')).toHaveLength(3)
+  })
+
+  it('keeps the typed search when options shrink and re-anchors an out-of-range active row', async () => {
+    const wrapper = mount(ModelPicker, {
+      props: { options: PROBE_OPTIONS, modelValue: '', source: 'probe' },
+    })
+    const input = wrapper.get<HTMLInputElement>('[data-testid="model-search-input"]')
+    await input.setValue('hy4')
+    await nextTick()
+    // default + HY4 match + custom "hy4" row; move the active row to the custom row (index 2).
+    await input.trigger('keydown', { key: 'ArrowDown' })
+    expect(input.attributes('aria-activedescendant')).toBe(
+      wrapper.get('[data-testid="model-option-custom"]').attributes('id'),
+    )
+
+    // Refreshed list no longer contains any hy4 match: rows shrink to default + custom.
+    await wrapper.setProps({ options: PROBE_OPTIONS.filter((option) => !option.id.includes('hy4')) })
+    await nextTick()
+    expect(input.element.value).toBe('hy4')
+    expect(wrapper.findAll('[role="option"]')).toHaveLength(2)
+    const activeId = input.attributes('aria-activedescendant')
+    expect(activeId).toBeTruthy()
+    const active = wrapper.get(`[id="${activeId}"]`)
+    expect(active.exists()).toBe(true)
+    expect(active.attributes('role')).toBe('option')
+  })
+
+  it('never emits update:modelValue or rewrites the selection while options refresh', async () => {
+    const wrapper = mount(ModelPicker, {
+      props: { options: PROBE_OPTIONS, modelValue: 'opencode-go/hy4-flash', source: 'probe' },
+    })
+    const input = wrapper.get<HTMLInputElement>('[data-testid="model-search-input"]')
+    await input.setValue('hy4')
+
+    await wrapper.setProps({ options: PROBE_OPTIONS.map((option) => ({ ...option })) })
+    await wrapper.setProps({
+      options: [...PROBE_OPTIONS, { id: 'sonnet', label: modelLabel('sonnet') }],
+    })
+    await wrapper.setProps({
+      options: PROBE_OPTIONS.filter((option) => option.id !== 'opencode-go/hy4-flash'),
+    })
+    await nextTick()
+
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+    expect(wrapper.props('modelValue')).toBe('opencode-go/hy4-flash')
+    expect(input.element.value).toBe('hy4')
+    // The vanished selection is still shown, falling back to the raw model id.
+    expect(wrapper.get('[data-testid="model-selected"]').text()).toContain('opencode-go/hy4-flash')
+  })
+
+  it('still resets search and active row to the default row when resetKey changes', async () => {
+    const wrapper = mount(ModelPicker, {
+      props: { options: PROBE_OPTIONS, modelValue: '', source: 'probe', resetKey: 'node-a|opencode' },
+    })
+    const input = wrapper.get<HTMLInputElement>('[data-testid="model-search-input"]')
+    await input.setValue('hy4')
+    await nextTick()
+    await input.trigger('keydown', { key: 'ArrowDown' })
+    expect(wrapper.get('[data-testid="model-option-custom"]').classes()).toContain('is-active')
+
+    await wrapper.setProps({ resetKey: 'node-b|claude' })
+    await nextTick()
+    expect(input.element.value).toBe('')
+    expect(wrapper.findAll('[data-testid="model-option"]')).toHaveLength(2)
+    expect(input.attributes('aria-activedescendant')).toBe(
+      wrapper.get('[data-testid="model-option-default"]').attributes('id'),
+    )
   })
 })
 

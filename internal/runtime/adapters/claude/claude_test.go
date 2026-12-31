@@ -64,16 +64,26 @@ func waitReady(t *testing.T, harness *testutil.Harness, wantSession string) *ada
 // waitFile polls until a fixture has written its sidecar file. "ready" only
 // means the adapter spawned the CLI; a loaded machine may take longer for the
 // child process to execute its own startup code and write its dump.
+//
+// A simple create-then-write can be observed between the two steps, so an
+// os.ReadFile success with empty/partial content is not ready yet; only return
+// once the file holds parseable JSON (all callers read an args dump).
 func waitFile(t *testing.T, path string, timeout time.Duration) []byte {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
+	last := "file not readable yet"
 	for {
 		data, err := os.ReadFile(path)
 		if err == nil {
-			return data
+			if trimmed := bytes.TrimSpace(data); len(trimmed) > 0 && json.Valid(trimmed) {
+				return data
+			}
+			last = "file is empty or not complete JSON yet"
+		} else {
+			last = err.Error()
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("read %s: %v", path, err)
+			t.Fatalf("read %s: %s", path, last)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}

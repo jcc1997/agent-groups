@@ -18,7 +18,9 @@ import { matchesModelQuery, modelSourceBadge, type ModelOption, type ModelSource
  *   only;
  * - `error` + `retry` surface a failed model-list fetch while keeping the
  *   (possibly stale) candidate list + default/custom entry usable;
- * - `resetKey` (node/runtime switch) clears the search box.
+ * - `resetKey` (node/runtime switch) clears the search box; refreshing the
+ *   `options` list in place keeps the typed search and only re-anchors the
+ *   active row when it falls out of bounds.
  */
 const props = withDefaults(
   defineProps<{
@@ -100,19 +102,36 @@ function optionsHave(id: string): boolean {
 const selectedOption = computed(() => props.options.find((option) => option.id === props.modelValue))
 const selectedLabel = computed(() => selectedOption.value?.label ?? props.modelValue)
 
-// A node/runtime switch (or a refreshed option set) restarts the search.
+// A node/runtime switch restarts the search. Options refreshing in the
+// background (new array reference or new content, same resetKey) must not
+// wipe what the user is typing, so this watches `resetKey` only.
+let resettingSearch = false
 watch(
-  () => [props.resetKey, props.options] as const,
+  () => props.resetKey,
   () => {
+    resettingSearch = search.value !== ''
     search.value = ''
     activeIndex.value = 0
   },
 )
 // Typing makes the first match (or the custom row) the Enter target, so
 // searching "hy4" + Enter picks HY4 Flash instead of the pinned default row.
+// A reset key change clears the box on purpose and keeps the default row active.
 watch(search, () => {
+  if (resettingSearch) {
+    resettingSearch = false
+    return
+  }
   activeIndex.value = rows.value.length > 1 ? 1 : 0
 })
+// Background option refreshes only re-anchor the active row when the current
+// index no longer points at a rendered row (e.g. the matched models vanished).
+watch(
+  () => props.options.map((option) => option.id).join('\n'),
+  () => {
+    if (activeIndex.value >= rows.value.length) activeIndex.value = 0
+  },
+)
 // Keep the keyboard-active row inside the list when rows shrink.
 watch(
   () => rows.value.length,
@@ -220,14 +239,16 @@ function onSearchKeydown(event: KeyboardEvent): void {
     </div>
     <p v-if="props.hint" class="model-hint">{{ props.hint }}</p>
     <div v-if="props.modelValue" class="model-selected" data-testid="model-selected">
-      <span class="model-selected-label">已选 <b>{{ selectedLabel }}</b></span>
-      <span v-if="selectedLabel !== props.modelValue" class="model-selected-id">{{ props.modelValue }}</span>
-      <span
-        v-if="props.source && selectedOption"
-        class="model-badge"
-        :class="`model-badge--${props.source}`"
-        data-testid="model-source-badge"
-      >{{ modelSourceBadge(props.source) }}</span>
+      <div class="model-selected-main">
+        <span class="model-selected-label">已选 <b>{{ selectedLabel }}</b></span>
+        <span v-if="selectedLabel !== props.modelValue" class="model-selected-id">{{ props.modelValue }}</span>
+        <span
+          v-if="props.source && selectedOption"
+          class="model-badge"
+          :class="`model-badge--${props.source}`"
+          data-testid="model-source-badge"
+        >{{ modelSourceBadge(props.source) }}</span>
+      </div>
       <button type="button" class="model-clear" data-testid="model-clear" aria-label="清除已选模型" @click="select('')">×</button>
     </div>
   </div>
@@ -284,7 +305,6 @@ function onSearchKeydown(event: KeyboardEvent): void {
   display: flex;
   align-items: center;
   gap: var(--space-1-5);
-  flex-wrap: wrap;
   min-width: 0;
   font-size: 11px;
   color: var(--ink-2);
@@ -292,7 +312,23 @@ function onSearchKeydown(event: KeyboardEvent): void {
   border-radius: 8px;
   padding: var(--space-1-5) var(--space-2);
 }
+/* Feedback 219/#36: the text group wraps inside the chip, while the clear ×
+   stays its own right-hand column and is centred on the whole chip height. */
+.model-selected-main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
 .model-selected b { font-weight: 600; color: var(--ink); }
+.model-selected-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .model-selected-id {
   min-width: 0;
   overflow: hidden;
@@ -302,6 +338,19 @@ function onSearchKeydown(event: KeyboardEvent): void {
   font-family: var(--mono);
   font-size: 10px;
 }
-.model-clear { flex: 0 0 auto; margin-left: auto; border: 0; background: none; color: var(--muted); font-size: 14px; line-height: 1; cursor: pointer; padding: 0 var(--space-1); }
+.model-clear {
+  flex: 0 0 auto;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 var(--space-1);
+}
 .model-clear:hover { color: var(--red); }
 </style>

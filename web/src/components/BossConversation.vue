@@ -425,7 +425,7 @@ defineExpose({ draftHasContent })
               class="new-messages-divider"
               data-testid="new-messages-divider"
               role="separator"
-            >新消息</div>
+            ><span>新消息</span></div>
             <MessageBubble
               :id="'msg-' + entry.message.id"
               :message-id="entry.message.id"
@@ -594,12 +594,46 @@ defineExpose({ draftHasContent })
   margin-left: 0;
   margin-bottom: var(--space-1-5);
 }
+/* The floating chat drops the avatar gutter and uses one grid column. The
+   shared `.msg:not(.boss) > .ui-message__body { grid-column: 2 }` rule for
+   avatar-gutter rooms would otherwise place CoS bodies in an implicit second
+   column, pushing them right and narrowing them. */
+.cos-chat-timeline :deep(.msg > .ui-message__body) {
+  grid-column: 1;
+}
 /* Feedback 130: tighter message rhythm (18px -> 12px between messages plus a
    6px margin, ~1/3 less than before) while staying readable. */
 .cos-chat-timeline { gap: var(--space-3); }
 /* CoS and Boss messages carry no avatars in the floating chat. */
 .cos-chat-timeline :deep(.msg-avatar-wrap) { display: none; }
 .cos-chat-timeline :deep(.msg-time) { font-size: 12px; }
+/* Feedback 223/238: the unread marker is a proper divider (two lines around a
+   centered label), not bare text. */
+.new-messages-divider {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
+  color: var(--copper-ink);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: .02em;
+}
+.new-messages-divider::before,
+.new-messages-divider::after {
+  content: '';
+  flex: 1 1 auto;
+  min-width: var(--space-3);
+  height: 1px;
+  background: var(--copper);
+  opacity: .45;
+}
+.new-messages-divider > span {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
 .cos-typing {
   display: flex;
   align-items: center;
@@ -610,18 +644,25 @@ defineExpose({ draftHasContent })
 .cos-chat-msg-context {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  align-self: center;
+  gap: var(--space-1);
   margin: -4px 0 var(--space-2) 0;
-  padding: 2px var(--space-2);
+  padding: 1px var(--space-1-5);
   max-width: 100%;
   border: 1px solid var(--hair);
   border-radius: 999px;
   background: var(--sheet-2);
   color: var(--muted);
-  font-size: 10px;
-  line-height: 1.55;
+  font-size: 9.5px;
+  line-height: 1.5;
   cursor: pointer;
   text-align: left;
+}
+.cos-chat-msg-context > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .cos-chat-msg-context:hover { border-color: var(--copper); color: var(--copper-ink); }
 /* CoS page_router flip record: a small clickable line returning to beforeUrl. */

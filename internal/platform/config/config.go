@@ -20,6 +20,7 @@ type Config struct {
 	Delivery Delivery `toml:"delivery" json:"delivery"`
 	Tmp      Tmp      `toml:"tmp" json:"tmp"`
 	Autogit  Autogit  `toml:"autogit" json:"autogit"`
+	Health   Health   `toml:"health" json:"health"`
 	// Onboarding is the first-run setup completion flag (Stage 4 onboarding v2).
 	Onboarding Onboarding `toml:"onboarding" json:"onboarding"`
 	// Prompts holds global prompt-layer overrides; empty = built-in text.
@@ -81,6 +82,13 @@ type Autogit struct {
 	DebounceMs int  `toml:"debounce_ms" json:"debounceMs"`
 }
 
+// Health holds node-mode agent health safety-net settings.
+// AgentSilentAutoCancel is opt-in: by default a 15m agent_silent turn only
+// raises health warnings/audits; setting it true restores bound auto-cancel.
+type Health struct {
+	AgentSilentAutoCancel bool `toml:"agent_silent_auto_cancel" json:"agentSilentAutoCancel"`
+}
+
 // Default returns the default configuration.
 func Default() Config {
 	return Config{
@@ -95,6 +103,7 @@ func Default() Config {
 		Delivery:   Delivery{WindowMs: 1000, BatchLimit: 20, RetryMax: 3, RetryBackoffMs: 200},
 		Tmp:        Tmp{RetentionDays: 7, MaxPerAgentMB: 200},
 		Autogit:    Autogit{Enabled: true, DebounceMs: 5000},
+		Health:     Health{AgentSilentAutoCancel: false},
 		Onboarding: Onboarding{Completed: false},
 	}
 }
@@ -130,6 +139,9 @@ max_per_agent_mb = 200
 [autogit]
 enabled = true
 debounce_ms = 5000
+
+[health]
+agent_silent_auto_cancel = false
 
 [onboarding]
 completed = false

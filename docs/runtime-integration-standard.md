@@ -13,7 +13,7 @@
 3. **统一的事件与流式**
    - driver 把 runtime 的事件映射到统一帧：turn start/end、文本/流式、工具调用/结束、错误/超时、cancel 结果。
    - 支持 followup 队列；支持 steer 的 runtime 要真实 steer（见 Claude/Codex），不支持要显式标记 degraded（不能无声降级成下一轮）。
-   - 取消/超时要能杀掉或终止当前 turn，且不破坏后续 turn 的复用。
+   - 取消/stop 是终止当前 turn 的主要路径，要能杀掉或终止当前 turn，且不破坏后续 turn 的复用；回合超时是可选/显式 opt-in 路径（默认不设整回合硬上限，显式超时 30s–30m，OpenCode 默认 10m 进展重置空闲、上限 30m），触发时同样要能终止当前 turn 且不破坏后续复用。
 4. **Prompt / 上下文注入**
    - 平台组装好的 system prompt / instructions 必须注入（Claude/Codex/Pi/OpenCode 的 instructions 文件或等价方式）；skill 折叠逻辑与平台一致。
 5. **MCP 与工具**
@@ -23,14 +23,14 @@
    - per-agent workspace、HOME/XDG、config 隔离；不读用户全局 auth/config（如需凭据，显式从受控环境注入）。
    - 权限不能无脑 `--auto` 全开；至少按平台权限模式收紧、限制 workspace 外读和敏感文件（hub.log、hub-data、env token 等）。安全边界要可验证。
 7. **生命周期与故障**
-   - 单 agent 同时只跑一个 turn（队列上限明确）；超时、崩溃、重启、resume 都有路径；停止时清理进程树，无孤儿。
+   - 单 agent 同时只跑一个 turn（队列上限明确）；显式超时（可选）、崩溃、重启、resume 都有路径；停止时清理进程树，无孤儿。
 8. **模型与成本**
    - model/provider 选择明确；空 model 不得静默 fallback 到付费模型；错误要可读（quota/auth/no-route/timeout 分开记）。
    - 尽量回传 token/cost；评测 manifest 记录实际 runtime/model/effort/凭据来源（不含 key）。
 9. **接入面完整**
    - runtime enum / registry / detect / manager / Node capability / UI / docs / tests 一并接上；Node 有 CLI 才上报该 runtime。
 10. **测试与证据**
-    - fake long-lived CLI/server 单测：多轮同 session、cancel、timeout、重启、权限/隔离、MCP 配置。
+    - fake long-lived CLI/server 单测：多轮同 session、cancel、显式 timeout（可选路径）、重启、权限/隔离、MCP 配置。
     - 1 次真实 smoke：同 hub+node、2 个 turn 同 session、whoami / room_say、系统提示 marker、stop→start 恢复、事件/工具/Turn record；记录第二 turn 不冷启动的延迟。
     - 轻量接入测试即可，不拿大矩阵评测当接入测试。
 

@@ -7,7 +7,7 @@
 
 | | 产品 | 我们这个项目 |
 |---|---|---|
-| 在哪里 | 代码、内置提示词和 skill（`internal/domain/agents/`）、`docs/concepts.md`、`docs/glossary.md`、`docs/architecture.md`、`docs/collaboration.md`、`docs/runtime.md` | `docs/project/`、`.agents/skills/`、本文件 |
+| 在哪里 | 代码、内置提示词和 skill（`internal/domain/agents/`）、`docs/glossary.md`、`docs/architecture.md`、`docs/collaboration.md`、`docs/runtime.md` | `docs/project/`、`.agents/skills/`、本文件 |
 | 写给谁 | 所有用户和他们的团队 | 开发 Agent Groups 的人和 Agent |
 
 用 Hub 开发 Hub，我们叫 **Bootstrap**。它是做事的方式，不是一条单独的 Track。开工前记住三件事：
@@ -27,7 +27,7 @@
 | 完整的结果交给 Boss 验收 | `feature-acceptance` |
 | 改 UI / 写页面 | `ui` |
 
-当前计划见 [PRD](docs/project/prd.md) 第 9 部分，当前目标见 [strategy.md](docs/project/strategy.md)，术语见 [glossary.md](docs/glossary.md)，其他文档见 [docs/README.md](docs/README.md)。
+原 PRD / 阶段目标文档（`docs/project/prd.md`、`docs/project/strategy.md`）已过期删除（历史见 Hub 项目知识库 git 历史）；术语见 [glossary.md](docs/glossary.md)，其他文档见 [docs/README.md](docs/README.md)。
 
 ## 架构分层：基础设施 vs 协作指引
 
@@ -50,7 +50,7 @@ Agent Groups 分两层，写代码或写 prompt 时先分清：
 - 平台本身跟寻常软件无异；平台的用户不只是 Boss，**Agent 本身也是平台的用户**，二者同一层级、同等重要，不是「Agent 是平台的一部分」。
 - 两条验证路径都要做：① 程序化保证普通软件质量（`make check` / `test-contract` / `test-race` / `test-distributed` / `make e2e` / `make verify`）；② 静态分析 + 真实 Agent 试跑观察「平台功能合理性」（把 Agent 当用户：工具说明/schema/返回/错误 hint/默认值/skill/通知与流程是否清楚、可发现、可行动）。
 - 真实试跑 T1–T5 是首批用户测试：除通过标准外，同时记录 Agent 遇到的摩擦点（误解、报错、重试、绕路、空转、只能靠 Boss 介入等），工具报错率/重试/token/耗时也是体验指标；试跑脚本不悄悄绕过平台缺陷，试跑期间不改版本。
-- 详见 [docs/project/agent-as-user.md](docs/project/agent-as-user.md)。
+- 原共识全文（`project/agent-as-user.md`）已过期删除，历史见 Hub 项目知识库 git 历史。
 
 ## Runtime 接入标准（2026-12-17，boss 确认）
 
@@ -79,6 +79,7 @@ Agent Groups 分两层，写代码或写 prompt 时先分清：
 - `make dev`：启动 Vite + hub，固定使用 `.dev/data`（test only）。
 - `make e2e`：构建后用一次性临时数据目录跑 Playwright（默认 4 个并行 shard）。
 - `make check`：全仓 gofmt / vet / Go 单元测试 / 架构契约 / helper 自测 / 前端 typecheck / Web 单测（`cd web && pnpm test:unit`）/ preview 脚本回归。
+- `make test-frontend`：统一前端验证入口（别名 `make verify-web`）——一次 `make build` 共享产物后编排 typecheck + Vitest + Playwright，统一日志与汇总到 `.dev/test-frontend/<ts>/`；支持 `SMALL=1 CHANGED="..."` 快速集与 `LIST=1` 计划预览（详见 [docs/engineering/ci.md](docs/engineering/ci.md#make-test-frontend)）。
 - 正式使用：构建出的 binary 默认读 `~/.agent-groups`；不要用 `make dev` 对着正式目录跑。
 
 ## 仓库工作习惯

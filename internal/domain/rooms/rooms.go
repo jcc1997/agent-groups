@@ -33,9 +33,12 @@ type SayInput struct {
 // SayBatch is the room_say tool argument set after parsing.
 type SayBatch struct {
 	RoomID          string     `json:"roomId"`
+	RoomIDs         []string   `json:"roomIds,omitempty"`   // broadcast targets (#88 T1)
+	ToLeaders       bool       `json:"toLeaders,omitempty"` // broadcast to all open leader rooms (CoS only)
 	ReplyTo         string     `json:"reply_to,omitempty"`
 	ThreadRootID    string     `json:"threadRootId,omitempty"` // legacy alias of reply_to
 	Interrupt       bool       `json:"interrupt,omitempty"`
+	Announce        bool       `json:"announce,omitempty"` // notice/broadcast: skips the unread gate (#87 T1)
 	Messages        []SayInput `json:"messages"`
 	Mentions        []string   `json:"mentions,omitempty"`
 	ClientRequestID string     `json:"clientRequestId,omitempty"`
