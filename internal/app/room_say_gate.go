@@ -4,6 +4,7 @@ import (
 	"context"
 	"sort"
 	"strings"
+	"time"
 
 	"agent-groups/internal/domain/ports"
 	"agent-groups/internal/domain/rooms"
@@ -239,24 +240,81 @@ func (a *App) sayBlockingDetails(ctx context.Context, agent shared.Agent, msgs [
 
 // sayNotCaughtUpError builds the structured overlap rejection: NOT_CAUGHT_UP
 // (HTTP 409) with details.messages carrying the blocking new sentence(s).
-func (a *App) sayNotCaughtUpError(ctx context.Context, agent shared.Agent, msgs []shared.Message) *shared.Error {
+func (a *App) sayNotCaughtUpError(ctx context.Context, agent shared.Agent, msgs []shared.Message, clientRequestID string) *shared.Error {
 	roomID := ""
 	if len(msgs) > 0 {
 		roomID = msgs[0].RoomID
 	}
 	e := shared.NewError(shared.CodeNotCaughtUp, "agent has unread messages in this room").
-		WithHint(sayNotCaughtUpHint(roomID))
+		WithHint(sayNotCaughtUpHint(roomID, clientRequestID))
 	e.Details = a.sayBlockingDetails(ctx, agent, msgs)
 	return e
 }
 
-// sayNotCaughtUpHint gives two executable steps for an overlapping room_say:
-// reply to the blocking messages in details.messages directly, or see the
+// sayGateRetryTTL bounds how long a NOT_CAUGHT_UP rejection lets the same
+// clientRequestId's first retry through without re-entering the unread gate.
+const sayGateRetryTTL = 10 * time.Minute
+
+func sayGateRetryKey(agentID, roomID, clientRequestID string) string {
+	return agentID + "\x00" + roomID + "\x00" + clientRequestID
+}
+
+// rememberSayGateRetry records that clientRequestID was rejected by the unread
+// gate. The rejection already returned details.messages and marked the blockers
+// read, so the first retry with the same key must not loop on newer unread
+// messages (#87 T2).
+func (a *App) rememberSayGateRetry(agentID, roomID, clientRequestID string, now time.Time) {
+	if clientRequestID == "" {
+		return
+	}
+	a.sayGateRetryMu.Lock()
+	defer a.sayGateRetryMu.Unlock()
+	if a.sayGateRetry == nil {
+		a.sayGateRetry = map[string]time.Time{}
+	}
+	for key, expiry := range a.sayGateRetry {
+		if !now.Before(expiry) {
+			delete(a.sayGateRetry, key)
+		}
+	}
+	a.sayGateRetry[sayGateRetryKey(agentID, roomID, clientRequestID)] = now.Add(sayGateRetryTTL)
+}
+
+// consumeSayGateRetry reports whether this attempt is the remembered retry for
+// a clientRequestId rejected by the unread gate. The token is one-shot: the
+// next attempt with the same key runs the unread gate again.
+func (a *App) consumeSayGateRetry(agentID, roomID, clientRequestID string, now time.Time) bool {
+	if clientRequestID == "" {
+		return false
+	}
+	key := sayGateRetryKey(agentID, roomID, clientRequestID)
+	a.sayGateRetryMu.Lock()
+	defer a.sayGateRetryMu.Unlock()
+	expiry, ok := a.sayGateRetry[key]
+	if !ok {
+		return false
+	}
+	delete(a.sayGateRetry, key)
+	return now.Before(expiry)
+}
+
+// sayNotCaughtUpHint gives the one-step path to continue an overlapping
+// room_say: call room_say again with the same roomId/reply_to/threadRootId (and
+// the same clientRequestId, whose first retry skips the gate once), or read the
 // remaining unread messages with room_read first. It names only tools the
 // caller can run and the room it was posting to.
-func sayNotCaughtUpHint(roomID string) string {
+func sayNotCaughtUpHint(roomID, clientRequestID string) string {
+	readFirst := `call room_read first, then call room_say again`
 	if roomID != "" {
-		return `details.messages are the blocking new messages (already marked read). To reply, call room_say again with roomId "` + roomID + `" and the same reply_to/threadRootId to send the reply now; if you still have unread messages you have not seen, call room_read {"roomId":"` + roomID + `"} first (add "thread":"<rootId>" to read one thread), then call room_say again.`
+		readFirst = `call room_read {"roomId":"` + roomID + `"} first (add "thread":"<rootId>" to read one thread), then call room_say again`
 	}
-	return `details.messages are the blocking new messages (already marked read). To reply, call room_say again with the same roomId and reply_to/threadRootId to send the reply now; if you still have unread messages you have not seen, call room_read first, then call room_say again.`
+	retry := `call room_say again with the same roomId and reply_to/threadRootId`
+	if roomID != "" {
+		retry = `call room_say again with roomId "` + roomID + `" and the same reply_to/threadRootId`
+	}
+	if clientRequestID != "" {
+		retry += ` plus clientRequestId "` + clientRequestID + `" (its first retry is let through even if newer unread messages arrive)`
+		return `details.messages are the blocking new messages (already marked read). Reply in one step: ` + retry + `. If you still have unread messages you have not seen, ` + readFirst + `.`
+	}
+	return `details.messages are the blocking new messages (already marked read). Reply in one step: ` + retry + ` — the blockers are already marked read, so the retry sends directly. If you still have unread messages you have not seen, ` + readFirst + `.`
 }

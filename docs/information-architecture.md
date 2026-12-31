@@ -23,7 +23,7 @@
 | 主题 | 权威位置 | 读者 | 什么时候更新 | 另一侧指针 |
 |---|---|---|---|---|
 | 架构 | 仓库 `docs/architecture.md` | 开发、Agent | 改模块边界、数据、权限、MCP 工具时同 PR 更新 | Hub 知识库入口链接 `docs/architecture.md` |
-| 协作指引与内置 skill | 仓库 `docs/collaboration.md`（内置提示词 / skill 源文件在 `internal/domain/agents/`） | 开发、Agent | 改提示词分层、Persona、内置 skill、权限时同 PR 更新 | Hub 知识库入口链接 `docs/collaboration.md` |
+| 协作指引与内置 skill | 仓库 `docs/collaboration.md`、`docs/skills.md`（9 个内置 skill 一页式索引；内置提示词 / skill 源文件在 `internal/domain/agents/`） | 开发、Agent | 改提示词分层、Persona、内置 skill、权限时同 PR 更新 | Hub 知识库入口链接 `docs/collaboration.md` |
 | 术语（glossary） | 仓库 `docs/glossary.md`（**留仓库**） | 开发、Agent、产品 | 新增或改动平台术语 / 角色术语时同 PR 更新 | Hub 文档写「术语以仓库 `docs/glossary.md` 为准」；Hub Playbook「术语」节已引用 |
 | Runtime 与接入标准 | 仓库 `docs/runtime.md`（现状）、`docs/runtime-integration-standard.md`（接入标准） | 开发、Agent | 接入新 runtime、改常驻 driver / 能力 / 状态时同 PR 更新 | Hub 知识库入口链接两页 |
 | 检查 / 发布 / 运维 | 仓库 `docs/engineering/ci.md`（检查）、`release.md`（发布回退事故）、`runbook.md`（安装升级备份恢复凭据卸载） | 开发、Agent | 改 Makefile / CI / 发布流程 / 部署脚本时同 PR 更新 | Hub `environment.md` 链到 `docs/engineering/ci.md` / `release.md`；Hub 知识库入口列出三页 |
