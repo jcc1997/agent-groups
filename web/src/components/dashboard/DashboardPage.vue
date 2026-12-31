@@ -43,6 +43,7 @@ import { useEventsStore } from '../../stores/events'
 import { useProjectsStore } from '../../stores/projects'
 import Button from '../ui/Button.vue'
 import DashboardLineChart from './DashboardLineChart.vue'
+import EmptyState from '../ui/EmptyState.vue'
 import ErrorBanner from '../ui/ErrorBanner.vue'
 import Icon from '../ui/Icon.vue'
 import PageHeader from '../ui/PageHeader.vue'
@@ -433,11 +434,20 @@ onBeforeUnmount(() => {
       <div v-if="!loaded.leaders && !fieldErrors.leaders" class="dash-table-card">
         <Skeleton variant="row" :count="3" />
       </div>
-      <p v-else-if="loaded.leaders && !leaders.length" class="dash-empty" data-testid="dash-leaders-empty">
-        暂无 Leader
-      </p>
+      <EmptyState
+        v-else-if="loaded.leaders && !leaders.length"
+        compact
+        title="暂无 Leader"
+        description="到「房间」创建 Leader 后会在这里显示状态与运行时间。"
+        data-testid="dash-leaders-empty"
+      />
       <div v-else-if="loaded.leaders" class="dash-table-card">
-        <div class="dash-table-wrap">
+        <div
+          class="dash-table-wrap"
+          tabindex="0"
+          role="region"
+          aria-label="Leader 面板"
+        >
           <div class="dash-table" role="table" aria-label="Leader 面板">
             <div class="dash-table__row dash-table__row--head" role="row">
               <span role="columnheader">Leader</span>
@@ -456,7 +466,7 @@ onBeforeUnmount(() => {
               data-testid="dash-leader-row"
               :data-agent-id="leader.id"
             >
-              <span class="dash-cell dash-cell--name" role="cell">
+              <span class="dash-cell dash-cell--name" role="cell" :title="leader.name">
                 <span class="dash-leader-name">{{ leader.name }}</span>
               </span>
               <span class="dash-cell dash-cell--status" role="cell">
@@ -574,13 +584,13 @@ onBeforeUnmount(() => {
       <div v-if="!loaded.pending && !fieldErrors.pending" class="dash-table-card">
         <Skeleton variant="row" :count="2" />
       </div>
-      <p
+      <EmptyState
         v-else-if="loaded.pending && !pending.length"
-        class="dash-empty"
+        compact
+        title="没有待审批"
+        description="Leader 提交 Handback、Final Rollup 或 Proposal 时会出现在这里，点击即可打开。"
         data-testid="dash-pending-empty"
-      >
-        没有待审批
-      </p>
+      />
       <template v-else-if="loaded.pending">
         <p
           v-if="pendingTotalText"
@@ -602,8 +612,15 @@ onBeforeUnmount(() => {
                 <Tag :alert="item.kind === 'final_rollup'">{{ pendingKindLabel(item.kind) }}</Tag>
               </span>
               <span class="dash-pending-main">
-                <span class="dash-pending-title">{{ item.title || item.body || '待审批请求' }}</span>
-                <span v-if="pendingSummary(item)" class="dash-pending-summary">
+                <span
+                  class="dash-pending-title"
+                  :title="item.title || item.body || '待审批请求'"
+                >{{ item.title || item.body || '待审批请求' }}</span>
+                <span
+                  v-if="pendingSummary(item)"
+                  class="dash-pending-summary"
+                  :title="pendingSummary(item)"
+                >
                   {{ pendingSummary(item) }}
                 </span>
                 <span class="dash-pending-meta">
@@ -644,6 +661,8 @@ onBeforeUnmount(() => {
 .dash-page {
   display: grid;
   gap: var(--space-6);
+  max-width: var(--layout-content-max);
+  margin: 0 auto;
   min-width: 0;
 }
 .dash-head-actions {
@@ -694,7 +713,7 @@ onBeforeUnmount(() => {
 .dash-stat__value {
   font-family: var(--serif);
   font-size: var(--font-size-4xl);
-  line-height: 1.1;
+  line-height: var(--line-height-1-1);
   color: var(--ink);
 }
 .dash-stat__label {
@@ -712,6 +731,10 @@ onBeforeUnmount(() => {
 }
 .dash-table-wrap {
   overflow-x: auto;
+}
+.dash-table-wrap:focus-visible {
+  outline: 2px solid var(--copper);
+  outline-offset: -2px;
 }
 .dash-note {
   margin: 0;
@@ -788,6 +811,10 @@ onBeforeUnmount(() => {
 .dash-range__btn:hover {
   color: var(--ink);
 }
+.dash-range__btn:focus-visible {
+  outline: 2px solid var(--copper);
+  outline-offset: -2px;
+}
 .dash-range__btn.is-active {
   background: var(--ink);
   color: var(--sheet);
@@ -824,9 +851,13 @@ onBeforeUnmount(() => {
 .dash-pending-row:hover:not(:disabled) {
   background: var(--sheet-2);
 }
+.dash-pending-row:focus-visible {
+  outline: 2px solid var(--copper);
+  outline-offset: -2px;
+}
 .dash-pending-row:disabled {
   cursor: default;
-  opacity: 0.75;
+  opacity: var(--disabled-opacity);
 }
 .dash-pending-main {
   display: grid;
@@ -863,13 +894,6 @@ onBeforeUnmount(() => {
   flex: 0 0 96px;
   width: 96px;
   min-width: 0;
-}
-.dash-empty {
-  margin: 0;
-  padding: var(--space-3) var(--space-3);
-  font-size: var(--font-size-md);
-  line-height: var(--line-height-base);
-  color: var(--muted);
 }
 .dash-pending-target {
   min-width: 0;
