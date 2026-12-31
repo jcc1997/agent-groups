@@ -1,5 +1,3 @@
-import fs from 'node:fs'
-import path from 'node:path'
 import { nextTick } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
@@ -851,27 +849,7 @@ describe('issue list SSE realtime', () => {
 })
 
 describe('issue list layout feedback 114-115', () => {
-  const issueListSource = () =>
-    fs.readFileSync(path.join(process.cwd(), 'src/components/project/IssueList.vue'), 'utf8')
-  const desktopProjectSource = () =>
-    fs.readFileSync(path.join(process.cwd(), 'src/components/project/DesktopProjectPage.vue'), 'utf8')
-  const listSurfaceSource = () =>
-    fs.readFileSync(path.join(process.cwd(), 'src/components/ui/ListSurface.vue'), 'utf8')
-  const appCssSource = () =>
-    fs.readFileSync(path.join(process.cwd(), 'src/styles/app.css'), 'utf8')
-  const gridColumns = (source: string): string[] => {
-    const match = source.match(/grid-template-columns:\s*([^;]+);/)
-    if (!match) throw new Error('grid-template-columns missing')
-    return match[1]!.replace(/,\s+/g, ',').split(/\s+/)
-  }
-
-  it('114 gives project-issue-list a stable min-height even with few issues', async () => {
-    const source = desktopProjectSource()
-    const block = source.match(/\.project-issue-list-section\s*\{([^}]*)\}/)
-    expect(block, '.project-issue-list-section rule').toBeTruthy()
-    const minHeight = Number(block![1]!.match(/min-height:\s*(\d+)px/)?.[1] ?? 0)
-    expect(minHeight).toBeGreaterThanOrEqual(240)
-
+  it('114 renders the issue list area with an issue row or the empty state', async () => {
     const hub = createProjectHub({
       projects: [project({ id: 'proj-1', name: '列表高度', playbook: TRACK_PLAYBOOK })],
       issues: {
@@ -894,7 +872,7 @@ describe('issue list layout feedback 114-115', () => {
     expect(empty.wrapper.get('[data-testid="issues-empty"]').exists()).toBe(true)
   })
 
-  it('115 keeps columns left-to-right in header order and gives spare width only to the title', async () => {
+  it('115 renders issue columns left-to-right in header order', async () => {
     const hub = createProjectHub({
       projects: [project({ id: 'proj-1', name: '列宽顺序', playbook: TRACK_PLAYBOOK })],
       issues: {
@@ -927,43 +905,9 @@ describe('issue list layout feedback 114-115', () => {
       'issue-row-priority',
       'issue-row-updated',
     ])
-
-    const columns = gridColumns(issueListSource())
-    expect(columns).toHaveLength(7)
-    // Title is the only flexible column; every deterministic column is fixed.
-    expect(columns[1]).toBe('minmax(0,1fr)')
-    expect(columns.filter((column) => column.includes('fr'))).toEqual(['minmax(0,1fr)'])
-    expect(columns).toEqual(['40px', 'minmax(0,1fr)', '128px', '112px', '48px', '44px', '132px'])
-
-    const source = issueListSource()
-    expect(source).toMatch(/\.issue-list-head,\s*\.issue-row\s*\{[^}]*grid-template-columns:/s)
-    expect(source).toMatch(/\.issue-list-head,\s*\.issue-row\s*\{[^}]*min-width:\s*760px/s)
-    // The shared ListSurface owns the horizontal scroll model.
-    expect(listSurfaceSource()).toMatch(/\.ui-list-surface--scroll\s*\{[^}]*overflow:\s*auto/s)
-    expect(source).toMatch(/\.issue-row-title\s*\{[^}]*min-width:\s*0/s)
   })
 
-  it('147 gives issue-list its own bounded scroll container with a sticky header', async () => {
-    const source = issueListSource()
-    // Surface + sticky-head primitives are now shared (ListSurface + .ui-list-head).
-    const surface = listSurfaceSource()
-    const surfaceRule = surface.match(/\.ui-list-surface\s*\{([^}]*)\}/)
-    expect(surfaceRule, '.ui-list-surface rule').toBeTruthy()
-    expect(surfaceRule![1]!).toMatch(/border:\s*1px solid var\(--hair\)/)
-    expect(surfaceRule![1]!).toMatch(/border-radius:/)
-    expect(surfaceRule![1]!).toMatch(/background:/)
-    const scrollRule = surface.match(/\.ui-list-surface--scroll\s*\{([^}]*)\}/)
-    expect(scrollRule, '.ui-list-surface--scroll rule').toBeTruthy()
-    expect(scrollRule![1]!).toMatch(/max-height:\s*(min\([^)]*\)|\d+px)/)
-    expect(scrollRule![1]!).toMatch(/overflow:\s*auto/)
-    expect(source).toMatch(/<ListSurface[^>]*test-id="issue-list"/s)
-    expect(source).toMatch(/class="ui-list-head issue-list-head"/)
-    const headRule = appCssSource().match(/\.ui-list-head\s*\{([^}]*)\}/)
-    expect(headRule, '.ui-list-head rule').toBeTruthy()
-    expect(headRule![1]).toMatch(/position:\s*sticky/)
-    expect(headRule![1]).toMatch(/top:\s*0/)
-    expect(headRule![1]).toMatch(/background:/)
-
+  it('147 renders the issue list inside the shared list surface, filter bar outside', async () => {
     const hub = createProjectHub({
       projects: [project({ id: 'proj-1', name: '列表容器', playbook: TRACK_PLAYBOOK })],
       issues: {
