@@ -1038,6 +1038,25 @@ type IssuePendingRequest struct {
 	CreatedAt  string `json:"createdAt"`
 }
 
+// IssueRelatedDoc is one project-knowledge document linked to an issue (#73).
+// Path is a canonical relative path inside the issue's project knowledge root;
+// (issueId, path) is unique so adding the same document twice is idempotent.
+type IssueRelatedDoc struct {
+	IssueID   string `json:"issueId"`
+	Path      string `json:"path"`
+	Title     string `json:"title"`
+	AddedBy   string `json:"addedBy"`
+	AddedAt   string `json:"addedAt"`
+	SortOrder int    `json:"sortOrder"`
+	// Derived read-only projections (never persisted):
+	//   available  the referenced knowledge document exists and is readable
+	//              by the viewer
+	//   missing    the referenced document was deleted from the project
+	//              knowledge (the title is withheld: path-only stale entry)
+	Available bool `json:"available"`
+	Missing   bool `json:"missing,omitempty"`
+}
+
 // PendingHandback is the read-only lifecycle view of one undecided Handback
 // request (pending), derived from the stored request message plus the current
 // task state. AgeSeconds/Age are measured against the read time and Stale is
@@ -1582,6 +1601,10 @@ type IssueDetail struct {
 	Project  Project  `json:"project"`
 	Playbook string   `json:"playbook"`
 	Tracks   []string `json:"tracks"`
+	// RelatedDocs is the issue's linked project-knowledge document list (#73),
+	// filtered for the Boss viewer (deleted docs are flagged missing with their
+	// title withheld). Always non-nil.
+	RelatedDocs []IssueRelatedDoc `json:"relatedDocs"`
 }
 
 // IssueChange is one entry in GET /api/v1/issues/{id}/changes (newest first):

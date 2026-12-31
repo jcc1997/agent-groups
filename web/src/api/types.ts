@@ -593,6 +593,26 @@ export interface Issue {
   archivedAt?: string
 }
 
+/**
+ * #73: one project-knowledge document linked to an issue.
+ *
+ * `available`/`missing` are read-only projections from the Hub:
+ *   - available: the referenced knowledge document exists and is readable
+ *   - missing:   the referenced document was deleted (title withheld,
+ *                path-only stale entry; the UI shows 「已失效」)
+ */
+export interface IssueRelatedDoc {
+  issueId?: string
+  /** Canonical relative path inside the issue's project knowledge root. */
+  path: string
+  title: string
+  addedBy?: string
+  addedAt?: string
+  sortOrder?: number
+  available?: boolean
+  missing?: boolean
+}
+
 export interface Task {
   id: string
   issueId: string
