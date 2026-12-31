@@ -29,7 +29,7 @@ const label = computed(() => props.runtime || 'runtime 未知')
   gap: 2px;
   max-width: 100%;
   font-family: var(--mono);
-  font-size: 8.5px;
+  font-size: var(--font-size-8-5);
   letter-spacing: .02em;
   color: var(--muted);
   border: 1px solid var(--hair);

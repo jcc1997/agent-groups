@@ -716,7 +716,7 @@ onBeforeUnmount(() => {
 .dash-note {
   margin: 0;
   padding: var(--space-2) var(--space-2-5) var(--space-1);
-  font-size: 10.5px;
+  font-size: var(--font-size-10-5);
   line-height: 1.5;
   color: var(--muted);
 }
@@ -765,7 +765,7 @@ onBeforeUnmount(() => {
 }
 .dash-cell--resource {
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: var(--font-size-10-5);
   color: var(--muted);
 }
 .dash-range {
@@ -778,7 +778,7 @@ onBeforeUnmount(() => {
 .dash-range__btn {
   border: 0;
   background: none;
-  border-radius: 4px;
+  border-radius: var(--radius-4);
   padding: var(--space-1) var(--space-2-5);
   font-family: var(--mono);
   font-size: 10px;
@@ -835,7 +835,7 @@ onBeforeUnmount(() => {
   flex: 1;
 }
 .dash-pending-title {
-  font-size: 12.5px;
+  font-size: var(--font-size-12-5);
   font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -854,7 +854,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 2px var(--space-2);
   font-family: var(--mono);
-  font-size: 9.5px;
+  font-size: var(--font-size-9-5);
   color: var(--muted);
   min-width: 0;
 }

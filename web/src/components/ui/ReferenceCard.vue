@@ -183,8 +183,8 @@ async function open(): Promise<void> {
 }
 .reference-card-meta {
   font-family: var(--mono);
-  font-size: 9.5px;
-  line-height: 1.45;
+  font-size: var(--font-size-9-5);
+  line-height: var(--line-height-1-45);
   color: var(--muted);
   overflow-wrap: anywhere;
 }

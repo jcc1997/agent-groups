@@ -217,7 +217,7 @@ onBeforeUnmount(() => {
   margin: 0;
   padding: var(--space-4) var(--space-3);
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--font-size-12-5);
   text-align: center;
 }
 .issue-related-doc-picker-list {

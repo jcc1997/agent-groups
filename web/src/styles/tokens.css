@@ -36,17 +36,24 @@
     --font-size-2xl: 16px;
     --font-size-3xl: 21px;
     --font-size-4xl: 28px;
+    /* exact half-step sizes left over from the dense meta/label long tail */
+    --font-size-8-5: 8.5px; --font-size-9-5: 9.5px; --font-size-10-5: 10.5px;
+    --font-size-11-5: 11.5px; --font-size-12-5: 12.5px;
     --line-height-tight: 1.15;
     --line-height-snug: 1.4;
     --line-height-base: 1.5;
     --line-height-relaxed: 1.6;
     --line-height-loose: 1.7;
+    /* exact numeric line-heights measured on the long tail (same suffix=value rule as --space-*) */
+    --line-height-1: 1; --line-height-1-2: 1.2; --line-height-1-3: 1.3;
+    --line-height-1-45: 1.45; --line-height-1-55: 1.55; --line-height-1-65: 1.65;
     --font-weight-regular: 400;
     --font-weight-medium: 500;
     --font-weight-semibold: 600;
 
     /* radius */
     --radius-xs: 3px;
+    --radius-4: 4px;
     --radius-sm: 5px;
     --radius-md: 6px;
     --radius-lg: 8px;

@@ -12,7 +12,7 @@
   background: var(--sheet);
   color: var(--ink-2);
   font-family: var(--mono);
-  font-size: 9.5px;
+  font-size: var(--font-size-9-5);
   letter-spacing: .01em;
   white-space: nowrap;
   cursor: pointer;
@@ -21,7 +21,7 @@
 .site-trigger:hover { border-color: var(--hair-strong); background: var(--sheet-2); }
 .site-trigger .ui-icon { color: var(--copper); flex: 0 0 auto; }
 .site-trigger-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.site-trigger-caret { color: var(--muted); font-size: 11px; line-height: 1; }
+.site-trigger-caret { color: var(--muted); font-size: 11px; line-height: var(--line-height-1); }
 
 /* site popover */
 .site-backdrop {
@@ -60,7 +60,7 @@
   background: var(--copper-soft);
   border: 1px solid var(--hair);
 }
-.site-current-kicker { font-family: var(--mono); font-size: 8.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--copper-ink); }
+.site-current-kicker { font-family: var(--mono); font-size: var(--font-size-8-5); letter-spacing: .08em; text-transform: uppercase; color: var(--copper-ink); }
 .site-current-value { font-size: 10px; color: var(--ink); text-align: right; overflow-wrap: anywhere; }
 .site-list { list-style: none; margin: 0; padding: 0; }
 .site-row {
@@ -78,7 +78,7 @@
 .site-name-line { display: flex; align-items: baseline; gap: var(--space-1-5); flex-wrap: wrap; }
 .site-name-line b { font-size: 12px; font-weight: 500; }
 .site-role { font-family: var(--mono); font-size: 8px; color: var(--muted); letter-spacing: .03em; }
-.site-value { font-size: 9.5px; color: var(--muted); overflow-wrap: anywhere; }
+.site-value { font-size: var(--font-size-9-5); color: var(--muted); overflow-wrap: anywhere; }
 .site-state { font-family: var(--mono); font-size: 8px; padding: var(--space-0-5) var(--space-1-25); border: 1px solid var(--hair-strong); border-radius: 3px; color: var(--copper-ink); }
 
 /* cos row in leader list */
@@ -119,7 +119,7 @@
 .ob-cos-name-field { margin-bottom: var(--space-2-5); }
 .ob-cos-skill { display: flex; align-items: flex-start; gap: var(--space-2); flex-wrap: wrap; margin-top: var(--space-2-5); }
 .ob-skill-options { display: flex; flex-wrap: wrap; gap: var(--space-1-5) var(--space-3); flex: 1 0 100%; }
-.ob-skill-option { display: inline-flex; align-items: center; gap: var(--space-1); font-size: 10.5px; color: var(--ink-2); cursor: pointer; }
+.ob-skill-option { display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--font-size-10-5); color: var(--ink-2); cursor: pointer; }
 .ob-skill-option input { accent-color: var(--copper); }
 .ob-skill-option.disabled { opacity: .45; cursor: default; }
 .ob-cos-skill > .field-label { flex: 0 0 100%; }
@@ -130,7 +130,7 @@
 .cos-identity { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-3); border: 1px solid var(--hair); border-radius: 9px; padding: var(--space-2-75) var(--space-3); background: var(--sheet); margin-bottom: var(--space-3); }
 .cos-identity-avatar { flex: 0 0 auto; }
 .cos-identity-meta { display: flex; align-items: center; gap: var(--space-1-5); flex-wrap: wrap; min-width: 0; flex: 1; }
-.cos-identity-name { min-width: 0; font-size: 12.5px; font-weight: 600; color: var(--ink); line-height: 1.45; overflow-wrap: anywhere; }
+.cos-identity-name { min-width: 0; font-size: var(--font-size-12-5); font-weight: 600; color: var(--ink); line-height: var(--line-height-1-45); overflow-wrap: anywhere; }
 .cos-site-chip { display: inline-flex; align-items: center; gap: var(--space-1); margin-left: auto; font-size: 9px; color: var(--muted); border: 1px solid var(--hair); border-radius: 999px; padding: var(--space-0-75) var(--space-2); white-space: nowrap; }
 .cos-name-field { margin-bottom: var(--space-2-5); }
 .cos-name-row { display: flex; gap: var(--space-1-5); align-items: center; }

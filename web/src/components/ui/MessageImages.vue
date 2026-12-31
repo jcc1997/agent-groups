@@ -329,7 +329,7 @@ onBeforeUnmount(() => {
   background: rgba(0, 0, 0, 0.35);
   color: #fff;
   font-size: 22px;
-  line-height: 1;
+  line-height: var(--line-height-1);
   cursor: pointer;
 }
 .msg-image-viewer-step:disabled {
@@ -359,7 +359,7 @@ onBeforeUnmount(() => {
   background: rgba(0, 0, 0, 0.35);
   color: #fff;
   font-size: 20px;
-  line-height: 1;
+  line-height: var(--line-height-1);
   cursor: pointer;
 }
 </style>

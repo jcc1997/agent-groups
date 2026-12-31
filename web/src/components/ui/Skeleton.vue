@@ -88,7 +88,7 @@ const itemCount = computed(() => {
   width: 100%;
   height: 11px;
   border: 1px solid var(--hair);
-  border-radius: 4px;
+  border-radius: var(--radius-4);
   background: var(--sheet-2);
   box-sizing: border-box;
 }

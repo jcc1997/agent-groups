@@ -401,7 +401,7 @@ onMounted(() => {
   font-size: 18px;
   font-weight: var(--font-weight-medium);
   color: var(--ink);
-  line-height: 1.3;
+  line-height: var(--line-height-1-3);
   overflow-wrap: anywhere;
 }
 .agent-knowledge-picker {

@@ -289,8 +289,8 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', onDocumentMoused
   border-radius: var(--radius-md);
   background: var(--paper);
   color: var(--ink);
-  font-size: 12.5px;
-  line-height: 1.2;
+  font-size: var(--font-size-12-5);
+  line-height: var(--line-height-1-2);
   text-align: left;
   cursor: pointer;
   transition:
@@ -360,7 +360,7 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', onDocumentMoused
   padding: var(--space-1-5) var(--space-2);
   border-radius: var(--radius-sm);
   color: var(--ink-2);
-  font-size: 12.5px;
+  font-size: var(--font-size-12-5);
   white-space: nowrap;
   cursor: pointer;
 }

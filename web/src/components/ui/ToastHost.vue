@@ -74,11 +74,11 @@ const ui = useUiStore()
   margin: -2px -4px -2px 0;
   padding: 0 4px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-4);
   background: transparent;
   color: inherit;
   font: inherit;
-  line-height: 1;
+  line-height: var(--line-height-1);
   cursor: pointer;
   opacity: .75;
 }

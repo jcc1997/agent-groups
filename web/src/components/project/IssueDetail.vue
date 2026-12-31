@@ -1374,7 +1374,7 @@ onBeforeUnmount(() => {
 }
 .issue-detail-title {
   font-size: 30px;
-  line-height: 1.2;
+  line-height: var(--line-height-1-2);
   margin: 0 0 var(--space-3);
   overflow-wrap: anywhere;
 }
@@ -1435,7 +1435,7 @@ onBeforeUnmount(() => {
   border-radius: 999px;
   background: var(--sheet);
   color: var(--ink-2);
-  font-size: 11.5px;
+  font-size: var(--font-size-11-5);
   line-height: 1.4;
   white-space: nowrap;
 }
@@ -1447,13 +1447,13 @@ onBeforeUnmount(() => {
 .issue-tag-note {
   color: var(--muted);
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: var(--font-size-11-5);
   line-height: 1.4;
 }
 .issue-tag-button {
   cursor: pointer;
   color: var(--ink);
-  font-size: 11.5px;
+  font-size: var(--font-size-11-5);
   line-height: 1.4;
   transition:
     border-color 0.15s var(--ease),
@@ -1483,7 +1483,7 @@ onBeforeUnmount(() => {
 }
 .issue-tag--status {
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: var(--font-size-11-5);
   line-height: 1.4;
   letter-spacing: 0.02em;
 }
@@ -1513,7 +1513,7 @@ onBeforeUnmount(() => {
 }
 .issue-tag-key {
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: var(--font-size-11-5);
   line-height: 1.4;
 }
 .issue-tag--select :deep(.ui-select) {
@@ -1528,7 +1528,7 @@ onBeforeUnmount(() => {
   background: transparent;
   box-shadow: none;
   gap: 2px;
-  font-size: 11.5px;
+  font-size: var(--font-size-11-5);
   color: inherit;
 }
 .issue-tag--select :deep(.ui-select-trigger:hover),
@@ -1551,13 +1551,13 @@ onBeforeUnmount(() => {
   align-items: center;
   min-height: 28px;
   padding: 2px 10px;
-  font-size: 11.5px;
+  font-size: var(--font-size-11-5);
   line-height: 1.4;
 }
 .issue-task-count {
   margin-left: auto;
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: var(--font-size-11-5);
   line-height: 1.4;
   color: var(--muted);
 }
@@ -1591,8 +1591,8 @@ onBeforeUnmount(() => {
   min-height: 140px;
   resize: vertical;
   font-family: var(--mono);
-  font-size: 12.5px;
-  line-height: 1.55;
+  font-size: var(--font-size-12-5);
+  line-height: var(--line-height-1-55);
   white-space: pre-wrap;
 }
 .issue-edit-actions {
@@ -1611,7 +1611,7 @@ onBeforeUnmount(() => {
 }
 .issue-edit-hint {
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: var(--font-size-11-5);
 }
 .issue-edit-error {
   margin: var(--space-2) 0 0;
@@ -1701,7 +1701,7 @@ onBeforeUnmount(() => {
 }
 .task-time {
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: var(--font-size-11-5);
   white-space: nowrap;
 }
 .task-chevron {
@@ -1722,7 +1722,7 @@ onBeforeUnmount(() => {
   color: var(--muted);
 }
 .task-brief-body {
-  font-size: 12.5px;
+  font-size: var(--font-size-12-5);
 }
 .task-fields {
   display: grid;
@@ -1736,7 +1736,7 @@ onBeforeUnmount(() => {
 }
 .task-field-label {
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: var(--font-size-11-5);
 }
 .task-field-value {
   margin: 0;
@@ -1792,7 +1792,7 @@ onBeforeUnmount(() => {
   background: transparent;
   color: var(--muted);
   font-size: 18px;
-  line-height: 1;
+  line-height: var(--line-height-1);
   cursor: pointer;
 }
 .issue-more-trigger:hover,
@@ -1822,7 +1822,7 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--ink);
-  font-size: 12.5px;
+  font-size: var(--font-size-12-5);
   text-align: left;
   cursor: pointer;
 }
@@ -1888,10 +1888,10 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   padding: 1px 8px;
-  border-radius: 4px;
+  border-radius: var(--radius-4);
   background: color-mix(in srgb, var(--amber) 14%, transparent);
   color: var(--ink);
-  font-size: 11.5px;
+  font-size: var(--font-size-11-5);
   font-weight: 500;
 }
 .issue-related-doc-meta {
@@ -1953,7 +1953,7 @@ onBeforeUnmount(() => {
   color: var(--ink-2);
 }
 .issue-change-role {
-  font-size: 9.5px;
+  font-size: var(--font-size-9-5);
   color: var(--muted);
   border: 1px solid var(--hair);
   border-radius: var(--radius-pill);
@@ -1962,12 +1962,12 @@ onBeforeUnmount(() => {
 }
 .issue-change-time {
   font-family: var(--mono);
-  font-size: 9.5px;
+  font-size: var(--font-size-9-5);
   color: var(--muted);
 }
 .issue-change-summary {
   margin: 0;
-  font-size: 11.5px;
+  font-size: var(--font-size-11-5);
   line-height: var(--line-height-base);
   color: var(--muted);
   overflow-wrap: anywhere;
@@ -1976,7 +1976,7 @@ onBeforeUnmount(() => {
   flex: 0 0 auto;
   align-self: baseline;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--font-size-10-5);
   text-decoration: underline;
   text-underline-offset: 2px;
   white-space: nowrap;

@@ -89,7 +89,7 @@ function retry(): void {
   margin-left: var(--space-1);
   padding: 1px var(--space-2);
   border: 1px solid currentColor;
-  border-radius: 4px;
+  border-radius: var(--radius-4);
   background: transparent;
   color: inherit;
   font: inherit;

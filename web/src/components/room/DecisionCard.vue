@@ -234,7 +234,7 @@ onBeforeUnmount(clearFlash)
   background: var(--sheet);
   color: var(--ink);
   font: inherit;
-  font-size: 10.5px;
+  font-size: var(--font-size-10-5);
   line-height: var(--line-height-base);
   text-align: left;
   cursor: pointer;

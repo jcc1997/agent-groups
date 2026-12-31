@@ -149,7 +149,7 @@ const last = computed(() => props.points[props.points.length - 1])
   min-width: 0;
 }
 .dash-chart__title {
-  font-size: 12.5px;
+  font-size: var(--font-size-12-5);
   font-weight: 500;
   color: var(--ink);
   min-width: 0;
@@ -188,7 +188,7 @@ const last = computed(() => props.points[props.points.length - 1])
   justify-content: space-between;
   gap: var(--space-2);
   font-family: var(--mono);
-  font-size: 9.5px;
+  font-size: var(--font-size-9-5);
   color: var(--muted);
 }
 .dash-chart__max {
@@ -196,7 +196,7 @@ const last = computed(() => props.points[props.points.length - 1])
 }
 .dash-chart__note {
   margin: 0;
-  font-size: 10.5px;
+  font-size: var(--font-size-10-5);
   line-height: 1.5;
   color: var(--muted);
 }

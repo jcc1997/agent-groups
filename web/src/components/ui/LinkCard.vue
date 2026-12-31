@@ -640,7 +640,7 @@ button.link-card {
   min-width: 0;
   font-family: var(--mono);
   font-size: var(--font-size-xs);
-  line-height: 1.45;
+  line-height: var(--line-height-1-45);
   color: var(--muted);
   white-space: nowrap;
 }
