@@ -506,8 +506,16 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 /* Let the room fill the page shell instead of stopping at its content height. */
 .leader-layout { flex: 1; min-height: 0; }
 .room { min-height: 0; }
+/* Phones: the fixed 56px MobileNav tab bar sits at the bottom of the viewport.
+   Size the room page to the area above it so the composer is never covered. */
 @media (max-width: 720px) {
-  .room { min-height: calc(100vh - 140px); }
+  .leader-page {
+    height: calc(
+      100dvh - var(--layout-topbar) - var(--space-4-5) - 56px - var(--safe-bottom, 0px) -
+        var(--space-3)
+    );
+  }
+  .room { min-height: 0; }
 }
 
 }
