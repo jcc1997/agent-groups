@@ -552,6 +552,119 @@ export function planStarterContractChecks(rawFiles) {
   ];
 }
 
+// --- issue #118 T118c: e2e impact selection --------------------------------
+//
+// alpha.12 release verify failed on three e2e specs whose source surface the
+// pr-gate plan never selected:
+//   - m7-02-mentions: the web Composer skill/mention trigger (skills moved
+//     from `/` to `$`);
+//   - p1-f22-legacy-gone: the MCP tool count/name list (`tools/list`);
+//   - m7-03-settings-cos: Settings -> CoS runtime/model save + node model
+//     validation (Codex model check).
+// These rules map the source files that change that surface to the spec that
+// pins it. Additive only: the module plan and the race/starter selectors stay,
+// specs already scheduled by an existing e2e check are skipped (dedupe), and
+// docs-only / unrelated paths / fallback plans are untouched.
+export const E2E_IMPACT_RULES = [
+  {
+    key: 'composer-skill',
+    spec: 'tests/m7-02-mentions.spec.mjs',
+    why: 'web Composer / skill / mention trigger',
+    patterns: [
+      /^web\/src\/components\/ui\/Composer\.vue$/,
+      /^web\/src\/components\/ui\/ComposerCandidates\.vue$/,
+      /^web\/src\/lib\/composerTokens\.ts$/,
+      /^web\/src\/lib\/composerHtml\.ts$/,
+      /^web\/src\/lib\/mentionChips\.ts$/,
+      /^web\/src\/stores\/skills\.ts$/,
+      /^web\/src\/api\/skills\.ts$/,
+      /^web\/src\/components\/ui\/SkillChecklist\.vue$/,
+    ],
+  },
+  {
+    key: 'tool-surface',
+    spec: 'tests/p1-f22-legacy-gone.spec.mjs',
+    why: 'MCP tool registry / tool count',
+    patterns: [
+      // tools.go (registry), *_tools*.go, tools_*.go, tool_*.go
+      /^internal\/app\/[^/]*tool[^/]*\.go$/,
+      // wantToolCount assertions
+      /^internal\/(?:app|hub)\/testenv_test\.go$/,
+    ],
+    // any internal/app source that calls registerTool can change the tool surface
+    dynamic: 'toolRegistry',
+  },
+  {
+    key: 'settings-cos',
+    spec: 'tests/m7-03-settings-cos.spec.mjs',
+    why: 'settings / CoS runtime config',
+    patterns: [
+      /^web\/src\/components\/settings\//,
+      /^web\/src\/components\/SettingsPage\.vue$/,
+      /^web\/src\/lib\/settingsView\.ts$/,
+      /^web\/src\/stores\/settings\.ts$/,
+      /^web\/src\/stores\/cos\.ts$/,
+      /^web\/src\/api\/(?:settings|cos)\.ts$/,
+      /^internal\/app\/(?:agents|cos|m7_agents)\.go$/,
+      /^internal\/hub\/(?:cos_handlers|m7_agent_handlers)\.go$/,
+    ],
+  },
+  {
+    key: 'node-models',
+    spec: 'tests/m7-03-settings-cos.spec.mjs',
+    why: 'node models / runtime model validation',
+    patterns: [
+      /^internal\/app\/(?:nodes|node_models|node_execution)\.go$/,
+      /^internal\/hub\/nodes\.go$/,
+      /^internal\/node\/(?:models|node)\.go$/,
+    ],
+  },
+];
+
+const E2E_SPEC_TOKEN_RE = /tests\/[^\s'"]+\.spec\.[cm]?[jt]sx?/g;
+
+// specsScheduledByPlan lists the e2e spec files already run by a plan step.
+function specsScheduledByPlan(plan) {
+  const out = new Set();
+  for (const step of plan || []) {
+    for (const m of String(step?.command || '').matchAll(E2E_SPEC_TOKEN_RE)) out.add(m[0]);
+  }
+  return out;
+}
+
+export function planE2eImpactChecks(rawFiles, context = {}, existingPlan = []) {
+  const files = rawFiles.map(normalize).filter(Boolean).sort();
+  const dynamicFiles = new Set((context?.toolRegistryFiles || []).map(normalize).filter(Boolean));
+  const bySpec = new Map();
+  for (const rule of E2E_IMPACT_RULES) {
+    const hits = files.filter(
+      (f) =>
+        rule.patterns.some((re) => re.test(f)) ||
+        (rule.dynamic === 'toolRegistry' && dynamicFiles.has(f)),
+    );
+    if (hits.length === 0) continue;
+    const entry = bySpec.get(rule.spec) || { why: [], files: new Set() };
+    entry.why.push(rule.why);
+    for (const f of hits) entry.files.add(f);
+    bySpec.set(rule.spec, entry);
+  }
+  if (bySpec.size === 0) return [];
+  const scheduled = specsScheduledByPlan(existingPlan);
+  const specs = [...bySpec.keys()].filter((spec) => !scheduled.has(spec)).sort();
+  if (specs.length === 0) return [];
+  const parts = specs.map((spec) => {
+    const entry = bySpec.get(spec);
+    return `${entry.why.join(' + ')} (${[...entry.files].sort().join(', ')} -> ${spec})`;
+  });
+  return [
+    {
+      id: 'e2e-impact',
+      command: `cd test/e2e && E2E_HUB_PORT=46400 npx playwright test ${specs.join(' ')}`,
+      reason: `e2e impact: ${parts.join('; ')}`,
+    },
+  ];
+}
+
 function dedupePlan(plan) {
   const seen = new Set();
   const out = [];
@@ -623,6 +736,7 @@ export function buildPlan(rawChangedFiles, context = {}) {
   // on their own).
   plan.push(...planRaceChecks(changedFiles, context));
   plan.push(...planStarterContractChecks(changedFiles));
+  plan.push(...planE2eImpactChecks(changedFiles, context, plan));
   return {
     changedFiles,
     modules,
@@ -729,6 +843,30 @@ function discoverAppTestNames(changedFiles) {
   return out;
 }
 
+// discoverToolRegistryFiles lists the internal/app source files that register
+// MCP tools (call registerTool). Any change there can change the tool surface
+// that p1-f22 pins (tools/list count and names), so the e2e impact selector
+// maps them to that spec.
+function discoverToolRegistryFiles() {
+  let entries;
+  try {
+    entries = fs.readdirSync('internal/app', { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.endsWith('.go') || entry.name.endsWith('_test.go')) continue;
+    const rel = `internal/app/${entry.name}`;
+    try {
+      if (/\bregisterTool\s*\(/.test(fs.readFileSync(rel, 'utf8'))) out.push(rel);
+    } catch {
+      // unreadable file: skip (static patterns still cover the common paths)
+    }
+  }
+  return out.sort();
+}
+
 function parseArgs(argv) {
   const out = { base: '', json: false };
   for (let i = 0; i < argv.length; i += 1) {
@@ -788,6 +926,7 @@ async function main() {
         webTestFiles: discoverWebTestFiles(),
         scriptSelfTests: discoverScriptSelfTests(),
         appTestNames: discoverAppTestNames(changedFiles),
+        toolRegistryFiles: discoverToolRegistryFiles(),
       }),
     };
   } catch (err) {
