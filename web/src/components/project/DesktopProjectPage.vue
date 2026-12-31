@@ -466,12 +466,12 @@ function selectKnowledgeFile(path: string): void {
           v-if="visibleProjects.length"
           tag="nav"
           class="project-list project-list-page"
+          :scroll="false"
           aria-label="项目列表"
           test-id="project-rail"
         >
           <div class="ui-list-head project-list-head" aria-hidden="true" data-testid="project-list-head">
             <span>项目</span>
-            <span class="project-list-head-status">状态</span>
           </div>
 
           <div
@@ -492,15 +492,17 @@ function selectKnowledgeFile(path: string): void {
               @click="openProject(item.id)"
             >
               <span class="project-row-main">
-                <span class="project-row-name" :title="item.name">{{ item.name }}</span>
+                <span class="project-row-title">
+                  <span class="project-row-name" :title="item.name">{{ item.name }}</span>
+                  <StatusPill
+                    v-if="isArchivedProject(item)"
+                    tone="archived"
+                    shape="badge"
+                    data-testid="project-row-archived-tag"
+                  >已归档</StatusPill>
+                </span>
                 <span class="project-row-counts" data-testid="project-row-counts">{{ countsLabel(item) }}</span>
               </span>
-              <StatusPill
-                v-if="isArchivedProject(item)"
-                tone="archived"
-                shape="badge"
-                data-testid="project-row-archived-tag"
-              >已归档</StatusPill>
             </button>
           </div>
         </ListSurface>
@@ -851,36 +853,26 @@ function selectKnowledgeFile(path: string): void {
 .project-pane {
   min-width: 0;
 }
-/* The project rail is a ListSurface now. app.css still has a legacy <=720px rule
-   that turns .project-list into a horizontal chip rail (display:flex; overflow-x),
-   which squeezes the group wrappers to ~20px. Rows stack like the issue list. */
+/* The project rail is a ListSurface. app.css still carries legacy `.project-list`
+   rules (flex chip rail under 720px, 18px right padding on desktop). Only the
+   layout is cancelled here; the surface keeps its own four borders. */
 .project-list {
   min-width: 0;
 }
 .project-list.project-list-page {
-  border-right: 0;
-  padding: 0;
   display: block;
-}
-@media (max-width: 720px) {
-  .project-list.project-list-page {
-    border-bottom: 0;
-  }
+  padding: 0;
 }
 .project-list-filter {
   margin-bottom: var(--space-3);
 }
-/* Same column grid for the sticky head and the rows (2-col: project / state). */
-.project-list-head,
-.project-row-item {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  column-gap: var(--list-row-gap);
+.project-list-head {
+  display: block;
   min-width: 0;
 }
-.project-list-head-status {
-  justify-self: end;
+.project-row-item {
+  display: block;
+  min-width: 0;
 }
 .project-group {
   border-bottom: 1px solid var(--hair);
@@ -916,6 +908,15 @@ function selectKnowledgeFile(path: string): void {
   display: grid;
   gap: 2px;
   min-width: 0;
+}
+.project-row-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.project-row-title > .ui-status-pill {
+  flex: 0 0 auto;
 }
 .project-row-name {
   min-width: 0;

@@ -63,7 +63,10 @@ describe('project list ↔ issue list shared components', () => {
     expect(rail.classes()).toContain('ui-list-surface')
     const head = wrapper.get('[data-testid="project-list-head"]')
     expect(head.classes()).toContain('ui-list-head')
-    expect(head.findAll('span').map((node) => node.text())).toEqual(['项目', '状态'])
+    expect(head.findAll('span').map((node) => node.text())).toEqual(['项目'])
+    // The project rail is not a capped inner-scroll list: it flows with the page
+    // (the issue list keeps its 46vh cap because Playbook/文档 sit below it).
+    expect(rail.classes()).not.toContain('ui-list-surface--scroll')
 
     // The project row keeps its own info (name + issue summary).
     const row = wrapper.get('[data-testid="project-row"][data-project-id="proj-a"]')
@@ -79,6 +82,20 @@ describe('project list ↔ issue list shared components', () => {
       expect.arrayContaining(['ui-status-pill', 'ui-status-pill--archived', 'ui-status-pill--badge']),
     )
     expect(tag.text()).toBe('已归档')
+    // The tag sits beside the project name, not in its own status column.
+    expect(tag.element.parentElement?.classList.contains('project-row-title')).toBe(true)
+    expect(tag.element.parentElement?.querySelector('.project-row-name')?.textContent).toBe('已归档项目')
+    expect(wrapper.find('.project-row-item .ui-status-pill').exists()).toBe(true)
+  })
+
+  it('project rail keeps the surface borders (no override removes them)', () => {
+    // jsdom does not load app.css, so guard the scoped rule that used to strip
+    // the surface's own right/bottom border.
+    const page = read('src/components/project/DesktopProjectPage.vue')
+    const block = page.match(/\.project-list\.project-list-page\s*\{([^}]*)\}/)?.[1] ?? ''
+    expect(block).toContain('display: block')
+    expect(block).not.toMatch(/border(-right|-bottom)?\s*:/)
+    expect(page).not.toMatch(/\.project-list\.project-list-page\s*\{[^}]*border-(right|bottom)\s*:\s*0/)
   })
 
   it('issue list uses the same primitives, keeps its 7 columns and maps status tones', async () => {
