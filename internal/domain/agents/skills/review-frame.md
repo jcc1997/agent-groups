@@ -22,4 +22,4 @@ order: 4
 
 **退回：** 写清哪一条、差在哪、改成什么样算行，一次说全。来回三次还不行，就停下来重新讲一遍想要什么。通过之后，马上派下一个。
 
-**批准：** Final Rollup 用请求卡交来；同意就发 `room_say` 的 `{"type":"decision","request":"请求消息 id","approve":true}`，只回文字不会让 issue 变 accepted。
+**批准：** `final_rollup` 就是 issue 验收请求（沿用现有 request 卡，不新增 kind）：核对证据，CoS 验收通过并**项目侧合入成功后才**发 `room_say` 的 `{"type":"decision","request":"请求消息 id","approve":true}` 让 issue accepted/关闭；拒绝、证据不足或合入失败保持 `in_progress`、退回 Leader 修；未被接受的 PR 不进 main。
