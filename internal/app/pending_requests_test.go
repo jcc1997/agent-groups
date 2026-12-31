@@ -251,18 +251,22 @@ func TestPendingRequestsProjectFilter(t *testing.T) {
 	if err != nil {
 		t.Fatalf("projectId filter: %v", err)
 	}
-	// handback + final_rollup target the issue in f.p1; a proposal has no
-	// issue/task target project.
-	if res.Total != 2 || len(res.Items) != 2 {
-		t.Fatalf("projectId filter total=%d items=%d, want 2", res.Total, len(res.Items))
+	// handback + final_rollup target the issue in f.p1; the proposal belongs to
+	// f.p1 through its projectId, so it matches too.
+	if res.Total != 3 || len(res.Items) != 3 {
+		t.Fatalf("projectId filter total=%d items=%d, want 3", res.Total, len(res.Items))
 	}
+	sawProposal := false
 	for _, row := range res.Items {
 		if row.Kind == shared.RequestKindProposal {
-			t.Fatalf("proposal must not match a projectId filter: %+v", row)
+			sawProposal = true
 		}
 		if row.ProjectID != f.p1 || len(row.ProjectIDs) != 1 || row.ProjectIDs[0] != f.p1 || row.MultiProject {
 			t.Fatalf("project fields = %+v", row)
 		}
+	}
+	if !sawProposal {
+		t.Fatalf("proposal in f.p1 must match a projectId filter: %+v", res.Items)
 	}
 	if other, err := f.e.app.PendingRequests(f.ctx, shared.PendingRequestFilter{ProjectID: "prj-other"}); err != nil || other.Total != 0 {
 		t.Fatalf("foreign projectId filter = %+v err=%v", other, err)

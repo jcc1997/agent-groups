@@ -12,7 +12,7 @@
 |---|---|---|
 | 服务用户 | `deploy/agent-groups-hub.service` 是 `User=root`、`Group=root`、`Environment=HOME=/root`；`scripts/deploy.sh` 默认 `DEPLOY_USER=root`；本机自动 Node 和 runtime CLI 都以同一用户运行 | 官方默认即 root：已接受该部署方式，风险、边界与部署者责任见 [SECURITY.md](../../SECURITY.md#部署运行用户与-root-运行风险已接受决策)（见 §5）。专用非 root 用户（如 `agentgroups`）+ systemd 隔离（`UMask=0077`、`NoNewPrivileges`、`ProtectSystem`、`PrivateTmp`、`ReadWritePaths`）仅作**可选**加固建议，不是默认要求，仓库未应用 |
 | 凭据注入 | unit 已带 `EnvironmentFile=-/etc/agent-groups/env`（可选文件，不存在不报错）；文件本身、内容与轮换仍需人工维护（本页 §4、§8） | 自动生成/轮换计划任务未实现 |
-| 主机安装 | 仓库只有 unit、Caddyfile、部署与构建脚本，没有安装器；unit 需人工安装，`scripts/deploy.sh` 假定 unit 已装好 | 自动安装器未实现 |
+| 主机安装 | 仓库只有 unit、Caddyfile、部署与构建脚本，没有 Hub 安装器；unit 需人工安装（§4.1），`scripts/deploy.sh` 假定 unit 已装好；评估结论与理由见 §4.5。远端 Node 另有用户级 `scripts/install-node.sh` / `scripts/uninstall-node.sh`（§9.1、§9.4） | Hub 一键安装器未实现（结论：暂不做，见 §4.5） |
 | 部署前备份 | `scripts/deploy.sh` 切换二进制前经 `scripts/backup-data.sh`（stdin 传到主机）生成 `/var/backups/agent-groups/data-<UTC>.tgz`：`sqlite3` 在线 `.backup` 的一致 `hub.db` 快照（单文件，无 WAL/SHM）+ `config.toml`、`knowledge/`、`projects/`、`agents/`、`.git/` 等文件型数据 + `backup-manifest.txt`（含 `schema_user_version`）；明确排除 `workspaces/`、`node-dist/`、`obs/`、`images/`、`logs/`、`tmp/`、`cache/`、DB sidecar、socket/lock/tmp 文件；目录 0700、`.tgz`/`.sha256` 0600，保留最近 10 对，输出归档路径/sha256/schema 版本；**备份失败在切换前阻断部署** | 剩余缺口：同机保留、无周期/异地备份、无自动恢复演练；`workspaces/` 与 `images/` 不在部署备份内（需要时另行备份） |
 | 健康检查失败 | `scripts/deploy.sh` 部署前记录 `PRAGMA user_version`，失败时重新读取：schema 未变则切回上一 release、重启并轮询验证旧版本健康；schema 已变（或无法读取）则**不自动回滚**，停止服务并输出备份路径、上一 release、`scripts/restore-backup.sh` 与 runbook 指引，非零退出 | — |
 | 节点升级 | Hub 托管 `<dataDir>/node-dist/<version>/`，Boss 在界面点「更新」下发 `node.update`；节点校验 sha256/size + `version` 预检、保留 `.prev`、原地 re-exec，30s 未连上 Hub/启动失败/崩溃重启（有界）自动回退 `.prev`，并可用 `ag node update --rollback` 或 Hub rollback action 显式回退；早于 `node.update` 的旧节点需手工升级一次 | 首次从旧节点升级仍需手工一次；更早版本无 `.prev` 无法自动回退 |
@@ -168,6 +168,21 @@ curl -fsS https://<domain>/api/v1/health
 
 确认：`data.version` 等于 `<version>`；Hub 日志无启动错误；浏览器通过 HTTPS 登录；本机 Node 出现在设置 → 执行节点且在线；`agent-groups` 进程和本机 `node run` 子进程都在运行。
 
+### 4.5 Hub 主机一键安装器：评估结论（暂不做）
+
+**结论**：仓库不提供 Hub 主机的一键安装器（脚本或 `curl | bash` 之类）。Hub 主机仍按 §4.1–§4.4 装好（目录 + unit + Caddyfile + 凭据文件，共 4 条命令），再用 `release.yml`（紧急时 `scripts/deploy.sh`）部署。**远端 Node** 已有用户级一键脚本 `scripts/install-node.sh` / `scripts/uninstall-node.sh`（§9.1、§9.4）；Node 安装器不写 `/etc`、不碰 Hub，两者不混。
+
+**理由**：
+
+- Hub 主机数量少、首次安装是一次性低频动作；§4 的命令 + §12 的检查清单已经覆盖，维护一个安装器的成本高于照清单做一遍。
+- Hub 主机是唯一持有正式数据、boss token 与 provider 凭据的机器。自动写 `/etc/systemd/system`、装包、改 `/etc/caddy/Caddyfile`、申请/续证书的爆炸半径大，还要处理发行版差异（apt/dnf/…）、已有 Caddy/端口占用、幂等与卸载；出错时比手工步骤更难看清。
+- 部署侧已经自动化：`scripts/deploy.sh` 做 preflight（`sqlite3` 检查）、部署前一致备份、原子切 `current`、健康检查与回滚（schema 未变自动回滚，schema 变了停服并给恢复指引），`release.yml` 是唯一常规入口；安装器再包一层只会重复这套逻辑并产生漂移。
+- 手工步骤可审、可回退：出问题时每一条都能在 §4 / §6.3 / §10 找到对应恢复动作。
+
+**什么时候再考虑做**：需要重复开多套 Hub（多站点 / 托管 / 频繁重建），或要求「空白主机 → 可用」完全无人工步骤（例如 CI 里起完整的 Hub + Caddy + TLS）。届时代价：发行版矩阵、Caddy/DNS/证书校验、幂等与安全闸（不覆盖已有 `/etc/agent-groups/env`、不覆盖已有 Caddyfile）、卸载/升级路径、容器化测试；属于单独设计与授权项。
+
+**现在就能用的替代**：Hub 主机按 §4.1–§4.4 + §12「Hub 主机（首次安装）」清单；卸载按 §10 + §12「Hub 主机（卸载）」；远端 Node 用 `scripts/install-node.sh` / `scripts/uninstall-node.sh` + §12 的 Node 清单。
+
 ## 5. 运行用户与权限（root 已接受；可选加固）
 
 **现状（已接受决策）**：unit 以 `User=root`、`Group=root`、`HOME=/root` 运行；`scripts/deploy.sh` 默认 `DEPLOY_USER=root`；数据目录 `/var/lib/agent-groups` 和 `/var/lib/agent-groups-node` 实际由 root 拥有；本机自动 Node、所有 Agent runtime CLI（含 agent shell/工具调用）也以 root 运行；`HOME=/root` 会让 runtime 默认回退读取 root 全局凭据目录；systemd 隔离指令未设置。官方部署默认以 root 运行作为当前官方方式，不设非 root 强制要求，也不改 unit/deploy 脚本/代码；**风险、爆炸半径与部署者责任见 [SECURITY.md](../../SECURITY.md#部署运行用户与-root-运行风险已接受决策)**。所有角色（CoS/Leader/Niuma）默认 `danger-full-access` 会放大风险；不建议把 root 实例共享给不受信任的用户/项目。
@@ -186,7 +201,7 @@ curl -fsS https://<domain>/api/v1/health
 ### 6.1 发布前（与 release.md 检查表一致）
 
 1. 固定候选完整 SHA，在**同一 SHA**、干净检出上跑 `make verify`（`umask 022`），保存日志与 SHA；`release.yml` 的 `verify` job 也会在同一 SHA 自动跑完整 `make verify` 并留存 `release-verify-log` artifact，但同 SHA 证据仍须按 release.md 检查表人工留存/核对，且部署需经过 `production` environment 审批（required reviewers 需管理员在 GitHub 远端配置；当前 private 仓库 当前仓库为 private，这些远端配置暂不做，不能依赖远端审批/保护）。
-2. 判断候选是否包含 SQLite schema migration：看 diff 是否改了 `internal/infra/sqlite/schema.sql` 或向 `internal/infra/sqlite/db.go` 的 `migrations` 追加了迁移（发布前改 `schema.sql`，发布后只追加 `db.go` 迁移；当前 `user_version = 104` = base v100 + 迁移 v101/v102/v103/v104）。有迁移时旧二进制打开新库会被拒绝。
+2. 判断候选是否包含 SQLite schema migration：看 diff 是否改了 `internal/infra/sqlite/schema.sql` 或向 `internal/infra/sqlite/db.go` 的 `migrations` 追加了迁移（发布前改 `schema.sql`，发布后只追加 `db.go` 迁移；当前 `user_version = 108` = base v100 + 迁移 v101–v108）。有迁移时旧二进制打开新库会被拒绝。
 3. 确认退路：按 §7 校验备份可读，必要时另做一份一致快照；明确回退人和停止条件。
 4. 取得 Boss 对版本、环境和回退边界的授权；不能拿正式标签演练。
 5. 记录：版本标签、SHA、上一稳定版本、操作者、回退人、备份文件路径/sha256、已知未验证项。
@@ -348,7 +363,10 @@ scripts/install-node.sh --version <version> --hub-url https://<domain>
 - 数据目录默认 `$AG_NODE_HOME` 或 `~/.agent-groups-node`，工作区默认 `$AG_NODE_WORKSPACE_ROOT` 或 `~/.agent-groups-workspace`（`--data-dir`/`--workspace-root` 可改）。`--join-token` 只在 `node.json` 不存在（或 `--rejoin`）时 join 一次；不给 `--join-token` 就只装服务，之后再执行 `ag node join ...`。
 - 其它开关：`--install-dir`、`--no-path`（不改 shell rc，只打印 PATH 提示）、`--dry-run`（只打印计划，不落盘）、`--force`、`--yes`（脚本从不提问，接受该参数便于复制命令）。
 - `--version` 走 Hub 的 `GET /api/v1/node-dist/<version>/<platform>`，该端点要求 node bearer token：脚本优先用 `--node-token`，否则读 `<data-dir>/node.json` 的 `token`；全新机器还没有 node token 时请先用 `--binary`。
+- 服务启动只带 `--data-dir`：`ag node run` 从 `node.json` 读取 join 时写入的 `workspaceRoot`，所以 unit/plist 里不必再写 `--workspace-root`（要改工作区就重新 `ag node join ... --workspace-root <dir>`）。
 - 自测：`bash scripts/test-install-node.sh`（临时 HOME + stub，不碰真实系统；已接入 `make test-helpers`）。
+- 端到端演练（可选）：`bash scripts/test-node-install-drill.sh` 起一个临时 Hub（临时数据目录 + 空闲端口）+ 临时 HOME，按本页跑 install（join → online → `ag node status`）→ uninstall（默认保留数据）→ 重装 → `--purge-data` → 再重装；不写真实 `~/.local/bin` / launchd / systemd，也不进 `make test-helpers`（它会起真 Hub）。
+- 卸载 / 重装见 §9.4；逐项检查清单见 §12。
 
 **手工方式（root/systemd 系统级或自定义路径）**
 
@@ -414,6 +432,30 @@ scripts/install-node.sh --version <version> --hub-url https://<domain>
 
 建议：把仓库与 worktree 移到非受保护目录（如 `~/agent-group`），数据目录与二进制不用动。迁移后需要修复 worktree 的双向指针（在仓库根跑一次 `git worktree repair`）、重建指向绝对路径的 `node_modules` 软链（优先用相对软链）、并更新各 worktree 的 `.dev/env.sh`。`scripts/dev/migrate-repo.sh` 可以先 dry-run 清点再 `--apply` 统一处理。迁移完成前不删除旧目录；需要时可先做一份 APFS clone 备份，并在低负载窗口进行。
 
+### 9.4 卸载与重装
+
+`scripts/uninstall-node.sh` 是 `scripts/install-node.sh` 的对口卸载（用户级，非交互、幂等）：停用并删除服务（macOS LaunchAgent plist / Linux systemd `--user` 或 `--system` unit）、删除 `~/.local/bin/{ag,agent-groups}`、清掉安装脚本写进 shell rc 的 PATH 块。**节点数据默认保留**。
+
+```bash
+# 1) 先在 Hub 撤销该节点：设置 → 执行节点 → 撤销（或 DELETE /api/v1/nodes/<node-id>，带 boss token）。
+#    脚本不自己调 Hub，只打印提示（有 node.json 时带上 nodeId / hubUrl，不打印 token）。
+# 2) 在 Node 主机卸载（默认保留 <data-dir> 与 workspace root）：
+scripts/uninstall-node.sh
+# 只留二进制或只留 PATH 块：
+scripts/uninstall-node.sh --keep-binary --keep-path
+# 真的要清数据（删除前会打印将删的路径；--dry-run 只打印不删）：
+scripts/uninstall-node.sh --purge-data
+# 只看计划：
+scripts/uninstall-node.sh --dry-run
+```
+
+- 默认数据目录 `$AG_NODE_HOME` 或 `~/.agent-groups-node`（`node.json` 里有 node token）、工作区 `$AG_NODE_WORKSPACE_ROOT` 或 `~/.agent-groups-workspace`；`--data-dir` / `--workspace-root` / `--install-dir` 可改（与安装脚本同一默认值）。只有 `--purge-data` 会删这两个目录；它拒绝 `/`、`$HOME` 或空路径，且在任何改动之前先校验。
+- 幂等：服务文件、二进制、PATH 块本来就不在时照常 exit 0；没有可停的服务也不会报错。
+- 重装 = 重新跑 `scripts/install-node.sh`（`--binary` 或 `--version`，见 §9.1）。若卸载时保留了数据（`node.json` 还在），重装不要带 `--join-token`（带了也只会提示 already joined，除非 `--rejoin`）；服务继续用原 node token 连接，无需重新在 Hub 注册。
+- 自测：`bash scripts/test-uninstall-node.sh`（临时 HOME + stub `uname`/`launchctl`/`systemctl`，不碰真实系统；已接入 `make test-helpers`）。
+- 手工方式（root/systemd 系统级、`/opt/agent-groups` 等自定义路径）与 Hub 侧卸载见 §10。
+- 逐项检查清单见 §12。
+
 ## 10. 卸载与数据保留
 
 先明确要保留什么；**未经 Boss 明确确认，不删除正式数据、备份和凭据**。
@@ -444,7 +486,7 @@ rm -rf /opt/agent-groups
 | `/var/backups/agent-groups/` | 部署前/手工一致快照（`data-<UTC>.tgz` + `.sha256`，最近 10 对 + 手工快照） | 目录 0700、文件 0600；含敏感数据；不含 workspaces/node-dist/obs/images/logs/tmp（§7） |
 | `<dataDir>/workspaces` | agent 工作区（在数据目录内） | 随数据目录保留；**不在部署备份内** |
 
-- 远端 Node：先在 Hub 撤销节点，然后在该主机停用并删除 node unit、二进制、`/var/lib/agent-groups-node`（含 node token）和 workspace 根（按需）；被撤销节点的 pending delivery 已失败，agent 状态为 stopped（session 保留在 Hub 侧）。
+- 远端 Node：先在 Hub 撤销节点（否则 Hub 侧留一条离线节点记录）；用户级安装（§9.1）直接跑 `scripts/uninstall-node.sh`，一次完成停服务、删二进制、清 PATH 块（数据默认保留，见 §9.4）。手工 / 系统级 unit 按上表逐项：停用并删除 node unit、二进制、`/var/lib/agent-groups-node`（含 node token）和 workspace 根（按需）。被撤销节点的 pending delivery 已失败，agent 状态为 stopped（session 保留在 Hub 侧）。
 - 备份保留：仓库没有自动清理/异地流程；清理备份前确认至少保留一份可恢复副本并记为脱敏记录。
 - Caddy：`/etc/caddy/Caddyfile` 若还服务 preview，不要直接删；删除生产域名块后 `caddy validate` + `systemctl reload caddy`。
 
@@ -459,3 +501,59 @@ rm -rf /opt/agent-groups
 - Node 自更新已修核心项：Node 自更新保留 `.prev`、替换前 `version` 预检、30s 健康检查与自动回退（启动失败/超时/崩溃重启有界重试，避免坏版本循环）、`ag node update --rollback` 与 Hub rollback action、失败 ack 日志/审计（§9.2）；首次从旧节点升级仍需手工一次、旧版本无 `.prev` 时无法自动回退。
 - 发布构建：已收敛为单一发布入口 `make release VERSION=<version>`（显式 linux/amd64、`CGO_ENABLED=0`、`-trimpath`、`-buildvcs=false`，与 `make build`/`build-linux`/`node-dist` 共用 `scripts/lib/gobuild.sh`；产出 checksum 与确定性 `dist/build-info.json`）；workflow actions 固定 commit SHA，Node/pnpm 版本取 `.nvmrc`/`packageManager`；`deploy.sh`/`preview.sh` 复用 `scripts/lib/sha256.sh`（macOS 无 `sha256sum` 可用 `shasum`/`openssl`）。
 - LICENSE 等（单独决策）：、版本来源单一化、CHANGELOG；本页不涉及。
+
+## 12. 安装 / 卸载检查清单（可复制）
+
+按角色照抄勾选；命令与 §4 / §9 / §10 一致，细节与回滚见对应小节。
+
+### Hub 主机：首次安装（§4）
+
+- [ ] 主机前置：Linux + systemd、`bash`/`curl`/`tar`/`sqlite3`/`journalctl`、SSH、Caddy v2；放行 22/80/443，`4517` 不对外；时钟已 NTP 同步（§2）
+- [ ] 备份：已有数据先留一份一致快照（`scripts/backup-data.sh` 或 `deploy.sh` 自动），确认 `/var/backups/agent-groups/` 有最新 `.tgz` + `.tgz.sha256`（§7）
+- [ ] 目录：`/opt/agent-groups/releases`、`/var/lib/agent-groups`、`/var/backups/agent-groups`（§4.1）
+- [ ] unit：`install -m 0644 deploy/agent-groups-hub.service /etc/systemd/system/` → 改 `--public-url` → `systemctl daemon-reload`
+- [ ] Caddy：`deploy/Caddyfile` 改成真实 `<domain>` → `install` → `caddy validate` → `systemctl enable --now caddy`（改配置用 `reload`）
+- [ ] 凭据：`/etc/agent-groups/env` 0600 root:root，只放用到的 provider key；不写进 unit / 仓库 / 聊天（§4.2）
+- [ ] 首次部署：`release.yml`（常规）或紧急时 `scripts/deploy.sh <version>`；输出含备份路径与健康检查结果
+- [ ] 首次登录：`journalctl -u agent-groups-hub --no-pager | grep -m1 'open:'` 拿一次性链接，完成后到设置页「刷新 token」（§4.3、§8）
+- [ ] 验证：本机 `curl -fsS http://127.0.0.1:4517/api/v1/health` 与 `https://<domain>/api/v1/health` 的 `data.version` 对得上；`systemctl is-active agent-groups-hub`；日志无启动错误；设置 → 执行节点里本机 Node 在线（§4.4）
+- [ ] 回滚准备：记下上一 release 与最新备份路径（§6.3）
+
+### Hub 主机：升级 / 回滚（§6）
+
+- [ ] 升级前：同 SHA `make verify` 证据按 [release.md](release.md) 检查表留存
+- [ ] 升级：`release.yml`（常规）或 `scripts/deploy.sh <version>`（紧急）；确认 `data.version` 与日志
+- [ ] 健康失败：按 §6.3 决策树——DB schema 未变可自动回滚到上一 release；schema 已变不自动回滚，停服并按输出用 `scripts/restore-backup.sh`（§7.4）
+- [ ] 回滚后复核：`/api/v1/health`、`journalctl -u agent-groups-hub -n 100`、数据目录权限 0700
+
+### Hub 主机：卸载（§10）
+
+- [ ] 先确认保留什么：`/var/lib/agent-groups`、`/var/backups/agent-groups`、`/etc/agent-groups/env` 默认保留
+- [ ] 停用并删 unit：`systemctl disable --now agent-groups-hub` → 删 `/etc/systemd/system/agent-groups-hub.service` → `systemctl daemon-reload`；Caddy 按需（共享主机先确认不影响其他站点）
+- [ ] `/opt/agent-groups` 可删（只有二进制/release，不含数据）
+- [ ] 本机 Node：先在 Hub 撤销节点，再按 §9.4 / `scripts/uninstall-node.sh` 清理
+
+### 远端 Node：安装（§9.1）
+
+- [ ] Hub「设置 → 执行节点 → 添加节点」生成一次性 join token 与 `ag node join ...` 命令（15 分钟内有效、只显示一次）
+- [ ] 目标机上有同版本产物：`dist/node/<version>/agent-groups-<platform>`（`make release` / `make node-dist`）或本机 `make build` 的 `bin/agent-groups`
+- [ ] 先看计划：`scripts/install-node.sh --binary <path> --hub-url https://<domain> --join-token '<token>' --node-name '<name>' --dry-run`
+- [ ] 正式执行（去掉 `--dry-run`）：装 `~/.local/bin/{agent-groups,ag}`、写并加载用户服务（macOS LaunchAgent / Linux systemd `--user`）、幂等加 PATH、跑一次 `ag node join`
+- [ ] 需要系统级 unit（root，如 `/var/lib/agent-groups-node`）：用 `--system`，或按 §9.1 手工 unit
+- [ ] 验证：`ag node status --data-dir ~/.agent-groups-node`；Hub 设置 → 执行节点里新节点在线；服务日志 `<data-dir>/logs/node.out.log` / `node.err.log`（或 `journalctl --user -u agent-groups-node -f`）；新开终端 `command -v ag` 指向 `~/.local/bin/ag`（`--no-path` 时自行加 PATH）
+- [ ] 节点主机 `PATH`/`HOME` 能看见已登录的 runtime CLI，否则 Hub 报 `RUNTIME_UNAVAILABLE`（§9.1）
+
+### 远端 Node：升级 / 回滚（§9.2）
+
+- [ ] Boss 在 Hub 设置 → 执行节点点「更新」；节点自己下载并校验 sha256/size、预检 `version`、保留 `.prev`、30s 健康检查失败自动回退
+- [ ] 手工回退：节点主机 `ag node update --rollback`（或 Hub rollback action）；随后按需重启 Node 服务
+- [ ] 旧节点（早于 `node.update`）需手工升级一次
+
+### 远端 Node：卸载 / 重装（§9.4）
+
+- [ ] 先在 Hub 撤销节点：设置 → 执行节点 → 撤销（`DELETE /api/v1/nodes/<node-id>` 带 boss token）；否则 Hub 侧留离线节点、pending delivery 会失败
+- [ ] 看计划：`scripts/uninstall-node.sh --dry-run`，再执行 `scripts/uninstall-node.sh`（默认停/删服务、删 `ag`+`agent-groups`、清 shell rc 的 PATH 块，**数据保留**）
+- [ ] 只留二进制 / 只留 PATH 块：`--keep-binary` / `--keep-path`
+- [ ] 真的要清数据才 `--purge-data`（会打印将删的 `<data-dir>` 与 workspace root；不会删 `/`、`$HOME` 或空路径）
+- [ ] 验证：服务文件不在（`~/Library/LaunchAgents/com.agent-groups.node.plist` 或 `~/.config/systemd/user/agent-groups-node.service`）、`~/.local/bin/{ag,agent-groups}` 已删、shell rc 里没有 `agent-groups node installer: PATH` 行、Hub 节点列表已撤销
+- [ ] 重装 = 重新跑 `scripts/install-node.sh`：保留 `node.json`（旧 node token 仍有效）时不要带 `--join-token`；已在 Hub 撤销、要重新注册时，从 Hub 重新生成 join token 并加 `--rejoin`

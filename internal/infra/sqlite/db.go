@@ -138,6 +138,8 @@ const BaseVersion = 100
 // v102 is the platform-skill override marker (#58); v103 is the task dispatch
 // anchors migration (#85); v104 is the issue related docs migration (#73);
 // v105 is the watchdogs migration (#70).
+// v106 is the agent token usage events (#99); v107 adds the authoritative task
+// done_at (#99); v108 adds the agent runtime start time (#99).
 var migrations = []migration{
 	{
 		version: 101,
@@ -201,6 +203,63 @@ CREATE INDEX idx_issue_related_docs_issue ON issue_related_docs(issue_id, sort_o
 );
 CREATE INDEX idx_watchdogs_status_next_fire ON watchdogs(status, next_fire_at);
 CREATE INDEX idx_watchdogs_target ON watchdogs(target_agent_id);`,
+	},
+	{
+		version: 106,
+		name:    "agent token usage events",
+		sql: `
+-- Append-only per-write token usage events behind the dashboard token time
+-- series (issue 99). Historical usage before v106 has no events: the series
+-- starts from the first recorded event (existing cumulative totals stay in
+-- agent_token_usage and are not backfilled).
+CREATE TABLE agent_token_usage_events (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  agent_id    TEXT NOT NULL,
+  at          TEXT NOT NULL,
+  input       INTEGER NOT NULL DEFAULT 0,
+  output      INTEGER NOT NULL DEFAULT 0,
+  reasoning   INTEGER NOT NULL DEFAULT 0,
+  cache_read  INTEGER NOT NULL DEFAULT 0,
+  cache_write INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX idx_agent_token_usage_events_at ON agent_token_usage_events(at);
+CREATE INDEX idx_agent_token_usage_events_agent_at ON agent_token_usage_events(agent_id, at);
+`,
+	},
+	{
+		version: 107,
+		name:    "task done_at",
+		// Authoritative completion time for the dashboard task throughput. It is
+		// the latest real transition into done, matching the live rule in
+		// UpdateTask: a task reopened and completed again takes the later time.
+		// A transition is proven by its audit row: task.complete; task.status with
+		// status done and a fromStatus that is not done; task.update whose
+		// changes.status goes from a non-done value to done. Edits made while the
+		// task is already done do not count. Detail that is not valid JSON is
+		// skipped instead of failing the migration. A task with no proof keeps
+		// done_at NULL; updated_at is never used.
+		sql: `ALTER TABLE tasks ADD COLUMN done_at TEXT;
+ALTER TABLE tasks ADD COLUMN done_source TEXT;
+UPDATE tasks SET done_at = (SELECT MAX(a.created_at) FROM audit_log a
+  WHERE a.target = tasks.id
+    AND (
+      a.action = 'task.complete'
+      OR (a.action = 'task.status'
+          AND (CASE WHEN json_valid(a.detail) THEN json_extract(a.detail, '$.status') END) = 'done'
+          AND (CASE WHEN json_valid(a.detail) THEN json_extract(a.detail, '$.fromStatus') END) <> 'done')
+      OR (a.action = 'task.update'
+          AND (CASE WHEN json_valid(a.detail) THEN json_extract(a.detail, '$.changes.status.to') END) = 'done'
+          AND (CASE WHEN json_valid(a.detail) THEN json_extract(a.detail, '$.changes.status.from') END) <> 'done')
+    )) WHERE status = 'done' AND done_at IS NULL;
+UPDATE tasks SET done_source = 'audit' WHERE done_at IS NOT NULL AND done_source IS NULL;`,
+	},
+	{
+		version: 108,
+		name:    "agent runtime started_at",
+		// When the agent's runtime last came up (starting -> idle/running). Set
+		// by the status writers; no backfill, so pre-existing agents stay NULL
+		// (unknown) rather than borrowing updated_at.
+		sql: `ALTER TABLE agents ADD COLUMN runtime_started_at TEXT;`,
 	},
 }
 

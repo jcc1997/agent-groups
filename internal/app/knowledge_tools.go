@@ -66,6 +66,14 @@ const (
 	// preview so the sender would not see it. room_say has no pagination
 	// params.
 	roomSayInlineBytes = 4 * 1024
+	// projectInlineBytes is the inline budget for project_create / project_read.
+	// A project payload carries the starter Playbook (embedded template, ~1.2KB)
+	// plus its issue summaries; the 1KB generic cap would spill a freshly
+	// created project's own payload to node-local tmp, which fails for an agent
+	// that has been created but not started yet (the Node does not own it, so
+	// PersistToolOutput answers TOOL_FORBIDDEN and only a preview survives).
+	// Neither tool has pagination params; both are small metadata surfaces.
+	projectInlineBytes = 8 * 1024
 )
 
 // toolInlineByteBudget returns the inline byte cap for one tool. Every tool
@@ -83,6 +91,8 @@ func toolInlineByteBudget(tool string) int {
 		return roomSayInlineBytes
 	case "node_list":
 		return nodeListInlineBytes
+	case "project_create", "project_read":
+		return projectInlineBytes
 	default:
 		return maxInlineBytes
 	}

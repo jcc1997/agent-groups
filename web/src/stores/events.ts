@@ -28,6 +28,18 @@ export interface BoardActivityEvent {
   seq: number
 }
 
+/** True when a message payload carries a request or decision content part. */
+function carriesApprovalCard(data: Record<string, unknown>): boolean {
+  const message = asRecord(pick(data, 'message') ?? pick(data, 'msg'))
+  const content = pick(message, 'content') ?? pick(data, 'content')
+  if (!Array.isArray(content)) return false
+  return content.some((part) => {
+    if (!part || typeof part !== 'object') return false
+    const type = (part as { type?: unknown }).type
+    return type === 'request' || type === 'decision'
+  })
+}
+
 export interface KnowledgeActivityEvent {
   projectId: string
   path: string
@@ -51,6 +63,11 @@ export const useEventsStore = defineStore('events', () => {
   const resyncEpoch = ref(0)
   const boardActivity = ref<BoardActivityEvent | null>(null)
   const knowledgeActivity = ref<KnowledgeActivityEvent | null>(null)
+  // Dashboard refresh counters, one per kind so two kinds raised in the same tick
+  // both reach watchers: `agents` = agent status/working changed (summary, leaders);
+  // `approvals` = a request or decision card arrived (pending list).
+  const dashboardAgentsSeq = ref(0)
+  const dashboardApprovalsSeq = ref(0)
   const lastError = ref('')
   let boardActivitySeq = 0
   let knowledgeActivitySeq = 0
@@ -200,6 +217,11 @@ export const useEventsStore = defineStore('events', () => {
     return event
   }
 
+  function markDashboardActivity(kind: 'agents' | 'approvals'): void {
+    if (kind === 'agents') dashboardAgentsSeq.value += 1
+    else dashboardApprovalsSeq.value += 1
+  }
+
   function handleEvent(event: SseEvent): void {
     const agents = useAgentsStore()
     const rooms = useRoomsStore()
@@ -222,6 +244,7 @@ export const useEventsStore = defineStore('events', () => {
 
     switch (event.type) {
       case 'message.created': {
+        if (carriesApprovalCard(asRecord(event.data))) markDashboardActivity('approvals')
         rooms.applyIncomingMessage(event.data)
         // Refresh list previews / unread counts (leader list derives from agents).
         void agents.load(true)
@@ -234,6 +257,7 @@ export const useEventsStore = defineStore('events', () => {
         break
       }
       case 'message.updated':
+        if (carriesApprovalCard(asRecord(event.data))) markDashboardActivity('approvals')
         rooms.applyIncomingMessage(event.data, { countUnread: false })
         break
       case 'room.updated':
@@ -246,6 +270,7 @@ export const useEventsStore = defineStore('events', () => {
         break
       }
       case 'agent.status': {
+        markDashboardActivity('agents')
         agents.applyStatusEvent(event.data)
         // CoS is not part of GET /agents (default); patch its status/error
         // projection directly (T5a fields included when the hub sends them).
@@ -305,6 +330,7 @@ export const useEventsStore = defineStore('events', () => {
         break
       }
       case 'agent.working': {
+        markDashboardActivity('agents')
         working.handleSseData(event.data)
         // The agent started a turn: its earlier delivery failure is stale.
         const rawWorking = asRecord(event.data)
@@ -404,6 +430,8 @@ export const useEventsStore = defineStore('events', () => {
     resyncEpoch.value = 0
     boardActivity.value = null
     knowledgeActivity.value = null
+    dashboardAgentsSeq.value = 0
+    dashboardApprovalsSeq.value = 0
     lastError.value = ''
     wasDisconnected = false
   }
@@ -416,6 +444,8 @@ export const useEventsStore = defineStore('events', () => {
     resyncEpoch,
     boardActivity,
     knowledgeActivity,
+    dashboardAgentsSeq,
+    dashboardApprovalsSeq,
     lastError,
     start,
     stop,

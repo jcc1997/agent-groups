@@ -104,6 +104,7 @@ func init() {
 	registerHubSearchTool()
 	registerTaskSearchTool()
 	registerPendingRequestsTool()
+	registerAttentionTool()
 	registerWatchdogTools()
 	// B3 implements these in agent_tools_m7.go / settings_tools_m7.go and
 	// removes app/m7_tools_stub.go. Reserved here so the final tool surface is
@@ -112,6 +113,7 @@ func init() {
 	registerSettingsTools()
 	registerNodeTools()
 	registerTokenUsageTool()
+	registerMetricsQueryTool()
 }
 
 // ToolSpecs returns the MCP tools in a stable order (D3 §1.5 tools/list).
