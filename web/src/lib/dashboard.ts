@@ -310,7 +310,7 @@ export function tokenDataNote(
   now: number,
 ): string {
   if (tokenDataStart === undefined) return ''
-  if (tokenDataStart === null) return 'token 记录尚未开始，暂无数据'
+  if (tokenDataStart === null) return '从第一次产生用量起开始记录'
   const start = Date.parse(tokenDataStart)
   if (!Number.isFinite(start)) return ''
   const rangeStart = range === 'all' ? Number.NEGATIVE_INFINITY : now - RANGE_MS[range]

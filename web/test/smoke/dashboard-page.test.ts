@@ -240,7 +240,7 @@ describe('DashboardPage', () => {
     mocks.getDashboardSeries.mockResolvedValue({ ...SERIES, tokenDataStart: null, points: [] })
     const wrapper = mountPage()
     await flushPromises()
-    expect(wrapper.get('[data-testid="dash-chart-token-note"]').text()).toContain('token 记录尚未开始')
+    expect(wrapper.get('[data-testid="dash-chart-token-note"]').text()).toContain('从第一次产生用量起开始记录')
   })
 
   it('renders without errors against an old backend that omits the new fields', async () => {
@@ -250,7 +250,7 @@ describe('DashboardPage', () => {
     ])
     const wrapper = mountPage()
     await flushPromises()
-    expect(wrapper.find('[data-testid="dash-error"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid^="dash-error"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="dash-leader-uptime"]').text()).toBe('未知')
     expect(wrapper.find('[data-testid="dash-chart-token-note"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="dash-chart-task-note"]').exists()).toBe(false)
@@ -268,7 +268,7 @@ describe('DashboardPage', () => {
     mocks.getDashboardPending.mockRejectedValueOnce(new Error('没有权限'))
     const failed = mountPage()
     await flushPromises()
-    expect(failed.find('[data-testid="dash-error"]').exists()).toBe(true)
+    expect(failed.find('[data-testid^="dash-error"]').exists()).toBe(true)
   })
 })
 
@@ -460,7 +460,7 @@ describe('DashboardPage gaps, states and per-field errors (#229)', () => {
     expect(wrapper.find('[data-testid="dash-chart-token"] polyline').exists()).toBe(false)
     expect(wrapper.find('[data-testid="dash-chart-token"] circle').exists()).toBe(false)
     expect(wrapper.get('[data-testid="dash-chart-token-empty"]').exists()).toBe(true)
-    expect(wrapper.get('[data-testid="dash-chart-token-note"]').text()).toContain('token 记录尚未开始')
+    expect(wrapper.get('[data-testid="dash-chart-token-note"]').text()).toContain('从第一次产生用量起开始记录')
   })
 
   it('shows sleeping and stopped Leaders as 未运行, and 未知 only for a real unknown', async () => {
@@ -540,7 +540,7 @@ describe('DashboardPage gaps, states and per-field errors (#229)', () => {
     mocks.getDashboardSeries.mockRejectedValueOnce(new Error('系统繁忙'))
     await wrapper.get('[data-testid="dash-range-24h"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-testid="dash-error"]').text()).toContain('系统繁忙')
+    expect(wrapper.get('[data-testid^="dash-error"]').text()).toContain('系统繁忙')
 
     // Pending fails on an approval event, then succeeds on the next one.
     mocks.getDashboardPending.mockRejectedValueOnce(new Error('待审批失败'))
@@ -548,18 +548,18 @@ describe('DashboardPage gaps, states and per-field errors (#229)', () => {
     await flushPromises()
     await vi.advanceTimersByTimeAsync(1000)
     await flushPromises()
-    expect(wrapper.get('[data-testid="dash-error"]').text()).toContain('系统繁忙')
+    expect(wrapper.get('[data-testid^="dash-error"]').text()).toContain('系统繁忙')
 
     useEventsStore().dashboardApprovalsSeq += 1
     await vi.advanceTimersByTimeAsync(1000)
     await flushPromises()
     // Pending recovered, but series is still failing: its banner stays.
-    expect(wrapper.get('[data-testid="dash-error"]').text()).toContain('系统繁忙')
+    expect(wrapper.get('[data-testid^="dash-error"]').text()).toContain('系统繁忙')
 
     // Series loads again: the banner goes away.
     await wrapper.get('[data-testid="dash-range-7d"]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-testid="dash-error"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid^="dash-error"]').exists()).toBe(false)
   })
 
   it('never shows default zeros before the first full load, even when a range change lands first', async () => {
@@ -575,10 +575,56 @@ describe('DashboardPage gaps, states and per-field errors (#229)', () => {
     await wrapper.get('[data-testid="dash-range-24h"]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-testid="dash-status-working"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="dash-leaders"] .dash-table').exists()).toBe(false)
+    // Sections load independently: Leaders are already shown; only the summary is a skeleton.
+    expect(wrapper.findAll('[data-testid="dash-leader-row"]')).toHaveLength(2)
 
     resolveSummary(SUMMARY)
     await flushPromises()
     expect(wrapper.get('[data-testid="dash-status-working"]').text()).toContain('2')
+  })
+})
+
+describe('DashboardPage sections load on their own (#228)', () => {
+  it('shows only the failing section as an error; the others keep their data', async () => {
+    mocks.getDashboardPending.mockRejectedValueOnce(new Error('待审批接口 500'))
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="dash-error-pending"]').text()).toContain('待审批接口 500')
+    // Pending shows neither a skeleton nor a fake empty state while it is in error.
+    expect(wrapper.find('[data-testid="dash-pending-empty"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="dash-pending-row"]').exists()).toBe(false)
+    // Everything else renders normally.
+    expect(wrapper.get('[data-testid="dash-status-working"]').text()).toContain('2')
+    expect(wrapper.findAll('[data-testid="dash-leader-row"]')).toHaveLength(2)
+    expect(wrapper.find('[data-testid="dash-chart-issue"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid^="dash-error-summary"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid^="dash-error-leaders"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid^="dash-error-series"]').exists()).toBe(false)
+  })
+
+  it('shows a section error in place of its skeleton when that section never loads', async () => {
+    mocks.getDashboardLeaders.mockRejectedValueOnce(new Error('leaders 500'))
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(wrapper.get('[data-testid="dash-error-leaders"]').text()).toContain('leaders 500')
+    expect(wrapper.find('[data-testid="dash-leader-row"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="dash-leaders-empty"]').exists()).toBe(false)
+  })
+
+  it('never shows the backfill note, which is written for developers', async () => {
+    mocks.getDashboardSeries.mockResolvedValue({ ...SERIES, backfillNote: 'backfilled from turns log; 12-29..31 unknown' })
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('backfilled')
+    expect(wrapper.find('[data-testid="dash-series-note"]').exists()).toBe(false)
+  })
+
+  it('aligns every pending type tag in a fixed-width column', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+    const kinds = wrapper.findAll('.dash-pending-kind')
+    expect(kinds).toHaveLength(PENDING.length)
+    expect(kinds[0]!.text()).toContain('Final Rollup')
   })
 })

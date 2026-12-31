@@ -43,7 +43,6 @@ import { useEventsStore } from '../../stores/events'
 import { useProjectsStore } from '../../stores/projects'
 import Button from '../ui/Button.vue'
 import DashboardLineChart from './DashboardLineChart.vue'
-import EmptyState from '../ui/EmptyState.vue'
 import ErrorBanner from '../ui/ErrorBanner.vue'
 import Icon from '../ui/Icon.vue'
 import PageHeader from '../ui/PageHeader.vue'
@@ -61,8 +60,6 @@ const events = useEventsStore()
 type DashboardField = 'summary' | 'leaders' | 'series' | 'pending'
 type DashboardActivityKind = 'agents' | 'approvals'
 
-const DASHBOARD_FIELDS: readonly DashboardField[] = ['summary', 'leaders', 'series', 'pending']
-
 const projectId = ref('')
 const range = ref<DashboardRange>(DEFAULT_DASHBOARD_RANGE)
 const summary = ref<DashboardSummary>({ working: 0, idle: 0, error: 0, stalled: 0, byRole: {} })
@@ -77,15 +74,14 @@ const pendingTotal = ref(0)
 const loading = ref(false)
 const nowTick = ref(Date.now())
 
-// Each field counts as loaded only after its own fetch succeeded at least once.
-// Until all four are, the page shows skeletons, never a default 0 as real data.
+// Each section loads and fails on its own. A section shows a skeleton until its
+// field has loaded once, never a default 0 as real data.
 const loaded = reactive<Record<DashboardField, boolean>>({
   summary: false,
   leaders: false,
   series: false,
   pending: false,
 })
-const ready = computed(() => DASHBOARD_FIELDS.every((field) => loaded[field]))
 
 // Errors are per field: a field's error clears only when that field loads again.
 const fieldErrors = reactive<Record<DashboardField, string>>({
@@ -94,7 +90,9 @@ const fieldErrors = reactive<Record<DashboardField, string>>({
   series: '',
   pending: '',
 })
-const error = computed(() => DASHBOARD_FIELDS.map((field) => fieldErrors[field]).find(Boolean) ?? '')
+const retry = (): void => {
+  void refresh()
+}
 
 let loadSeq = 0
 let timer: ReturnType<typeof setInterval> | null = null
@@ -393,22 +391,21 @@ onBeforeUnmount(() => {
       </template>
     </PageHeader>
 
-    <ErrorBanner
-      v-if="error"
-      :message="error"
-      test-id="dash-error"
-      :on-retry="() => void refresh()"
-      :retrying="loading"
-    />
-
     <!-- A. Agent status counts (global, not affected by the project filter) -->
     <section class="dash-section" data-testid="dash-status">
-      <div v-if="!ready" class="dash-stats" aria-hidden="true">
+      <ErrorBanner
+        v-if="fieldErrors.summary"
+        :message="fieldErrors.summary"
+        test-id="dash-error-summary"
+        :on-retry="retry"
+        :retrying="loading"
+      />
+      <div v-if="!loaded.summary && !fieldErrors.summary" class="dash-stats" aria-hidden="true">
         <div v-for="index in 4" :key="index" class="dash-stat">
           <Skeleton variant="text" :lines="2" />
         </div>
       </div>
-      <div v-else class="dash-stats">
+      <div v-else-if="loaded.summary" class="dash-stats">
         <div
           v-for="card in statusCards"
           :key="card.key"
@@ -426,11 +423,20 @@ onBeforeUnmount(() => {
     <!-- B. Leader panel -->
     <section class="dash-section" data-testid="dash-leaders">
       <SectionHeader title="Leader" />
-      <div v-if="!ready" class="dash-table-card">
+      <ErrorBanner
+        v-if="fieldErrors.leaders"
+        :message="fieldErrors.leaders"
+        test-id="dash-error-leaders"
+        :on-retry="retry"
+        :retrying="loading"
+      />
+      <div v-if="!loaded.leaders && !fieldErrors.leaders" class="dash-table-card">
         <Skeleton variant="row" :count="3" />
       </div>
-      <EmptyState v-else-if="!leaders.length" title="暂无 Leader" />
-      <div v-else class="dash-table-card">
+      <p v-else-if="loaded.leaders && !leaders.length" class="dash-empty" data-testid="dash-leaders-empty">
+        暂无 Leader
+      </p>
+      <div v-else-if="loaded.leaders" class="dash-table-card">
         <div class="dash-table-wrap">
           <div class="dash-table" role="table" aria-label="Leader 面板">
             <div class="dash-table__row dash-table__row--head" role="row">
@@ -517,10 +523,17 @@ onBeforeUnmount(() => {
           </button>
         </div>
       </div>
-      <div v-if="!ready" class="dash-charts">
+      <ErrorBanner
+        v-if="fieldErrors.series"
+        :message="fieldErrors.series"
+        test-id="dash-error-series"
+        :on-retry="retry"
+        :retrying="loading"
+      />
+      <div v-if="!loaded.series && !fieldErrors.series" class="dash-charts">
         <Skeleton variant="card" :count="3" />
       </div>
-      <div v-else class="dash-charts">
+      <div v-else-if="loaded.series" class="dash-charts">
         <DashboardLineChart
           title="Issue 吞吐"
           :points="issuePoints"
@@ -546,27 +559,29 @@ onBeforeUnmount(() => {
           :note="tokenNote"
         />
       </div>
-      <p
-        v-if="ready && series.backfillNote && !tokenNote"
-        class="dash-note"
-        data-testid="dash-series-note"
-      >
-        {{ series.backfillNote }}
-      </p>
     </section>
 
     <!-- D. Current pending approvals (read-only; click jumps to the target) -->
     <section class="dash-section" data-testid="dash-pending">
       <SectionHeader title="当前待审批" />
-      <div v-if="!ready" class="dash-table-card">
+      <ErrorBanner
+        v-if="fieldErrors.pending"
+        :message="fieldErrors.pending"
+        test-id="dash-error-pending"
+        :on-retry="retry"
+        :retrying="loading"
+      />
+      <div v-if="!loaded.pending && !fieldErrors.pending" class="dash-table-card">
         <Skeleton variant="row" :count="2" />
       </div>
-      <EmptyState
-        v-else-if="!pending.length"
-        title="没有待审批"
+      <p
+        v-else-if="loaded.pending && !pending.length"
+        class="dash-empty"
         data-testid="dash-pending-empty"
-      />
-      <template v-else>
+      >
+        没有待审批
+      </p>
+      <template v-else-if="loaded.pending">
         <p
           v-if="pendingTotalText"
           class="dash-note"
@@ -583,7 +598,9 @@ onBeforeUnmount(() => {
               :disabled="!pendingPath(item)"
               @click="openPending(item)"
             >
-              <Tag :alert="item.kind === 'final_rollup'">{{ pendingKindLabel(item.kind) }}</Tag>
+              <span class="dash-pending-kind">
+                <Tag :alert="item.kind === 'final_rollup'">{{ pendingKindLabel(item.kind) }}</Tag>
+              </span>
               <span class="dash-pending-main">
                 <span class="dash-pending-title">{{ item.title || item.body || '待审批请求' }}</span>
                 <span v-if="pendingSummary(item)" class="dash-pending-summary">
@@ -833,14 +850,26 @@ onBeforeUnmount(() => {
 }
 .dash-pending-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
+  gap: 2px var(--space-2);
   font-family: var(--mono);
   font-size: 9.5px;
   color: var(--muted);
   min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
+}
+.dash-pending-kind {
+  display: inline-flex;
+  flex: 0 0 96px;
+  width: 96px;
+  min-width: 0;
+}
+.dash-empty {
+  margin: 0;
+  padding: var(--space-3) var(--space-3);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
 }
 .dash-pending-target {
   min-width: 0;

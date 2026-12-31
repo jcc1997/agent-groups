@@ -43,7 +43,7 @@ describe('dashboard unknown-data helpers', () => {
   })
 
   it('says when token recording has not started, and stays silent for an old backend', () => {
-    expect(tokenDataNote(null, '7d', now)).toBe('token 记录尚未开始，暂无数据')
+    expect(tokenDataNote(null, '7d', now)).toBe('从第一次产生用量起开始记录')
     expect(tokenDataNote(undefined, '7d', now)).toBe('')
     expect(tokenDataNote('not-a-date', '7d', now)).toBe('')
   })
