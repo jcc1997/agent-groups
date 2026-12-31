@@ -701,6 +701,12 @@ func (a *App) deliverSystemRowLocked(ctx context.Context, agentID, text, snapsho
 	if text == "" {
 		return false
 	}
+	// #54 C2b: never push a system/notice delivery while a compact intent is
+	// running for this agent; finishCompact re-checks the idle notice push and
+	// kicks the pending drain once compaction ends.
+	if a.compactBlocksDelivery(agentID) {
+		return false
+	}
 	if agent, found, err := a.store.GetAgent(ctx, agentID); err == nil && found {
 		switch agent.Status {
 		case shared.AgentStopped, shared.AgentError, shared.AgentArchived:

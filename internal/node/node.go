@@ -294,7 +294,11 @@ func encodeCapabilities(detection shared.RuntimeDetection) json.RawMessage {
 		// ModelsRefresh advertises hub.node.models.refresh support. Additive:
 		// old nodes omit it and the Hub refuses refresh cleanly.
 		ModelsRefresh bool `json:"modelsRefresh,omitempty"`
-	}{ToolOutput: true, ModelsRefresh: true}
+		// Compact advertises hub.agent.compact support (#54 C1b). Additive:
+		// old nodes omit it and the Hub refuses compact fast with
+		// runtime.ErrUnsupported instead of sending an unknown frame.
+		Compact bool `json:"compact,omitempty"`
+	}{ToolOutput: true, ModelsRefresh: true, Compact: true}
 	for _, name := range shared.Runtimes() {
 		info := detection[name]
 		if !info.Available {
