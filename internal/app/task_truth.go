@@ -34,6 +34,12 @@ func decorateTaskRecord(reqStatus string, task shared.Task, owners map[string]sh
 	if task.OwnerAgentID != "" {
 		owner, found = owners[task.OwnerAgentID]
 	}
+	// Dispatch anchor reply pointer (derived; empty for legacy tasks without
+	// an anchor — never blocking).
+	task.HandbackReplyHint = ""
+	if root := strings.TrimSpace(task.ThreadRootID); root != "" {
+		task.HandbackReplyHint = "room_say reply_to=" + root
+	}
 	work.ApplyTaskTruth(&task, work.DescribeTask(reqStatus, task, owner, found))
 	return task
 }

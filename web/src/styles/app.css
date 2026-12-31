@@ -925,6 +925,16 @@ pre.md-code-block { position: relative; }
 .md-mermaid-diagram svg { max-width: 100%; height: auto; }
 pre.md-mermaid-fallback { border-color: var(--hair-strong); }
 .md-task-checkbox { margin: 0 .4em 0 0; vertical-align: middle; }
+/* Document Markdown images (MarkdownView document mode): Hub pool images are
+   fetched with auth and shown inline; clicking opens the lightbox viewer. */
+.md-image { display: block; max-width: 100%; height: auto; margin: var(--space-2) 0; border: 1px solid var(--hair); border-radius: 6px; cursor: zoom-in; }
+.md-image[data-md-image-state="loading"] { min-height: 120px; background: var(--sheet-2); }
+.md-image-error { display: inline-block; padding: var(--space-2) var(--space-3); border: 1px dashed var(--hair-strong); border-radius: 6px; color: var(--muted); font-size: 12px; }
+.md-image-blocked { color: var(--muted); font-family: var(--mono); font-size: 11px; overflow-wrap: anywhere; }
+.md-image-lightbox { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(12, 14, 20, .82); cursor: zoom-out; }
+.md-image-lightbox img { max-width: min(92vw, 1400px); max-height: 90vh; border-radius: 10px; box-shadow: 0 16px 48px rgba(0, 0, 0, .45); }
+.md-image-lightbox-close { position: absolute; top: 14px; right: 18px; width: 34px; height: 34px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, .35); background: rgba(0, 0, 0, .35); color: #fff; font-size: 20px; line-height: 1; cursor: pointer; }
+.md-image-lightbox-close:focus-visible { outline: 2px solid var(--copper); outline-offset: 2px; }
 .msg-images { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
 .msg-images img { max-width: 220px; max-height: 180px; border-radius: 8px; border: 1px solid var(--hair); display: block; }
 .msg.boss .msg-images { justify-content: flex-end; }

@@ -2,6 +2,7 @@ package app
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"agent-groups/internal/domain/agents"
@@ -64,7 +65,7 @@ func driftPlatformSkill(t *testing.T, e *m7Env, id, body string) {
 	if err != nil || !found {
 		t.Fatalf("get skill %s: found=%v err=%v", id, found, err)
 	}
-	if err := e.store.UpdateSkill(e.ctx, id, sk.Name, sk.Description, body, sk.DefaultSelected, sk.Enabled, nowString()); err != nil {
+	if err := e.store.UpdateSkill(e.ctx, id, sk.Name, sk.Description, body, sk.DefaultSelected, sk.Enabled, sk.PlatformOverridden, nowString()); err != nil {
 		t.Fatalf("drift skill %s: %v", id, err)
 	}
 }
@@ -237,4 +238,103 @@ func TestPlatformSkillsResyncReportsMissingEmbeddedSkill(t *testing.T) {
 	if failed := resyncIDs(t, out, "failed"); !hasID(failed, "advance-issue") {
 		t.Fatalf("failed = %v, want advance-issue", failed)
 	}
+}
+
+// TestPlatformSkillsResyncSkipsOverridden proves resync never clobbers a
+// platform skill edited by the CoS: the overridden row is skipped and reported
+// (skippedOverridden + warnings) in both dryRun and real runs, while an
+// unmodified drifted builtin still resyncs.
+func TestPlatformSkillsResyncSkipsOverridden(t *testing.T) {
+	e := newM7Env(t)
+	secID, _ := e.seedCoS()
+	overrideBody := "# 聊需求\n\nCOS-OVERRIDE-BODY\n"
+	if _, toolErr := e.callTool(secID, "skill_update", map[string]any{
+		"id": "chat-requirements", "body": overrideBody,
+	}); toolErr != nil {
+		t.Fatalf("cos override chat-requirements: %v", toolErr)
+	}
+	driftPlatformSkill(t, e, "talk-to-leaders", "un-overridden drift")
+
+	// dryRun: overridden skipped, drift planned, nothing written.
+	dry, toolErr := e.callTool(secID, "platform_skills_resync", map[string]any{"dryRun": true})
+	if toolErr != nil {
+		t.Fatalf("dry-run resync: %v", toolErr)
+	}
+	if skipped := resyncIDs(t, dry, "skippedOverridden"); !hasID(skipped, "chat-requirements") {
+		t.Fatalf("dry-run skippedOverridden = %v, want chat-requirements", skipped)
+	}
+	if updated := resyncIDs(t, dry, "updated"); !hasID(updated, "talk-to-leaders") || hasID(updated, "chat-requirements") {
+		t.Fatalf("dry-run updated = %v, want talk-to-leaders only", updated)
+	}
+	dryWarnings := resyncWarnings(t, dry)
+	if !strings.Contains(strings.Join(dryWarnings, "\n"), "chat-requirements") {
+		t.Fatalf("dry-run warnings = %v, want a chat-requirements override warning", dryWarnings)
+	}
+	if live, _, _ := e.store.GetSkill(e.ctx, "chat-requirements"); live.Body != overrideBody {
+		t.Fatalf("dry run overwrote the overridden body")
+	}
+	if live, _, _ := e.store.GetSkill(e.ctx, "talk-to-leaders"); live.Body != "un-overridden drift" {
+		t.Fatalf("dry run wrote the drifted body")
+	}
+	auditBefore := resyncAuditCounts(t, e)
+
+	// Real run: overridden stays, drift syncs, audit reports the skip.
+	out, toolErr := e.callTool(secID, "platform_skills_resync", map[string]any{})
+	if toolErr != nil {
+		t.Fatalf("resync: %v", toolErr)
+	}
+	if skipped := resyncIDs(t, out, "skippedOverridden"); !hasID(skipped, "chat-requirements") {
+		t.Fatalf("skippedOverridden = %v, want chat-requirements", skipped)
+	}
+	if updated := resyncIDs(t, out, "updated"); len(updated) != 1 || updated[0] != "talk-to-leaders" {
+		t.Fatalf("updated = %v, want [talk-to-leaders]", updated)
+	}
+	live, _, _ := e.store.GetSkill(e.ctx, "chat-requirements")
+	if live.Body != overrideBody || !live.PlatformOverridden {
+		t.Fatalf("overridden skill after resync = %+v, want body untouched and overridden", live)
+	}
+	_, canonicalTalk := agents.SkillContent("talk-to-leaders")
+	if drift, _, _ := e.store.GetSkill(e.ctx, "talk-to-leaders"); drift.Body != canonicalTalk {
+		t.Fatalf("un-overridden drift not resynced")
+	}
+	after := resyncAuditCounts(t, e)
+	if after["skill.resync"] != auditBefore["skill.resync"]+1 {
+		t.Fatalf("resync audit count = %v, want one more than %v", after, auditBefore)
+	}
+	var detail string
+	if err := e.db.QueryRow(`SELECT detail FROM audit_log WHERE action = 'skill.resync' ORDER BY id DESC LIMIT 1`).Scan(&detail); err != nil {
+		t.Fatalf("skill.resync detail: %v", err)
+	}
+	if !strings.Contains(detail, `"skippedOverridden":["chat-requirements"]`) {
+		t.Fatalf("skill.resync detail = %s, want skippedOverridden", detail)
+	}
+
+	// Explicit reset restores the canonical body and clears the override, so a
+	// later resync sees it as unchanged rather than skipped.
+	if _, toolErr := e.callTool(secID, "skill_reset", map[string]any{"id": "chat-requirements"}); toolErr != nil {
+		t.Fatalf("skill_reset chat-requirements: %v", toolErr)
+	}
+	out3, toolErr := e.callTool(secID, "platform_skills_resync", map[string]any{})
+	if toolErr != nil {
+		t.Fatalf("resync after reset: %v", toolErr)
+	}
+	if skipped := resyncIDs(t, out3, "skippedOverridden"); len(skipped) != 0 {
+		t.Fatalf("skippedOverridden after reset = %v, want none", skipped)
+	}
+	if unchanged := resyncIDs(t, out3, "unchanged"); !hasID(unchanged, "chat-requirements") {
+		t.Fatalf("unchanged after reset = %v, want chat-requirements", unchanged)
+	}
+}
+
+func resyncWarnings(t *testing.T, out map[string]any) []string {
+	t.Helper()
+	raw, ok := out["warnings"].([]any)
+	if !ok {
+		t.Fatalf("warnings = %#v, want a list", out["warnings"])
+	}
+	outWarnings := make([]string, 0, len(raw))
+	for _, v := range raw {
+		outWarnings = append(outWarnings, v.(string))
+	}
+	return outWarnings
 }

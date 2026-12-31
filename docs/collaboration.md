@@ -48,6 +48,7 @@ Leader 和 Niuma 的共同/角色提示词与人格只出现 CoS，不出现 Bos
 | task | 任意 issue 下的任务创建/更新/指派/状态/备注；不受旧 in-flight 守卫 | 仅自己负责 issue 下的任务；非 owner 直接拒绝（in-flight 时受守卫拦截） | 仅自己负责任务的 `status`/`branch`/`mrUrl`，以及 `task_status`/`task_note`（不能把 status 设 `done`/`cancelled`；`done` 走 Handback 请求卡等 Leader 批准，取消由 Leader/CoS 做）；不可创建/指派 | 查询、stale、对账路由 |
 | 项目白板 `.board.jsonl` | `board_read`/`board_edit` | `board_read`/`board_edit` | 只读（不可 `board_edit`） | `GET /api/v1/projects/{id}/board`、`POST /api/v1/projects/{id}/board/ops` |
 | 项目知识 | `kb_*`（读/写/删/索引）、`knowledge_*` | `kb_*`（写/删/索引）、`knowledge_*`（project/boss 根） | 项目知识可读；boss 根不可读写；agent 根仅自己的；任何知识工具不可写/删 `*.board.jsonl`；project 根写/append 仅 `.md`/`.markdown` | `GET .../knowledge/tree`、`GET .../knowledge/file`、`PUT .../knowledge/file`（仅 `.md`/`.markdown` ≤256KB，拒绝 `.board.jsonl`） |
+| Agent 私有知识 | `knowledge_*` 仅自己的 agent 根（不能读他人） | 同 CoS | 同 CoS | `GET /api/v1/agents/{id}/knowledge/tree`、`GET .../file?path=`、`GET .../search?q=`（Boss-only、只读、可看任意 Agent）；UI 入口：设置页 → 数据与关于 → 私有知识 |
 | Agent runtime 管理 | `agent_list`/`agent_get` 查看（默认排除 cos；`agent_get` 可看 cos），`agent_update`、`agent_start`/`agent_stop`、`agent_delete`（归档），新增 `agent_restart`/`agent_continue`/`agent_reset_session`（均仅 CoS；新工具不能操作 cos；对 Niuma 仅作全局兜底） | 只能操作自己名下 Niuma：`worker_list`/`worker_spawn`/`worker_config`（含 `provider`/`projectId`/`inherit`）/`worker_stop`，新增 `worker_start`/`worker_restart`/`worker_continue`/`worker_reset_session`/`worker_archive` | 不可调用（`worker_*` 为 leader 专用；`agent_*` 仅 cos，均拒绝） | `POST /api/v1/agents/{id}/start|stop|restart|retry|reset-session`（`restart` 可选 body `{"when":"now"|"idle"}`；`when=idle` 为“等它空下来再重启”，仅 Boss HTTP）、`PATCH /api/v1/agents/{id}/config`、`DELETE /api/v1/agents/{id}`（归档；不能删 cos）；可管理包括 cos 在内的全部 agent |
 | Token 用量 | `token_usage`（任意 agent；省略 `agentId` 返回所有有记录 agent，含名称） | `token_usage`（自己或名下 Niuma；省略=自己；其他人 `FORBIDDEN`） | `token_usage`（只能查自己；省略=自己；其他人 `FORBIDDEN`） | — |
 
@@ -68,13 +69,21 @@ Leader 和 Niuma 的共同/角色提示词与人格只出现 CoS，不出现 Bos
 ### Issue 关联文档（#73，2026-12-31）
 
 - **模型**：`IssueRelatedDoc` JSON `{issueId, path, title, addedBy, addedAt, sortOrder, available, missing?}`；`path` 是 issue 所在项目知识库的相对路径；`available` / `missing` 是读路径派生（不持久化）。`GET /api/v1/issues/{id}` 的 `IssueDetail.relatedDocs` 非 nil。
-- **存储**：sqlite 表 `issue_related_docs`（PK `(issue_id, path)` 去重，索引 `(issue_id, sort_order, added_at)`，FK `issues(id)`），migration **v102**（与 #85 的 v101 task 锚点列互不依赖）。同 issue + 同 path 幂等：add/remove 重复调用不报错、不改已有行。
+- **存储**：sqlite 表 `issue_related_docs`（PK `(issue_id, path)` 去重，索引 `(issue_id, sort_order, added_at)`，FK `issues(id)`），migration **v104**（位于 #60 v101 / #58 v102 / #85 v103 之后）。同 issue + 同 path 幂等：add/remove 重复调用不报错、不改已有行。
 - **MCP 工具**：
   - `issue_docs_list {issueId}`（任意角色可读）→ `{issueId, docs:[IssueRelatedDoc]}`（按 `sort_order, added_at, path` 排序）；按查看者读权限过滤（无权限条目不返回、不泄露标题）；原文档已删 → `missing:true, available:false` 且 `title` 置空只留 path。
   - `issue_docs_add {issueId, path, title?, sortOrder?}` → `{issueId, doc, added}`：CoS 任意 issue；Leader 仅自己负责的 issue；Boss（HTTP）可；Niuma 只读（`FORBIDDEN`）。`path` 必须是该 issue 所在项目知识库存在且调用者可读的相对路径；URL/外链、绝对路径、`..` 拒绝为 `BAD_ARG`；`title` 默认文件名（≤300 runes）。同 `(issueId, path)` 幂等（`added:false`、不改旧行、不写审计）；成功写审计 `issue.doc.add`。
   - `issue_docs_remove {issueId, path}` → `{issueId, path, removed}`：同写权限；幂等（`removed:false` 不写审计）；成功写审计 `issue.doc.remove`。
 - **HTTP（Boss token）**：`GET /api/v1/issues/{id}/docs` → `{issueId, docs}`；`POST /api/v1/issues/{id}/docs` body `{path, title?, sortOrder?}` → `{issueId, doc, added}`；`DELETE /api/v1/issues/{id}/docs?path=<urlencoded>` → `{issueId, path, removed}`（缺 path `BAD_ARG`）；`GET /api/v1/issues/{id}` 的 `IssueDetail` 带 `relatedDocs`。
 - **权限与审计**：读任意角色（按项目知识库读权限过滤）；写 CoS / 负责 Leader / Boss；审计 target=issueId，detail 含 `issueId`/`path`（add 另带 `title`/`sortOrder`）。
+
+### Task 派工锚点（#85，2026-12-31）
+
+- **字段**：`shared.Task` 有可空锚点 `threadRootId` / `dispatchMessageId` / `dispatchRoomId`（旧 task 为空/`null`；DB 迁移 v103 给 `tasks` 加这三列，旧行 NULL）。读路径另派生 `handbackReplyHint`（有锚点时 = `room_say reply_to=<threadRootId>`，无锚点为空）与 `anchorNote`（`task_read` 返回：有锚点写明回复入口；无锚点明确写「无派工锚点（旧 task）…不阻塞」）。
+- **自动建锚点**：`task_create` 带 `ownerAgentId`（直接指派给可运行的 Niuma）时，在该 Niuma 的 office 房间（该 leader 的共享团队房间）插一条派工消息作 **thread 根**并写回三字段：作者是发起方（Leader/CoS），`mentions` 含 owner，内容含 taskId、标题、issue 编号与标题、负责人、`task_read` 指针与 `reply_to=<threadRootId>`；无 owner（backlog）不发消息、锚点留空。
+- **task_assign**：无锚点的 task 指派给 Niuma → 发「派工」消息并写回锚点；改派给另一位 Niuma → 在**新 owner 的 office 房间**发「改派」消息（含原负责人）并更新锚点（新 thread 根：改派可能跨 Leader/房间）；同一 owner 且已有锚点 → 幂等不重发；置空 owner 或非 Niuma owner → 不发消息、保留原锚点。
+- **Niuma 怎么回**：回复、讨论与 Handback 用 `room_say` 的 `reply_to=<threadRootId>`（`task_read` 的 `handbackReplyHint` 就是这一串）；`task_read` / `task_list` 都返回锚点字段。旧 task 无锚点不阻塞：照常读、照常在可见 thread/office 房间交 Handback。
+- **消息管线**：派工/改派消息在 task 写入事务内 `InsertMessage` + `UpdateTask`，提交后发布 `message.created` 并走既有 office 路由/投递/通知管线 fanout；它是自动副作用，不走 `room_say` 的成员/追平 gate（CoS 不是 office 成员也能建锚点）。
 
 > **历史提示词条文（prompt-v6 / v7 / v8，已过时）**：以下小节只记录旧版本文案，不代表现行行为；现行规则见上文 §1–§2 与下方 prompt-v10。历史条文中的 Boss 字样也仅反映当时文本，现行 Leader/Niuma 提示词只出现 CoS（见 §2）。
 
@@ -111,6 +120,8 @@ Leader 和 Niuma 的共同/角色提示词与人格只出现 CoS，不出现 Bos
 
 把旧 `PlatformIntro`、`CollaborationWorkflow` 与硬规则里的协作约定合并成一份固定的**共同提示词**（`prompts/common.md`），并新增三份按角色注入的**角色提示词**（`prompts/cos.md`、`leader.md`、`niuma.md`）：
 
+固定层正文（含 L1 硬规则 `prompts/hard_rules.md`）与 9 个内置 skill 全部是嵌入 markdown 模板；新项目 Playbook 起步稿同样来自嵌入模板 `internal/domain/work/templates/starter.md`。
+
 - **共同提示词**：平台能力边界（Hub 提供能力、不规定流程；平台对象；自托管、不依赖云端、不泄露密钥）；上下级（Niuma→Leader→CoS 不越级，Leader 之间不直接商量）；只有 `room_say` 说的话别人看得见，接活先用自己话复述再动手，有新内容才说、没有就 `no_reply`；团队房间双方的事进 thread、主对话派 task/说全员的事；Leader 房间同一件事回复原消息、新事另发；合并/发布/删除/花钱先问上一级（Playbook 许可除外）；「做完了」附打得开的证据，没验证直说；六个词（Track/Frame/Brief/Handback/Rollup/Proposal）与 Swarm 是并行打法、验收 Rollup 是冻结快照。
 - **角色提示词**：CoS 替 Boss 管所有项目、只看不改、先答 Boss、需要时先 `page_router action=current` 确认 Boss 当前页（页面上下文不随消息送达）、等「开工」、停下前看 `notice_list`/`work_overview`、先结论说人话、记 Boss 习惯与各线进展；Leader 对 issue 从 Frame 到验收负责、Frame 等 CoS 批准、不自己新增 issue（发 Proposal）、停下前说清下一步；Niuma 把一个 task 按 Brief 做完整、不清楚先问 Leader、停下前必有 Handback/卡点/在等谁。
 - **人格只写风格**：5 个内置人格（3 leader + `cos-default` + `niuma-default`）去掉职责与协作规则，只保留说话/做事风格；`cos-default` 换成新 CoS 风格，不再是助理/文书；Leader/Niuma 人格不出现 Boss。
@@ -144,9 +155,11 @@ Leader 和 Niuma 的共同/角色提示词与人格只出现 CoS，不出现 Bos
 
 主要内置内容见 [skills.md](skills.md) 与 PRD 8.4–8.6（PRD 为设计稿；以 skill 源文件与本页为准）；新 skill 正文不重复共同/角色提示词里的通用规则。
 
-**权限**：boss 可覆盖一切；**cos 可改/删 platform 固定项之外的一切**（leader/cos/boss 自建项）；**leader 可改/删 leader-created**；niuma 不可读写 skill 仓库；`defaultSelected` 仅 boss 可改；`skill_list/get` 对 leader/cos 可读 enabled 项。UI：`/settings/skills` 与 Leader 配置页 Skills 分区。
+**权限**：boss 可覆盖一切；**cos 可改任何技能**：非 platform 行可改/删（leader/cos/boss 自建项）；内置 platform 行是**可编辑初始模板**，cos 可改其 `name`/`description`/`body`，但 `id`（slug）/`enabled`/`defaultSelected` 仍归管理面，且不能删除/重命名 platform 行；**leader 可改/删 leader-created**；niuma 不可读写 skill 仓库；`skill_list/get` 对 leader/cos 可读 enabled 项。UI：`/settings/skills` 与 Leader 配置页 Skills 分区。
 
-**平台技能更新自动发布（发布到现有选中 agent）**：boss 更新 `createdByKind=platform` 的技能成功后，若对现有选中 agent 有**生效变化**（`body`、`name`、`description`、`enabled` 或 slug rename；仅 `defaultSelected` 变化不算），Hub 自动发布给现有**非 archived** 且原始 `config.skills` 选中该 id（rename 时旧/新 id）的 agent（leader / cos / niuma 均适用），**不逐个改写 agent config**：
+**内置 skill 是可编辑初始模板（覆盖标记 / 默认值 / 恢复默认）**：内置 platform 行不是永久不可改。cos `skill_update` 改 platform 行的 `name`/`description`/`body` 且内容有变化时，该行置 `platform_overridden`（`skills.platform_overridden`，schema v102），`skill.update` 审计 `detail` 记 `changedBy`（及 `actorKind`）/`overridden`；非 platform 行不受影响。`skill_get` 对 platform 行额外返回内嵌 canonical 的 `defaultName`/`defaultDescription`/`defaultBody` 与 `overridden`（`skill_list` 也带 `overridden`）。cos 可用 MCP `skill_reset`（仅 cos、仅 platform 行）把 `name`/`description`/`body` 恢复为内嵌 canonical（`agents.SkillContent` + 现有平台名称/描述来源），清覆盖标记、写 `skill.reset` 审计，并按既有 `skill.publish` 路径刷新选中 agent；非 platform 行返回 `BAD_ARG`。
+
+**平台技能更新自动发布（发布到现有选中 agent）**：boss 或 cos 更新 `createdByKind=platform` 的技能成功后，若对现有选中 agent 有**生效变化**（`body`、`name`、`description`、`enabled` 或 slug rename；仅 `defaultSelected` 变化不算），Hub 自动发布给现有**非 archived** 且原始 `config.skills` 选中该 id（rename 时旧/新 id）的 agent（leader / cos / niuma 均适用），**不逐个改写 agent config**：
 
 - **下一轮生效（8-T3）：不再 Stop/Start 或重载常驻 runtime，不打断当前回合。** 影响有效指令的变更（platform 或自建 skill 的 `body`/`name`/`description`/`enabled`/rename/删除、`config.skills` 选择、prompt/人格，以及 platform resync）都不 Stop→Start 任何 agent，也不改运行中状态/会话/spec；正在运行的 agent 在**下一次真实投递**（普通房间消息 envelope，或 system/notice 文本）收到最新有效指令与 skill，当前回合保持不变。
   - 每个 agent 的「有效指令刷新文本」= 固定 CommonPrompt + RolePrompt + 人格 + 全部已解析 skill 的完整正文（native skill 模式也包含正文与说明）+ 稳定格式 skill 元数据（id/name/description）+ HardRules；版本指纹是这段文本的 sha256（纯 runtime/model 变化不改变指纹）。
@@ -157,7 +170,7 @@ Leader 和 Niuma 的共同/角色提示词与人格只出现 CoS，不出现 Bos
 - **不追溯**：`defaultSelected` 变化、新建与删除平台技能都不改现有 agent 的 `config.skills`（只影响之后创建的 agent 或显式选择）；删除按既有行为由解析跳过，下一次投递刷新即移除。非平台技能（leader/cos/boss 创建）不写自动 `skill.publish` 审计，但其正文/选择/人格修改同样由下一轮投递刷新覆盖；rename 引用改写与权限矩阵不变。
 - **可观测**：每次有效 platform 发布写一条 `skill.publish` 审计（actor=更新者，target=新 id；detail 保留 `skillId`、rename 时的 `oldId`、`changed`、`eligibleAgents`、`hotReloaded`、`deferred`、`skippedArchived`、`failed`、`warnings` 键，并新增 `nextTurnRefresh`）：`hotReloaded` 恒为空数组（不再热更重启），`deferred` 恒为空数组（不再等 restart），`nextTurnRefresh` 按 id 排序列出将被下一轮刷新覆盖的 live 选中非归档 agent；配置读取/解码/刷新扫描错误仍记入 `warnings`/`failed`，**不使技能保存失败**。`UpdateAgentConfig` / `worker_config` 保存 skill 选择后不再 Stop→Start，`hotReloaded` 不再为 true、不再有热更失败 warning；下一轮投递生效。
 
-**平台内重同步（2026-12-21；8-T3 更新）**：platform skills 的 canonical body 内嵌在二进制（`internal/domain/agents/skills/*.md`）。CoS 可调用 MCP `platform_skills_resync`（可选 `dryRun`）把 live body 与内嵌版本比较，只对漂移项走上面的发布路径（不再 Stop/Start）；返回 `{checked,updated,unchanged,deferred,nextTurnRefresh,failed,warnings}`（`deferred` 保留恒为空数组，`nextTurnRefresh` 汇总 live 选中 agent），幂等，无漂移时零写入。审计保留每项 `skill.update`/`skill.publish`，并写汇总 `skill.resync`（含 `nextTurnRefresh`）。这取代了原先需要 boss token 的外部 PATCH 步骤。
+**平台内重同步（2026-12-21；8-T3 / #58 更新）**：platform skills 的 canonical body 内嵌在二进制（`internal/domain/agents/skills/*.md`）。CoS 可调用 MCP `platform_skills_resync`（可选 `dryRun`）把 live body 与内嵌版本比较，只对**未被覆盖**的漂移项走上面的发布路径（不再 Stop/Start）；被用户覆盖过的内置 skill（`platform_overridden=true`）跳过并在返回的 `skippedOverridden`（按 id 排序）+ `warnings` 里报告（`dryRun` 同样报告且不写库），只有显式 `skill_reset` 才恢复 canonical。返回 `{checked,updated,unchanged,skippedOverridden,deferred,nextTurnRefresh,failed,warnings}`（`deferred` 保留恒为空数组，`nextTurnRefresh` 汇总 live 选中 agent），幂等；无漂移时零写入。审计保留每项 `skill.update`/`skill.publish`，并在有 `updated`/`failed` 时写汇总 `skill.resync`（detail 含 `nextTurnRefresh` 与 `skippedOverridden`；仅跳过覆盖项时只在结果里报告）。这取代了原先需要 boss token 的外部 PATCH 步骤。
 
 ## 5. Boss memory（`knowledge/boss/`）
 

@@ -210,6 +210,9 @@ type Queries interface {
 	ListIssueRelatedDocs(ctx context.Context, issueID string) ([]shared.IssueRelatedDoc, error)
 	AddIssueRelatedDoc(ctx context.Context, doc shared.IssueRelatedDoc) (inserted bool, err error)
 	RemoveIssueRelatedDoc(ctx context.Context, issueID, path string) (removed bool, err error)
+	// ListTaskNotes returns one task's notes in chronological order (oldest
+	// first). Implementations may cap the history window.
+	ListTaskNotes(ctx context.Context, taskID string) ([]shared.TaskNote, error)
 
 	// ----- audit -----
 	InsertAudit(ctx context.Context, actorID, action, target, detail, createdAt string) error
@@ -233,13 +236,22 @@ type Queries interface {
 	SetImageReference(ctx context.Context, id, roomID, messageID string) error
 	// ImagePoolBytes is the sum of stored image sizes (quota accounting).
 	ImagePoolBytes(ctx context.Context) (int64, error)
+	// ReplaceImageDocRefs replaces every document→image reference recorded for
+	// one knowledge document (write/rewrite) in a single transaction; an empty
+	// imageIDs clears the document's references.
+	ReplaceImageDocRefs(ctx context.Context, root, projectID, agentID, docPath string, imageIDs []string) error
+	// DeleteImageDocRefs removes every document→image reference for one deleted
+	// knowledge document.
+	DeleteImageDocRefs(ctx context.Context, root, projectID, agentID, docPath string) error
+	// ListImageDocRefs returns the knowledge documents that reference imageID.
+	ListImageDocRefs(ctx context.Context, imageID string) ([]shared.ImageDocRef, error)
 
 	// ----- skills repository (v4) -----
 	ListSkills(ctx context.Context, q string, includeDisabled bool) ([]shared.Skill, error)
 	GetSkill(ctx context.Context, id string) (shared.Skill, bool, error)
 	SkillsByIDs(ctx context.Context, ids []string) ([]shared.Skill, error)
 	CreateSkill(ctx context.Context, s shared.Skill) error
-	UpdateSkill(ctx context.Context, id, name, description, body string, defaultSelected, enabled bool, updatedAt string) error
+	UpdateSkill(ctx context.Context, id, name, description, body string, defaultSelected, enabled, platformOverridden bool, updatedAt string) error
 	RenameSkill(ctx context.Context, oldID, newID, updatedAt string) error
 	DeleteSkill(ctx context.Context, id string) error
 

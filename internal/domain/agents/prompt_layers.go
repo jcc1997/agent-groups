@@ -20,7 +20,7 @@ import (
 // and HardRules are fixed layers: always injected and never removable or
 // overridable by a persona/template. A persona only contributes style.
 
-//go:embed prompts/common.md prompts/cos.md prompts/leader.md prompts/niuma.md personas/*.md personas/manifest.json
+//go:embed prompts/common.md prompts/cos.md prompts/leader.md prompts/niuma.md prompts/hard_rules.md personas/*.md personas/manifest.json
 var promptFS embed.FS
 
 // PromptVersion identifies the fixed-layer wording/assembly contract (bump when
@@ -182,7 +182,7 @@ func RolePrompt(role string) string {
 // HardRules is the fixed L1 execution boundary (tool truth/identity/no_reply).
 // It is not persona and is always injected last.
 func HardRules() string {
-	return "硬规则（安全边界）：assistant text 不会送达其他成员；对外可见回复只能用 room_say；本回合无需回复时必须调用 no_reply(reason)。"
+	return promptBody("prompts/hard_rules.md")
 }
 
 // SkillMode decides how resolved skills reach the runtime. Native runtimes

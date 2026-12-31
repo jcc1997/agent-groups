@@ -189,6 +189,10 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/projects/{id}/knowledge/tree", s.requireBoss(http.HandlerFunc(s.handleKnowledgeTree)))
 	mux.Handle("GET /api/v1/projects/{id}/knowledge/file", s.requireBoss(http.HandlerFunc(s.handleKnowledgeFile)))
 	mux.Handle("PUT /api/v1/projects/{id}/knowledge/file", s.requireBoss(http.HandlerFunc(s.handleWriteKnowledgeFile)))
+	// Boss read-only view of one agent's private knowledge root (issue 59).
+	mux.Handle("GET /api/v1/agents/{id}/knowledge/tree", s.requireBoss(http.HandlerFunc(s.handleAgentKnowledgeTree)))
+	mux.Handle("GET /api/v1/agents/{id}/knowledge/file", s.requireBoss(http.HandlerFunc(s.handleAgentKnowledgeFile)))
+	mux.Handle("GET /api/v1/agents/{id}/knowledge/search", s.requireBoss(http.HandlerFunc(s.handleAgentKnowledgeSearch)))
 	mux.Handle("POST /api/v1/projects/{id}/issues", s.requireBoss(http.HandlerFunc(s.handleCreateIssue)))
 	mux.Handle("GET /api/v1/issues", s.requireBoss(http.HandlerFunc(s.handleListIssues)))
 	mux.Handle("GET /api/v1/issues/{id}", s.requireBoss(http.HandlerFunc(s.handleGetIssue)))

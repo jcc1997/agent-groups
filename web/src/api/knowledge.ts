@@ -1,6 +1,9 @@
 import { api } from './client'
 import { asNumber, asRecord, listOf, pick, pickString } from './normalize'
 import type {
+  AgentKnowledgeHit,
+  AgentKnowledgeSearchResult,
+  AgentKnowledgeTree,
   KnowledgeFile,
   KnowledgeFileContent,
   KnowledgeFileWriteResult,
@@ -44,6 +47,63 @@ export async function getKnowledgeFile(projectId: string, path: string): Promise
     ...(pickString(record, 'updatedAt', 'updated_at')
       ? { updatedAt: pickString(record, 'updatedAt', 'updated_at') }
       : {}),
+  }
+}
+
+/** GET /api/v1/agents/{id}/knowledge/tree — Boss read of an agent's private root. */
+export async function getAgentKnowledgeTree(agentId: string): Promise<AgentKnowledgeTree> {
+  const data = await api.get<unknown>(`/agents/${encodeURIComponent(agentId)}/knowledge/tree`)
+  const record = asRecord(data)
+  return {
+    agentId: pickString(record, 'agentId', 'agent_id') ?? agentId,
+    files: listOf(record, 'files', 'items', 'list')
+      .map(normalizeFile)
+      .filter((file) => Boolean(file.path)),
+  }
+}
+
+/** GET /api/v1/agents/{id}/knowledge/file?path=... — read one private document. */
+export async function getAgentKnowledgeFile(agentId: string, path: string): Promise<KnowledgeFileContent> {
+  const data = await api.get<unknown>(`/agents/${encodeURIComponent(agentId)}/knowledge/file`, {
+    query: { path },
+  })
+  const record = asRecord(data)
+  return {
+    path: pickString(record, 'path') ?? path,
+    content: rawText(pick(record, 'content', 'text')) ?? '',
+    bytes: asNumber(pick(record, 'bytes', 'size')) ?? 0,
+    ...(pickString(record, 'updatedAt', 'updated_at')
+      ? { updatedAt: pickString(record, 'updatedAt', 'updated_at') }
+      : {}),
+  }
+}
+
+function normalizeAgentHit(payload: unknown): AgentKnowledgeHit {
+  const record = asRecord(payload)
+  const hit: AgentKnowledgeHit = { path: pickString(record, 'path', 'file', 'name') ?? '' }
+  const snippet = pickString(record, 'snippet', 'excerpt', 'preview', 'text')
+  if (snippet) hit.snippet = snippet
+  const line = asNumber(pick(record, 'line', 'lineNumber', 'line_number'))
+  if (line !== undefined) hit.line = line
+  return hit
+}
+
+/** GET /api/v1/agents/{id}/knowledge/search?q=...&limit=... — keyword search. */
+export async function searchAgentKnowledge(
+  agentId: string,
+  query: string,
+  limit = 20,
+): Promise<AgentKnowledgeSearchResult> {
+  const data = await api.get<unknown>(`/agents/${encodeURIComponent(agentId)}/knowledge/search`, {
+    query: { q: query, limit },
+  })
+  const record = asRecord(data)
+  return {
+    agentId: pickString(record, 'agentId', 'agent_id') ?? agentId,
+    query: pickString(record, 'query', 'q') ?? query,
+    hits: listOf(record, 'hits', 'results', 'items', 'list')
+      .map(normalizeAgentHit)
+      .filter((hit) => Boolean(hit.path)),
   }
 }
 

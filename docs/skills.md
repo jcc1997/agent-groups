@@ -113,7 +113,7 @@
 
 - **什么时候用**：Frame 过了，要派 task 和收 Handback。
 - **职责与关键工具**：
-  - 派 task 用 `task_create`（issueId/title/brief/completionCriteria，`ownerAgentId` 填该 Niuma 的 agentId）或 `task_assign`，并告知 taskId；讨论接着 task 开 thread（多数时候一个 task 一个 thread，有事另开）。
+  - 派 task 用 `task_create`（issueId/title/brief/completionCriteria，`ownerAgentId` 填该 Niuma 的 agentId）或 `task_assign`，并告知 taskId；指派给 Niuma 时系统自动在 owner 的 office 房间发派工消息并写回锚点——`task_read` 的 `threadRootId` / `handbackReplyHint`（`room_say reply_to=<threadRootId>`）就是该 task 的派工 thread，讨论与 Handback 都在该 thread（一个 task 一个 thread）；无锚点旧 task 在可见 thread/office 房间交 Handback 即可（`anchorNote` 标明，不阻塞）。
   - 团队主对话派给某位 Niuma 用 `room_say` 的 `mentions: [niumaAgentId]`；空 = 全体 Niuma 都收到，只有大家都要知道的才这样发；文本里的「@名字」不路由。
   - 一个 task 一份 Brief，不看聊天记录也能照着做：要什么结果、只改哪里、不能动什么、要过哪些检查、交回什么。
   - 互不影响的同时派；同一处同一时间只有一位在改；派出去就让 Niuma 自己做，不反复催也不替它做。
@@ -129,21 +129,22 @@
 
 - **什么时候用**：Niuma 拿到 task 时（源文件没有「什么时候用」一行）。
 - **职责与关键工具**：
-  - 读 Brief（`task_read`）和 Playbook（`playbook_read`），说一句自己的理解，开始做；`task_read` 默认只带 Playbook 元信息（`playbookInfo`），整篇用 `playbook_read` 读取。
+  - 读 Brief（`task_read`）和 Playbook（`playbook_read`），说一句自己的理解，开始做；`task_read` 默认只带 Playbook 元信息（`playbookInfo`），整篇用 `playbook_read` 读取；`task_read` 的 `threadRootId` / `handbackReplyHint`（`room_say reply_to=<threadRootId>`）是本 task 的派工 thread 回复入口，无锚点旧 task 由 `anchorNote` 写明（不阻塞）。
   - 只动 Brief 里写的地方；看到别的问题告诉 Leader，不顺手改。
   - 交回之前，照 Brief 的每条检查自己过一遍。
   - Handback 先写没做到和没验证的，再逐条写结果和在哪里看；证据要在别的机器上也打得开。
   - 卡住了说清卡在哪、试过什么、需要谁做什么。
-  - 和 Leader 的讨论放在 thread 里，不发到主对话。
-  - 交回用 `room_say` 的请求卡 `{"type":"request","kind":"handback","taskId":"task_…","body":"…"}`，taskId 填自己的任务；不要先把 task 置 done（`task_status`/`task_update` 也不允许 Niuma 设 done 或 cancelled），Leader 批准后 task 自动变 done，取消找 Leader；只发文字不算交回。
+  - 和 Leader 的讨论放在 task 的派工 thread 里（`reply_to=<threadRootId>`），不发到主对话；无锚点旧 task 在可见 thread/房间讨论（不阻塞）。
+  - 交回用 `room_say` 的请求卡（在派工 thread 里 `reply_to=<threadRootId>`，即 `handbackReplyHint`）：`{"type":"request","kind":"handback","taskId":"task_…","body":"…"}`，taskId 填自己的任务；不要先把 task 置 done（`task_status`/`task_update` 也不允许 Niuma 设 done 或 cancelled），Leader 批准后 task 自动变 done，取消找 Leader；只发文字不算交回。
 - **源文件**：`internal/domain/agents/skills/do-task.md`
 - **默认与生效**：Niuma 默认 1；改动在下一次真实投递随最新有效指令刷新生效，不 Stop/Start。
 
 ## 修改与生效
 
 - **种子与升级**：空库种子只写入这 9 个 platform skill（`default_selected` 标 3 个 Leader 默认）。已有旧库首次打开按 `meta.platform_skills_seed_version` 一次性升级：清理 `created_by_kind='platform'` 的旧内置行、插入缺失的 9 个、保留同 id 的用户 / Leader / CoS 自建行，并把 `agent_configs.config.skills` 里退役平台 id 换成新角色默认（混合自定义项只去掉旧 id）；升级后不复活被删除的内置。
-- **重同步（`platform_skills_resync`）**：canonical body 内嵌在二进制（`internal/domain/agents/skills/*.md`）。CoS 调用 `platform_skills_resync`（可选 `dryRun`）比较 live body 与内嵌版本，只对漂移项重同步，走同一条发布路径；返回 `{checked,updated,unchanged,deferred,nextTurnRefresh,failed,warnings}`，幂等。
+- **重同步（`platform_skills_resync`）**：canonical body 内嵌在二进制（`internal/domain/agents/skills/*.md`）。CoS 调用 `platform_skills_resync`（可选 `dryRun`）比较 live body 与内嵌版本，只对**未被覆盖**的漂移项重同步，走同一条发布路径；被覆盖的内置 skill（`platform_overridden=true`）跳过并在 `skippedOverridden` + `warnings` 报告（`dryRun` 同样报告、不写库），只有 `skill_reset` 才恢复 canonical；返回 `{checked,updated,unchanged,skippedOverridden,deferred,nextTurnRefresh,failed,warnings}`，幂等。
+- **可编辑初始模板 / 覆盖 / 恢复默认**：内置 platform skill 是可编辑初始模板。CoS 的 `skill_update` 可改其 `name` / `description` / `body`（改后标 `platform_overridden`，审计 `skill.update` 记 `changedBy`/`overridden`；`id`/`enabled`/`defaultSelected` 仍归管理面、不可删除）；`skill_get` 返回 `overridden` 与内嵌 canonical 的 `defaultName` / `defaultDescription` / `defaultBody`；`skill_reset`（仅 CoS、仅 platform 行）恢复 canonical、清覆盖标记、写 `skill.reset` 审计并按 `skill.publish` 刷新选中 agent。
 - **什么时候生效（下一轮刷新）**：改 `body` / `name` / `description` / `enabled` / rename / 删除、`config.skills` 选择、prompt / 人格，都不 Stop/Start、不打断当前回合；选中的非 archived agent 在**下一次真实投递**（普通房间消息或 system/notice）随最新有效指令与 skill 刷新生效；Start 自然用新内容；`stopped` / `error` / `created` 不自动启动。
-- **发布**：boss 改 `createdByKind=platform` 的技能且对现有选中 agent 有生效变化时，自动发布给非 archived 且选中该 id 的 agent（不逐个改写 agent config），写 `skill.publish` 审计（`detail` 含 `nextTurnRefresh` 等）；仅 `defaultSelected` 变化不算生效变化。删除由解析跳过，下一次投递即移除。自建 skill 同样下一轮刷新，但不写自动 `skill.publish` 审计。
+- **发布**：boss 或 CoS 改 `createdByKind=platform` 的技能且对现有选中 agent 有生效变化时，自动发布给非 archived 且选中该 id 的 agent（不逐个改写 agent config），写 `skill.publish` 审计（`detail` 含 `nextTurnRefresh` 等）；仅 `defaultSelected` 变化不算生效变化。删除由解析跳过，下一次投递即移除。自建 skill 同样下一轮刷新，但不写自动 `skill.publish` 审计。
 - **`defaultSelected`**：只管「新 Leader 默认集合」（不是 CoS / Niuma 默认）；只影响之后创建的 Leader，不改现有 agent、不触发发布。CoS / Niuma 的角色默认由 `internal/domain/agents` 的 `DefaultCoSSkillIDs` / `DefaultLeaderSkillIDs` / `DefaultNiumaSkillIDs` 决定。
-- **权限**：boss 可覆盖一切；**cos 可改/删 platform 固定项之外的一切**（leader / cos / boss 自建项）；**leader 可改/删 leader-created**；niuma 不可读写 skill 仓库；`defaultSelected` 仅 boss 可改；`skill_list` / `skill_get` 对 leader / cos 可读 enabled 项。UI：`/settings/skills` 与 Leader 配置页 Skills 分区。
+- **权限**：boss 可覆盖一切；**cos 可改任何技能**：非 platform 行可改 / 删（leader / cos / boss 自建项），内置 platform 行可改 `name` / `description` / `body`（初始模板，改后标覆盖），但 `id` / `enabled` / `defaultSelected` 仍归管理面、且不能删除 / 重命名 platform 行；**leader 可改/删 leader-created**；niuma 不可读写 skill 仓库；`skill_list` / `skill_get` 对 leader / cos 可读 enabled 项。UI：`/settings/skills` 与 Leader 配置页 Skills 分区。

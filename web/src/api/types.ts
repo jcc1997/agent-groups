@@ -654,6 +654,25 @@ export interface KnowledgeFileContent {
   updatedAt?: string
 }
 
+/** GET /api/v1/agents/{id}/knowledge/tree → that agent's private knowledge files. */
+export interface AgentKnowledgeTree {
+  agentId: string
+  files: KnowledgeFile[]
+}
+
+export interface AgentKnowledgeHit {
+  path: string
+  snippet?: string
+  line?: number
+}
+
+/** GET /api/v1/agents/{id}/knowledge/search → keyword hits inside one agent root. */
+export interface AgentKnowledgeSearchResult {
+  agentId: string
+  query: string
+  hits: AgentKnowledgeHit[]
+}
+
 /** PUT /api/v1/projects/{id}/knowledge/file → updated ordinary markdown file. */
 export interface KnowledgeFileWriteResult {
   projectId: string

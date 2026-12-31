@@ -89,10 +89,10 @@ func TestIssueRelatedDocsStoreRoundTripDedupeRemove(t *testing.T) {
 	}
 }
 
-// TestMigration102CreatesIssueRelatedDocs covers upgrading a v100 database:
-// migration v102 creates issue_related_docs (with its unique issue+path key)
-// and the table is usable afterwards.
-func TestMigration102CreatesIssueRelatedDocs(t *testing.T) {
+// TestMigrationCreatesIssueRelatedDocs covers upgrading a v100 database:
+// the issue-related-docs migration creates issue_related_docs (with its
+// unique issue+path key) and the table is usable afterwards.
+func TestMigrationCreatesIssueRelatedDocs(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hub.db")
 	ctx := context.Background()
 	now := "2026-01-01T00:00:00Z"
@@ -109,7 +109,7 @@ func TestMigration102CreatesIssueRelatedDocs(t *testing.T) {
 		t.Fatalf("count v100 issue_related_docs: %v", err)
 	}
 	if before != 0 {
-		t.Fatalf("issue_related_docs exists before v102")
+		t.Fatalf("issue_related_docs exists before its migration")
 	}
 	store := db.NewStore()
 	if err := store.CreateProject(ctx, shared.Project{ID: "proj-mig", Name: "mig", Status: shared.ProjectActive, CreatedAt: now, UpdatedAt: now}); err != nil {
@@ -131,7 +131,7 @@ func TestMigration102CreatesIssueRelatedDocs(t *testing.T) {
 		t.Fatalf("upgraded user_version = %d, want %d", v, LatestVersion)
 	}
 	if LatestVersion < 102 {
-		t.Fatalf("LatestVersion = %d, want >= 102", LatestVersion)
+		t.Fatalf("LatestVersion = %d, want >= 102 (post-release migrations exist)", LatestVersion)
 	}
 	store2 := db2.NewStore()
 	doc := shared.IssueRelatedDoc{IssueID: "iss-mig", Path: "docs/plan.md", Title: "plan", AddedBy: "ag_leader", AddedAt: now}

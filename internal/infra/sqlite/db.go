@@ -134,10 +134,36 @@ type migration struct {
 const BaseVersion = 100
 
 // migrations is append-only for versions after BaseVersion: never edit or
-// remove a released entry; the first entry after release is v101.
+// remove a released entry. v101 is the knowledge-doc-images migration (#60);
+// v102 is the platform-skill override marker (#58); v103 is the task dispatch
+// anchors migration (#85); v104 is the issue related docs migration (#73).
 var migrations = []migration{
 	{
-		version: 102,
+		version: 101,
+		name:    "knowledge doc image references",
+		sql: `
+-- Document -> image references parsed from knowledge documents (issue 60).
+CREATE TABLE knowledge_doc_images (
+  root       TEXT NOT NULL,
+  project_id TEXT NOT NULL DEFAULT '',
+  agent_id   TEXT NOT NULL DEFAULT '',
+  doc_path   TEXT NOT NULL,
+  image_id   TEXT NOT NULL,
+  PRIMARY KEY (root, project_id, agent_id, doc_path, image_id)
+);
+CREATE INDEX idx_knowledge_doc_images_image ON knowledge_doc_images(image_id);
+`,
+	},
+	{version: 102, name: "skills platform override marker", sql: "ALTER TABLE skills ADD COLUMN platform_overridden INTEGER NOT NULL DEFAULT 0;"},
+	{
+		version: 103,
+		name:    "task dispatch anchors",
+		sql: `ALTER TABLE tasks ADD COLUMN thread_root_id TEXT;
+ALTER TABLE tasks ADD COLUMN dispatch_message_id TEXT;
+ALTER TABLE tasks ADD COLUMN dispatch_room_id TEXT;`,
+	},
+	{
+		version: 104,
 		name:    "issue related docs",
 		sql: `CREATE TABLE issue_related_docs (
   issue_id   TEXT NOT NULL REFERENCES issues(id),
@@ -390,6 +416,28 @@ var platformSkillDescriptions = map[string]string{
 	"advance-issue":     "接手 issue、决定先做哪个，发出 Rollup、Final Rollup 和 Proposal。",
 	"lead-niuma":        "派 task、写 Brief、按 Handback 看结果并安排独立复核。",
 	"do-task":           "按 Brief 做 task，自检后交回先写没做到和没验证的 Handback。",
+}
+
+// PlatformSkillDefaults returns the embedded canonical name, description and
+// body for a builtin platform skill id. ok is false when id has no embedded
+// skill body (not a builtin platform skill).
+func PlatformSkillDefaults(id string) (name, description, body string, ok bool) {
+	title, content := agents.SkillContent(id)
+	if strings.TrimSpace(content) == "" {
+		return "", "", "", false
+	}
+	name = platformSkillNames[id]
+	if name == "" {
+		name = title
+	}
+	if name == "" {
+		name = id
+	}
+	description = platformSkillDescriptions[id]
+	if description == "" {
+		description = seedSkillDescription(content)
+	}
+	return name, description, content, true
 }
 
 // isGoalLine reports whether line is a skill's leading Goal sentence
