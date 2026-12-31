@@ -42,6 +42,11 @@ const (
 	// hub.node.models.refresh ack. It is larger than the node's 10s probe
 	// timeout so a slow/failed probe still returns its per-runtime status.
 	nodeModelsRefreshAckTimeout = 20 * time.Second
+	// nodeCompactAckTimeout bounds the Hub wait for one hub.agent.compact ack.
+	// Compaction is long-running (codex allows 3m), so it must not reuse the
+	// short stop/cancel control ack timeout. Local to the app layer: the
+	// control plane may only reference runtime.Port contract symbols.
+	nodeCompactAckTimeout = 4 * time.Minute
 
 	nodeBrokerEventsBuffer = 4096
 )
@@ -107,7 +112,7 @@ type nodeBroker struct {
 	toolOutputAckTimeout time.Duration
 	// modelsRefreshAckTimeout is a test seam for nodeModelsRefreshAckTimeout.
 	modelsRefreshAckTimeout time.Duration
-	// compactAckTimeout is a test seam for runtime.DefaultCompactTimeout.
+	// compactAckTimeout is a test seam for nodeCompactAckTimeout.
 	compactAckTimeout time.Duration
 }
 
@@ -169,14 +174,14 @@ func (b *nodeBroker) startTimeout() time.Duration {
 	return nodeStartAckTimeout
 }
 
-// compactTimeout returns runtime.DefaultCompactTimeout unless a test set a
+// compactTimeout returns nodeCompactAckTimeout unless a test set a
 // shorter seam. Compaction is a long-running command (codex allows 3m), so it
 // must not reuse the short stop/cancel control ack timeout.
 func (b *nodeBroker) compactTimeout() time.Duration {
 	if b.compactAckTimeout > 0 {
 		return b.compactAckTimeout
 	}
-	return runtime.DefaultCompactTimeout
+	return nodeCompactAckTimeout
 }
 
 // Send delivers text using a fresh delivery id (kept for runtime.Port).
