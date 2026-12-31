@@ -154,16 +154,15 @@ func runSyncSkills(args []string) int {
 	return 0
 }
 
-// runPlaybookPayload is retired: since 2026-12-29 the Hub project Playbook is
-// the single authoritative source and repo docs/project/playbook.md is only a
-// short pointer page (docs/information-architecture.md §3–§5.4), so there is
-// no canonical repo text to build a kb_write payload from.
+// runPlaybookPayload is retired: the Hub project Playbook is the single
+// authoritative source (docs/information-architecture.md), so there is no
+// canonical repo text to build a kb_write payload from.
 func runPlaybookPayload(args []string) int {
 	fs := flag.NewFlagSet("playbook-payload", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	fmt.Fprintln(os.Stderr, "livecheck playbook-payload: retired — the Hub project Playbook is the single authoritative source; repo docs/project/playbook.md is a pointer page. Update the Hub Playbook in Hub (playbook_update), not from repo text.")
+	fmt.Fprintln(os.Stderr, "livecheck playbook-payload: retired — the Hub project Playbook is the single authoritative source. Update the Hub Playbook in Hub (playbook_update), not from repo text.")
 	return 2
 }

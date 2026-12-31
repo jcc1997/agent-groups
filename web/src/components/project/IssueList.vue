@@ -13,6 +13,8 @@ import {
   issueTaskProgress,
 } from '../../lib/issueList'
 import Avatar from '../ui/Avatar.vue'
+import ListSurface from '../ui/ListSurface.vue'
+import StatusPill from '../ui/StatusPill.vue'
 
 const props = defineProps<{
   issues: readonly Issue[]
@@ -30,11 +32,17 @@ function leaderOf(issue: Issue) {
 function updatedLabel(issue: Issue): string {
   return formatDateTime(issue.updatedAt) || '—'
 }
+
+type PillTone = 'draft' | 'active' | 'done' | 'bad' | 'neutral'
+
+function statusTone(status: string | undefined): PillTone {
+  return (issueListStatusTone(status) as PillTone) || 'neutral'
+}
 </script>
 
 <template>
-  <div class="issue-list" data-testid="issue-list">
-    <div class="issue-list-head" aria-hidden="true" data-testid="issue-list-head">
+  <ListSurface class="issue-list" test-id="issue-list">
+    <div class="ui-list-head issue-list-head" aria-hidden="true" data-testid="issue-list-head">
       <span>#</span>
       <span>标题</span>
       <span>状态</span>
@@ -64,21 +72,22 @@ function updatedLabel(issue: Issue): string {
       </span>
 
       <span class="issue-row-status" data-testid="issue-row-status">
-        <span
-          class="issue-status-pill"
-          :class="`issue-status-pill--${issueListStatusTone(issue.status)}`"
+        <StatusPill
+          :tone="statusTone(issue.status)"
           data-testid="issue-row-status-label"
-        >{{ issueListStatusLabel(issue.status) }}</span>
-        <span
+        >{{ issueListStatusLabel(issue.status) }}</StatusPill>
+        <StatusPill
           v-if="hasPendingRequest(issue)"
-          class="issue-pending-badge"
+          tone="pending"
+          shape="badge"
           data-testid="issue-row-pending"
-        >等 CoS 批</span>
-        <span
+        >等 CoS 批</StatusPill>
+        <StatusPill
           v-if="isArchivedIssue(issue)"
-          class="issue-archived-badge"
+          tone="archived"
+          shape="badge"
           data-testid="issue-row-archived"
-        >已归档</span>
+        >已归档</StatusPill>
       </span>
 
       <span class="issue-row-leader" data-testid="issue-row-leader">
@@ -105,21 +114,13 @@ function updatedLabel(issue: Issue): string {
         {{ updatedLabel(issue) }}
       </span>
     </button>
-  </div>
+  </ListSurface>
 </template>
 
 <style scoped>
-/* Feedback 147: the list is its own scroll container with a bounded height,
-   separated from the filter bar; the header stays visible while rows scroll. */
-.issue-list {
-  min-width: 0;
-  max-height: min(46vh, 460px);
-  overflow-y: auto;
-  overflow-x: auto;
-  border: 1px solid var(--hair);
-  border-radius: var(--list-radius);
-  background: var(--list-surface-bg);
-}
+/* Surface (border / radius / bounded inner scroll) + sticky head visual come
+   from the shared ListSurface + `.ui-list-head` primitives; IssueList only
+   owns its 7-column grid. */
 .issue-list-head,
 .issue-row {
   display: grid;
@@ -134,24 +135,6 @@ function updatedLabel(issue: Issue): string {
   align-items: center;
   column-gap: var(--list-row-gap);
   min-width: 760px;
-}
-.issue-list-head {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  padding: var(--space-2) var(--space-2-5);
-  border-bottom: 1px solid var(--hair);
-  background: var(--sheet);
-  font-family: var(--mono);
-  font-size: 8.5px;
-  letter-spacing: .04em;
-  color: var(--muted);
-  white-space: nowrap;
-}
-.issue-list-head span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .issue-row {
   width: 100%;
@@ -196,58 +179,6 @@ function updatedLabel(issue: Issue): string {
   align-items: center;
   gap: 4px;
   min-width: 0;
-}
-.issue-status-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: var(--list-pill-py) var(--list-pill-px);
-  border: 1px solid var(--hair);
-  border-radius: var(--list-pill-radius);
-  font-family: var(--list-pill-font);
-  font-size: var(--list-pill-size);
-  line-height: 1.5;
-  color: var(--muted);
-  white-space: nowrap;
-}
-.issue-status-pill--draft {
-  color: var(--muted);
-  background: var(--sheet-2);
-}
-.issue-status-pill--active {
-  color: var(--amber);
-  border-color: color-mix(in srgb, var(--amber) 35%, var(--hair));
-}
-.issue-status-pill--done {
-  color: var(--green);
-  border-color: color-mix(in srgb, var(--green) 35%, var(--hair));
-}
-.issue-status-pill--bad {
-  color: var(--red);
-  border-color: color-mix(in srgb, var(--red) 35%, var(--hair));
-}
-.issue-pending-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: var(--list-pill-py) var(--list-badge-px);
-  border: 1px solid color-mix(in srgb, var(--copper) 45%, var(--hair));
-  border-radius: var(--list-badge-radius);
-  background: color-mix(in srgb, var(--copper) 10%, transparent);
-  font-size: var(--list-pill-size);
-  line-height: 1.5;
-  color: var(--copper);
-  white-space: nowrap;
-}
-.issue-archived-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: var(--list-pill-py) var(--list-badge-px);
-  border: 1px solid var(--hair-strong);
-  border-radius: var(--list-badge-radius);
-  font-family: var(--list-pill-font);
-  font-size: var(--list-badge-size);
-  line-height: 1.5;
-  color: var(--muted);
-  white-space: nowrap;
 }
 .issue-row-leader {
   display: flex;

@@ -146,40 +146,31 @@ func newFakeHub(t *testing.T) (*fakeHub, string) {
 		h.skills[rs.ID] = liveSkill{ID: rs.ID, Name: rs.Title, Body: rs.Body, Enabled: true, CreatedByKind: "platform", UpdatedAt: "2026-12-19T00:00:00Z"}
 	}
 	// The Hub project Playbook is the single authoritative source; the fake
-	// Hub serves a real Playbook body (not the repo pointer page).
+	// Hub serves the live Playbook body.
 	h.playbook = sampleLivePlaybook
 	return h, root
 }
 
 const sampleLivePlaybook = "# Agent Groups Playbook\n\n## Track\n\n- 前端与设计系统\n- 产品与工作流\n\n## Frame\n\n示例正文。\n"
 
-func TestPlaybookPointerAndLiveAuthority(t *testing.T) {
-	pointer := []byte("# Agent Groups Playbook（指针页）\n\n> 本项目的 Playbook 以 **Hub 项目 Playbook** 为唯一权威源；本页只是指针，不再保留仓库正文。\n")
+func TestPlaybookLiveAuthority(t *testing.T) {
 	live := sampleLivePlaybook
-	// Pointer page in repo + non-empty live Hub Playbook → OK.
-	if res := evaluatePlaybook(pointer, live); !res.OK || !res.RepoIsPointer {
-		t.Fatalf("pointer page + live playbook should pass: %+v", res)
-	}
-	// A full Playbook body back in the repo must fail (Hub Playbook is the single source).
-	fullRepo := []byte("# Agent Groups Playbook（v5.0）\n\n## Track\n\n- 旧 Track\n")
-	if res := evaluatePlaybook(fullRepo, live); res.OK || res.RepoIsPointer {
-		t.Fatalf("full repo Playbook body should be rejected, got %+v", res)
-	}
-	// Empty pointer text in repo must fail.
-	if res := evaluatePlaybook([]byte(""), live); res.OK {
-		t.Fatalf("empty repo page should fail")
+	// Non-empty live Hub Playbook → OK (the Hub Playbook is the single
+	// authoritative source; the repo no longer carries a Playbook page).
+	if res := evaluatePlaybook(live); !res.OK {
+		t.Fatalf("non-empty live playbook should pass: %+v", res)
 	}
 	// Empty live Hub Playbook must fail.
-	if res := evaluatePlaybook(pointer, ""); res.OK {
+	if res := evaluatePlaybook(""); res.OK {
 		t.Fatalf("empty live playbook should fail")
 	}
 	// Optional provenance block on the live copy is syntax-checked, not required.
-	prov := provenancePrefix + "\nsource_path: docs/project/playbook.md\nsource_commit: " + strings.Repeat("b", 40) + "\nsource_sha256: " + strings.Repeat("c", 64) + "\nplaybook_version: v6.0\nsynced_at: 2026-12-29T00:00:00Z\n-->\n\n" + live
-	if res := evaluatePlaybook(pointer, prov); !res.OK || !res.HasProvenance || res.Version != "v6.0" {
+	prov := provenancePrefix + "\nsource_path: docs/information-architecture.md\nsource_commit: " + strings.Repeat("b", 40) + "\nsource_sha256: " + strings.Repeat("c", 64) + "\nplaybook_version: v6.0\nsynced_at: 2026-12-29T00:00:00Z\n-->\n\n" + live
+	if res := evaluatePlaybook(prov); !res.OK || !res.HasProvenance || res.Version != "v6.0" {
 		t.Fatalf("valid optional provenance should pass: %+v", res)
 	}
 	badTime := strings.Replace(prov, "synced_at: 2026-12-29T00:00:00Z", "synced_at: not-a-time", 1)
-	if res := evaluatePlaybook(pointer, badTime); res.OK {
+	if res := evaluatePlaybook(badTime); res.OK {
 		t.Fatalf("malformed provenance timestamp should fail")
 	}
 }
@@ -206,7 +197,7 @@ func TestCheckAgainstFakeHub(t *testing.T) {
 		h.setSkillBody(r.ID, r.Body)
 	}
 
-	// Empty live Hub project Playbook → exit 1 (repo playbook is only a pointer page).
+	// Empty live Hub project Playbook → exit 1 (the Hub Playbook is the single authoritative source).
 	h.mu.Lock()
 	orig := h.playbook
 	h.playbook = ""
