@@ -1566,7 +1566,10 @@ func (a *Adapter) onNotification(msg *rpcMessage) {
 			code = "RUNTIME_ERROR"
 		}
 		code, _ = adapterutil.NormalizeError(code, p.Error.Message, false)
-		if p.WillRetry {
+		// A rate limit must always surface as a terminal error so the platform
+		// does not auto-retry it (and the agent_retry progress signal cannot
+		// swallow it), even when Codex app-server sets willRetry:true.
+		if p.WillRetry && code != adapterutil.CodeRateLimited {
 			// Codex app-server retries transient stream failures itself within
 			// the active turn (willRetry:true). Emitting an `error` event here
 			// would make the supervisor classify it as a terminal error and pin
