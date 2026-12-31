@@ -16,6 +16,7 @@ import {
 import { errorMessage, newClientRequestId } from '../api/client'
 import { asRecord, pick, pickString } from '../api/normalize'
 import type { ChatMessage, Message, RequestActor, RequestState, Room } from '../api/types'
+import type { ComposerIssueRef } from '../types'
 import type { ChatImage } from '../lib/chatImages'
 import { referenceData, type ReferenceCard } from '../lib/referenceCards'
 import {
@@ -584,6 +585,7 @@ export const useRoomsStore = defineStore('rooms', () => {
     text: string,
     options: {
       mentions?: string[]
+      issueRefs?: ComposerIssueRef[]
       threadRootId?: string
       images?: ChatImage[]
       reference?: ReferenceCard
@@ -600,6 +602,15 @@ export const useRoomsStore = defineStore('rooms', () => {
     const data: Record<string, unknown> = {}
     if (images.length) data.images = images
     if (reference) data.ref = referenceData(reference)
+    if (options.issueRefs?.length) {
+      data.issueRefs = options.issueRefs.map((ref) => ({
+        number: ref.number,
+        projectId: ref.projectId,
+        issueId: ref.issueId,
+        ...(ref.title ? { title: ref.title } : {}),
+        ...(ref.status ? { status: ref.status } : {}),
+      }))
+    }
     const optimistic: ChatMessage = {
       id: `local_${clientRequestId}`,
       seq: 0,

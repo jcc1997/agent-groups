@@ -8,6 +8,9 @@ const props = defineProps<{
   items: ComposerCandidate[]
   activeIndex: number
   anchor: HTMLElement | null
+  loading?: boolean
+  /** Shown when the trigger accepts search but has no results (issue search). */
+  emptyText?: string
   onHover: (index: number) => void
   onSelect: (item: ComposerCandidate) => void
 }>()
@@ -93,7 +96,23 @@ watch(
       }"
     >
       <div
-        v-for="(item, index) in props.items"
+        v-if="props.loading"
+        class="composer-candidate composer-candidate--state"
+        data-testid="composer-candidates-loading"
+        role="presentation"
+      >
+        搜索中…
+      </div>
+      <div
+        v-else-if="!props.items.length && props.emptyText"
+        class="composer-candidate composer-candidate--state"
+        data-testid="composer-candidates-empty"
+        role="presentation"
+      >
+        {{ props.emptyText }}
+      </div>
+      <div
+        v-for="(item, index) in props.loading ? [] : props.items"
         :id="`${props.id}-option-${index}`"
         :key="item.key"
         class="composer-candidate"
