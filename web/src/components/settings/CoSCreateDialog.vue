@@ -555,18 +555,18 @@ onBeforeUnmount(() => {
 }
 .cos-create-note {
   margin: 0;
-  font-size: 11px;
-  line-height: 1.6;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-relaxed);
   color: var(--muted);
 }
 .cos-create-blocked {
   display: grid;
   gap: var(--space-1-5);
   border: 1px dashed var(--hair-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--sheet-2);
   padding: var(--space-3);
-  font-size: 12px;
+  font-size: var(--font-size-md);
   line-height: 1.65;
   color: var(--ink-2);
 }
@@ -575,27 +575,27 @@ onBeforeUnmount(() => {
 }
 .cos-create-error {
   margin: 0;
-  font-size: 11px;
-  line-height: 1.6;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-relaxed);
   color: var(--red);
 }
 .cos-created {
   display: grid;
   gap: var(--space-1);
   border: 1px solid var(--hair);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--sheet-2);
   padding: var(--space-3);
 }
 .cos-created-line {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--font-size-md);
   line-height: 1.65;
   color: var(--ink-2);
   overflow-wrap: anywhere;
 }
 .cos-created-line:first-child {
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
   color: var(--ink);
 }
 .cos-skill-list {
@@ -603,13 +603,13 @@ onBeforeUnmount(() => {
 }
 .cos-skill-error {
   margin: 0;
-  font-size: 11px;
-  line-height: 1.6;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-relaxed);
   color: var(--red);
 }
 .cos-prompt-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; margin-bottom: var(--space-1); }
-.cos-fixed-layers { border: 1px solid var(--hair); border-radius: 6px; background: var(--sheet-2); padding: var(--space-2-5) var(--space-3); font-size: 11px; line-height: 1.6; color: var(--ink-2); }
-.cos-fixed-layers > summary { cursor: pointer; font-weight: 500; color: var(--ink); }
+.cos-fixed-layers { border: 1px solid var(--hair); border-radius: var(--radius-md); background: var(--sheet-2); padding: var(--space-2-5) var(--space-3); font-size: var(--font-size-sm); line-height: var(--line-height-relaxed); color: var(--ink-2); }
+.cos-fixed-layers > summary { cursor: pointer; font-weight: var(--font-weight-medium); color: var(--ink); }
 .cos-fixed-layer { margin-top: var(--space-2); }
 .cos-fixed-layer b { display: block; font-size: 11.5px; }
 .cos-fixed-layer p { margin: var(--space-0-5) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }

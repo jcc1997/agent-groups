@@ -501,8 +501,8 @@ function rowAria(row: RoomListRow): string {
 
 <style scoped>
 .index-head { display: flex; align-items: center; gap: var(--space-2); }
-.index-head-title { font-family: var(--mono); font-size: 9px; letter-spacing: .08em; color: var(--muted); }
-.index-head-right { margin-left: auto; display: inline-flex; align-items: center; gap: var(--space-2); font-family: var(--mono); font-size: 9px; color: var(--muted); }
+.index-head-title { font-family: var(--mono); font-size: var(--font-size-2xs); letter-spacing: .08em; color: var(--muted); }
+.index-head-right { margin-left: auto; display: inline-flex; align-items: center; gap: var(--space-2); font-family: var(--mono); font-size: var(--font-size-2xs); color: var(--muted); }
 .leader-index-inner {
   min-width: 0;
   grid-template-columns: minmax(0, 1fr);
@@ -529,7 +529,7 @@ function rowAria(row: RoomListRow): string {
   margin: var(--space-1-5) 0 var(--space-2);
   padding: 0 var(--space-2);
   border: 1px solid var(--hair);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--sheet-2);
   transition: border-color .15s var(--ease), background .15s var(--ease);
 }
@@ -548,7 +548,7 @@ function rowAria(row: RoomListRow): string {
   height: 30px;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--muted);
   cursor: pointer;
@@ -563,7 +563,7 @@ function rowAria(row: RoomListRow): string {
   background: transparent;
   padding: var(--space-1-5) 0;
   font-size: 11.5px;
-  line-height: 1.4;
+  line-height: var(--line-height-snug);
   color: var(--ink);
   outline: none;
 }
@@ -574,21 +574,21 @@ function rowAria(row: RoomListRow): string {
   border: 0;
   background: none;
   color: var(--muted);
-  font-size: 14px;
+  font-size: var(--font-size-xl);
   line-height: 1;
-  padding: 0 2px;
+  padding: 0 var(--space-0-5);
   cursor: pointer;
 }
 .index-search-clear:hover { color: var(--ink); }
 .archived-toggle {
   border: 1px solid var(--hair);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: none;
   color: var(--muted);
   font-family: var(--mono);
   font-size: 8.5px;
   letter-spacing: .06em;
-  line-height: 1.6;
+  line-height: var(--line-height-relaxed);
   padding: 0 var(--space-1);
   cursor: pointer;
 }
@@ -600,20 +600,20 @@ function rowAria(row: RoomListRow): string {
   .archived-toggle { display: none; }
 }
 .room-row { display: flex; align-items: flex-start; gap: var(--space-2-75); cursor: pointer; min-width: 0; }
-.room-row-main { display: grid; gap: 2px; min-width: 0; flex: 1 1 auto; overflow: hidden; align-self: flex-start; }
+.room-row-main { display: grid; gap: var(--space-0-5); min-width: 0; flex: 1 1 auto; overflow: hidden; align-self: flex-start; }
 .room-row-top { display: flex; align-items: center; gap: var(--space-1-5); min-width: 0; }
 .room-name-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; line-height: 18px; }
-.room-row-meta { display: block; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 9px; line-height: 14px; color: var(--muted); }
+.room-row-meta { display: block; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: var(--font-size-2xs); line-height: 14px; color: var(--muted); }
 .room-row-latest { display: flex; align-items: baseline; gap: var(--space-1-5); min-width: 0; max-width: 100%; overflow: hidden; }
-.room-row-time { flex: 0 0 auto; font-family: var(--mono); font-size: 9px; line-height: 16px; color: var(--muted); }
-.room-row-latest-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 16px; color: var(--muted); }
+.room-row-time { flex: 0 0 auto; font-family: var(--mono); font-size: var(--font-size-2xs); line-height: 16px; color: var(--muted); }
+.room-row-latest-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-size-sm); line-height: 16px; color: var(--muted); }
 .room-status-dot {
   position: absolute;
   right: -1px;
   bottom: -1px;
   width: 8px;
   height: 8px;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   border: 1.5px solid var(--sheet);
   box-sizing: border-box;
 }
