@@ -400,14 +400,26 @@ export const useEventsStore = defineStore('events', () => {
         if (isCoS) {
           ui.toast(`投递失败：${reason}`, 'error')
         } else if (agentId) {
+          const messageIds = listOf(data, 'messageIds', 'message_ids')
+            .map((item) => (typeof item === 'string' ? item.trim() : ''))
+            .filter((item) => item !== '')
           deliveryFailures.record({
+            deliveryId: pickString(data, 'deliveryId', 'delivery_id') ?? undefined,
             agentId,
             agentName:
               pickString(data, 'agentName', 'agent_name', 'name') ||
               agents.byId.get(agentId)?.name ||
               agentId,
             roomId,
+            threadRootId: pickString(data, 'threadRootId', 'thread_root_id') ?? undefined,
+            messageId: pickString(data, 'messageId', 'message_id') ?? undefined,
+            messageIds,
+            agentStatus: pickString(data, 'agentStatus', 'agent_status') ?? undefined,
+            role: pickString(data, 'role', 'agentRole', 'agent_role') ?? undefined,
+            failureClass: pickString(data, 'failureClass', 'failure_class') ?? undefined,
+            hint: pickString(data, 'hint') ?? undefined,
             error: reason,
+            reason: pickString(data, 'reason') ?? undefined,
           })
         }
         break
