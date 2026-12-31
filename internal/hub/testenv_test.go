@@ -41,8 +41,9 @@ import (
 // manager runtime controls add agent_restart/continue/reset_session (+3) and
 // worker_start/restart/continue/reset_session/archive (+5) = 72;
 // skill_reset restores an overridden builtin platform skill (+1) = 73;
-// issue 60 adds image_upload (+1) = 74.
-const wantToolCount = 74
+// issue 60 adds image_upload (+1) = 74;
+// #92 P2 adds request_withdraw (submitter withdraws a pending handback, +1) = 75.
+const wantToolCount = 75
 
 // fakeRuntime implements runtime.Port for HTTP/MCP tests.
 type fakeRuntime struct {

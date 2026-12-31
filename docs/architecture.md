@@ -15,7 +15,8 @@ flowchart LR
 ```
 
 - **单二进制**：`agent-groups`（`hub` 为默认子命令；`node` 子命令运行执行节点）。同一台机器上 Hub 会自动拉起一个本机 Node；也可以把 Node 部署到别的机器。
-- **Hub = 控制面**：HTTP/JSON API、SSE 事件、Web UI（`go:embed` 构建产物）、MCP endpoint（74 个工具）、SQLite、文件型数据与自动 git、审计、投递（delivery）与 outbox、NodeBroker。
+- **Hub = 控制面**：HTTP/JSON API、SSE 事件、Web UI（`go:embed` 构建产物）、MCP endpoint（75 个工具）、SQLite、文件型数据与自动 git、审计、投递（delivery）与 outbox、NodeBroker。
+
 - **Node = 执行面**：拉起/管理各 agent 的 runtime 进程（或常驻连接）、per-agent workspace、session/状态、MCP/指令注入、取消/超时/重启；通过 WSS 与 Hub 通信，使用一次性 join token 加入并受 ownership fence / 撤销约束。
 - **Runtime 接入标准**：所有 runtime 均为 **per-agent 常驻 driver**；不接受 one-shot CLI，也不保留 one-shot fallback。当前 Claude/Codex/DSH/OpenCode 已符合常驻标准（OpenCode 于 M10 完成整改：`opencode serve --stdio`，`opencode run` 路径已删除、不保留 fallback；Pi 已接入常驻 driver、真机回合尚未补齐验收）。详见 [runtime-integration-standard.md](runtime-integration-standard.md) 与 [runtime.md](runtime.md)。
 - **中立协议 DTO（B2）**：`internal/protocol` 只定义一次跨 Runtime / Node / adapter 共享的 `AgentSpec` / `Event` / `Skill`（v1 JSON 字段名与 `omitempty` 不变，不依赖其它内部包）；`runtime.AgentSpec`、`nodewire.AgentSpec`、`adapterproto.Config` 嵌入它（`Event`/`Skill` 为类型别名），边界只保留本地字段与映射：runtime 的 `Cwd`/`Env`/`WorktreePath`/`InstructionDigest`（均 `json:"-"`）、nodewire 的 `Token` 与 git 身份四个字段、adapter 配置的 `mcp`/`limits` 形状与仅内存的 `Env`/prompt/skills。`nodewire.AgentSpec` 仍不含 `Cwd`/`WorktreePath`/`Env`，`Token` 仍只走认证 WS 帧，`adapter-config.json` 仍不含 Env/secrets/指令文本。新增共享字段只改 `internal/protocol`，由 `internal/protocol` 的字段覆盖测试与 `specToWire`/`runtimeSpec`/`driverConfig` 往返测试守住，漏映射会测试失败。
@@ -77,7 +78,8 @@ flowchart LR
 
 ## 4. MCP 与工具
 
-- Hub 内置一个 MCP HTTP endpoint（不是独立进程），**74 个工具**按 actor 权限过滤/校验；工具覆盖 room 读写、成员查询与回复、只读搜索 `hub_search`（聊天记录 + 知识文档 + issue/task）、agent 管理、worker（niuma）管理、agent runtime 管理、project/playbook、issue/task、issue ownership（`issue_owner`）、知识库 `knowledge_*`/`kb_*` 与项目白板 `board_read`/`board_edit`、`page_router`、skill、settings、node、notice、`token_usage`（累计 token 用量）等。
+- Hub 内置一个 MCP HTTP endpoint（不是独立进程），**75 个工具**按 actor 权限过滤/校验；工具覆盖 room 读写、成员查询与回复、只读搜索 `hub_search`（聊天记录 + 知识文档 + issue/task）、agent 管理、worker（niuma）管理、agent runtime 管理、project/playbook、issue/task、issue ownership（`issue_owner`）、知识库 `knowledge_*`/`kb_*` 与项目白板 `board_read`/`board_edit`、`page_router`、skill、settings、node、notice、`token_usage`（累计 token 用量）等。
+
 - **MCP session 与限流**（SEC-5）：`POST /mcp` 的调用者身份始终由 bearer token 绑定 agentId，`Mcp-Session-Id` 只是协议兼容的软绑定（不承担鉴权）。`initialize` 返回每个 agent 复用的 128-bit 随机 session id（重复 `initialize` 复用活跃 session，不新增条目）；session 表上限 1024 条（LRU 淘汰，每 agent 至多一条活跃绑定）+ 30 分钟空闲 TTL（惰性清理，无后台 goroutine）。未携带 `Mcp-Session-Id` 的旧客户端仍按 token 放行；携带已知的他人 session 或在该 agent 已有活跃绑定时使用未知 session 返回 401；session 过期/被淘汰且该 agent 无活跃绑定时，旧 session id 可恢复绑定（持久 runtime 空闲超过 TTL 后无需重新 `initialize`），重新 `initialize` 则分配新 id。所有 `/mcp` 请求受每 agent 60 QPS 滑动窗口和全局 64 在途并发上限约束（超限返回 HTTP 429 + JSON-RPC error `-32000` + `Retry-After: 1`）；`tools/call` 仍另有 per-agent 10 QPS 限制（`internal/app/tools.go` 的 `CallTool`）。
 - **`hub_search`（只读搜索）**：所有角色可调（无角色限制），严格参数 `query`（必填，trim 后非空）、`scope`（`all|messages|docs|issues|tasks`，默认 `all`）、`projectId`（限制 docs/issues/tasks 到该项目；项目不存在返回 `NOT_FOUND`；不影响 messages）、`roomId`（只影响消息搜索）、`limit`（1..100，默认 20，分别限制 `messages`、`docs`、`issues`、`tasks` 四个数组）；返回 `{query, scope, messages, docs, issues, tasks}`（空数组不返回 null），不写已读游标/notice/索引/审计、不发 SSE。
   - 聊天记录：房间范围同 `room_read`（`ListRoomsByAgent`，CoS 另加所有 `office` 房间并按 room id 去重；显式 `roomId` 未知 `NOT_FOUND`，非成员且非「CoS + office」`FORBIDDEN`）；逐条经 `readVisibleForAgent` 过滤（office 里的 Niuma 只看发给自己的、自己参与的 thread 和自己的消息）。**不建聊天 FTS**：按 `RoomMessagesAfter` 分页扫描可见消息，大小写不敏感子串匹配纯文本与 request 卡片文字（`body`/`title`/`background`/`desiredResult`），不匹配/不返回 image/link URL、`viewId`/`viewUrl` 或 `bossAuthored`。每条结果只含 `roomId`/`roomTitle`/`roomKind`/`messageId`/`seq`/可选 `threadRootId`/`authorId`/`authorName`/`authorRole`/`createdAt`/`snippet`（片段按 rune 截断约 160 字并包含命中词）；结果按 `createdAt` 倒序（同时间按 seq/id 确定性排序）取前 `limit` 条。

@@ -476,6 +476,7 @@ var fallbackPlatformTools = []string{
 	"no_reply", "node_list", "notice_list", "page_router",
 	"platform_skills_resync", "playbook_read", "playbook_update",
 	"project_create", "project_list", "project_read", "project_update",
+	"request_withdraw",
 	"room_enter", "room_members", "room_read", "room_say",
 	"settings_get", "settings_update",
 	"skill_create", "skill_delete", "skill_get", "skill_list", "skill_reset", "skill_update",
