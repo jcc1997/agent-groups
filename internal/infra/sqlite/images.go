@@ -69,3 +69,50 @@ func (c *conn) ImagePoolBytes(ctx context.Context) (int64, error) {
 	}
 	return total, nil
 }
+
+// ReplaceImageDocRefs replaces all image references recorded for one knowledge
+// document (write/rewrite). An empty imageIDs clears them. Callers that need
+// atomicity wrap this in WithTx.
+func (c *conn) ReplaceImageDocRefs(ctx context.Context, root, projectID, agentID, docPath string, imageIDs []string) error {
+	if _, err := c.exec(ctx,
+		`DELETE FROM knowledge_doc_images WHERE root = ? AND project_id = ? AND agent_id = ? AND doc_path = ?`,
+		root, projectID, agentID, docPath); err != nil {
+		return err
+	}
+	for _, imageID := range imageIDs {
+		if _, err := c.exec(ctx,
+			`INSERT OR IGNORE INTO knowledge_doc_images (root, project_id, agent_id, doc_path, image_id) VALUES (?, ?, ?, ?, ?)`,
+			root, projectID, agentID, docPath, imageID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// DeleteImageDocRefs removes every image reference recorded for one deleted
+// knowledge document.
+func (c *conn) DeleteImageDocRefs(ctx context.Context, root, projectID, agentID, docPath string) error {
+	_, err := c.exec(ctx,
+		`DELETE FROM knowledge_doc_images WHERE root = ? AND project_id = ? AND agent_id = ? AND doc_path = ?`,
+		root, projectID, agentID, docPath)
+	return err
+}
+
+// ListImageDocRefs returns every knowledge document that references imageID.
+func (c *conn) ListImageDocRefs(ctx context.Context, imageID string) ([]shared.ImageDocRef, error) {
+	rows, err := c.query(ctx,
+		`SELECT root, project_id, agent_id, doc_path, image_id FROM knowledge_doc_images WHERE image_id = ?`, imageID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []shared.ImageDocRef
+	for rows.Next() {
+		var ref shared.ImageDocRef
+		if err := rows.Scan(&ref.Root, &ref.ProjectID, &ref.AgentID, &ref.DocPath, &ref.ImageID); err != nil {
+			return nil, err
+		}
+		out = append(out, ref)
+	}
+	return out, rows.Err()
+}

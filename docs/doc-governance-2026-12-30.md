@@ -29,7 +29,7 @@
 | `docs/doc-inventory.md` | 维护者 | **历史**（#18 T1 盘点快照，2026-12-29） | 标历史 / 保持只读（建议顶部加一句「已被 `docs/doc-governance-2026-12-30.md` 承接，不再更新」） | 内容是 2026-12-29 的基线与当时 33 项对账；其中 8 条漂移已由 #18 处置，继续当「现行盘点」看会误导 |
 | `docs/engineering/ci.md` | 开发、Agent | 现行（**术语过时**） | 更新（替换 batch 相关旧术语），其余保持 | 验证入口权威页（460 行 / 101KB）；仍用「batch gate / batch gate owner / 与 Batch001 对比 / Batch 摘要（T67d）/ `layer=batch`」等旧批次模型术语，与 Hub `operations/releases/README.md` 的 Release Train 模型冲突（见 G2） |
 | `docs/engineering/frontend-test-strategy.md` | 前端、开发 | 现行 | 保持 | #68 T3 前端测试分层与去重决定（2026-12-30），新文档 |
-| `docs/engineering/release.md` | 开发、运营 | 现行（**与 Hub 有重复**） | 更新：保留「发布火车 / 发布检查表 / 回退 / 事故」；把 `部署记录：v0.2.0-alpha.1/2/3` 改为「历史记录，详见 Hub `operations/releases/released.md`」，逐版本新记录归 Hub | 已含「发布火车（main 不等发布）」；但 alpha.1/2/3 部署记录与 Hub `operations/releases/{released,changelog,v0.2.0-alpha.5}.md` 两套并行（见 G1） |
+| `docs/engineering/release.md` | 开发、运营 | 现行 | 已更新（#84 T2/T4）：保留「发布火车 / 发布检查表 / 回退 / 事故」；部署记录改为指向 Hub `operations/releases/changelog.md`（版本历史/变更）+ `incoming.md`（待发布） | 已含「发布火车（main 不等发布）」；逐版本记录不在仓库；Hub 侧现行文件为 `operations/releases/{README,changelog,incoming}.md`（见 G1） |
 | `docs/engineering/runbook.md` | 运营、开发 | 现行 | 保持 | 安装 / 升级 / 备份恢复 / 凭据 / 卸载（432 行 / 47KB） |
 | `docs/glossary.md` | 开发、Agent、产品 | 现行 | 保持（#71 合并后按需补新状态术语） | 术语权威（100 行）；`issue`/`task`/`Frame`/`Rollup`/`Proposal`/`Final Rollup` 等 |
 | `docs/history.md` | 开发 | 现行 | 保持 | 已移出工作树文档索引（git 已归档） |
@@ -104,10 +104,10 @@
 | 路径 | 读者 | 状态 | 处置 | 理由 |
 |---|---|---|---|---|
 | `operations/releases/README.md` | CoS、Leader、开发 | 现行 | 保持 | **发布管理（Release Train）权威说明**：main 不停 / 候选→tag→自动发布 / 授权 / 文档结构 / 维护者 |
-| `operations/releases/changelog.md` | CoS、产品、开发 | 现行 | 保持 | 按版本倒序的 changelog（含 incoming alpha.6） |
-| `operations/releases/released.md` | CoS、产品、开发 | 现行 | 保持（#84 T2 改「历史记录见仓库 release.md」为指向 Hub） | 已发布版本索引；当前对 alpha.1–alpha.4 指向仓库 `docs/engineering/release.md`（见 G1） |
-| `operations/releases/incoming.md` | CoS、开发 | 现行 | 保持 | 待发布候选（当前 v0.2.0-alpha.6） |
-| `operations/releases/v0.2.0-alpha.5.md` | 工程、产品 | 现行（历史版本记录） | 保持 | 当前生产基线 v0.2.0-alpha.5 的发布记录 |
+| `operations/releases/changelog.md` | CoS、产品、开发 | 现行 | 保持 | 按版本倒序的 changelog：已发布版本的日期、tag、run 链接与主要变更（incoming 见 `incoming.md`） |
+| `operations/releases/released.md` | — | **已删除**（2026-12-31，Boss） | 不再保留 | 版本历史/详情看 `changelog.md`；`docs/engineering/release.md` 已改指 changelog |
+| `operations/releases/incoming.md` | CoS、开发 | 现行 | 保持 | 已合入 main、尚未发布的变更（发布后并入 `changelog.md` 并重置本页） |
+| `operations/releases/v0.2.0-alpha.5.md` | — | **已删除**（2026-12-31，Boss） | 不再保留 | 版本记录看 `changelog.md`；完整验证/部署/产物证据在 GitHub Actions run 与 artifact |
 | `operations/delivery-batches.md` | 维护者 | **废弃**（已标 banner） | 保持为历史指针 | 2026-12-30 起废弃，指向 `operations/releases/*`；历史 batch 仅作档案 |
 | `operations/deliveries/batch-001.md` | 历史读者 | **废弃** | 保持（历史档案；建议在文件首行/README 汇总处标「历史，不再更新」） | 旧 Batch 交付验收文档（2026-12-29） |
 | `operations/deliveries/batch-002.md` | 历史读者 | **废弃** | 同上 | 同上 |
@@ -143,13 +143,13 @@
 |---|---:|---:|---:|---|
 | 根（README 自身除外） | 4 | 4 | 0 | `environment.md`、`concepts.md`、`founders-letter.md`、`project.board.jsonl` 都列了 |
 | `project/**` | 22 | 21 | **1** | 未引用：`project/static-reviews/README.md`（README 只写了目录 `project/static-reviews/`） |
-| `operations/**` | 17 | **0** | **17** | 全未引用（含发布火车 `operations/releases/**` 5 个、批次/模板 7 个、`model-runtime-matrix.md`、packages 2、proposals 2） |
+| `operations/**` | 17 | **0** | **17** | 全未引用（含发布火车 `operations/releases/**`，2026-12-30 时 5 个；`released.md`、`v0.2.0-alpha.5.md` 已于 2026-12-31 删除，现为 `README`/`changelog`/`incoming` 3 个） |
 | `agent-as-user/**` | 14 | **2** | **12** | 只提了 `observations-2026-12-29.md` 与 `issue-23-idle-leaders.md` |
 | **合计** | **57** | **27** | **30** | 另 `README.md` 自身 1 个 |
 
 **30 个未引用文件（逐项）**：
 
-- `operations/`（17）：`operations/releases/{README,changelog,released,incoming,v0.2.0-alpha.5}.md`、`operations/delivery-batches.md`、`operations/deliveries/{batch-001,batch-002,batch-003,batch-004,batch-005,acceptance-template}.md`、`operations/model-runtime-matrix.md`、`operations/packages/{whiteboard-experience-frame-2026-12-29,whiteboard-experience-plan-2026-12-30}.md`、`operations/proposals/{efficient-collaboration-issue-throughput,test-gate-redesign}.md`
+- `operations/`（17）：`operations/releases/{README,changelog,incoming}.md`（2026-12-31 起；`released.md` 与 `v0.2.0-alpha.5.md` 已删除）、`operations/delivery-batches.md`、`operations/deliveries/{batch-001,batch-002,batch-003,batch-004,batch-005,acceptance-template}.md`、`operations/model-runtime-matrix.md`、`operations/packages/{whiteboard-experience-frame-2026-12-29,whiteboard-experience-plan-2026-12-30}.md`、`operations/proposals/{efficient-collaboration-issue-throughput,test-gate-redesign}.md`
 - `agent-as-user/`（12）：`role-handbook.md`、`inspection-charter.md`、`friction-backlog.md`、`friction-review-2026-12-29.md`、`acceptance-feedback-alignment-2026-12-29.md`、`observations-2026-12-30.md`、`inspection-round1-2026-12-30.md` … `inspection-round6-2026-12-30.md`（6 个）
 - `project/`（1）：`project/static-reviews/README.md`
 
@@ -159,19 +159,19 @@
 
 | 角色 / 场景 | 起步顺序 |
 |---|---|
-| **CoS** | `environment.md` → `project/strategy.md` → `project.board.jsonl` → `operations/releases/README.md`（发布火车）→ `agent-as-user/inspection-charter.md` → `project/prd.md` |
-| **Leader** | `environment.md` → 仓库 `docs/README.md` / `AGENTS.md` → `project/strategy.md` → `operations/releases/incoming.md` → `operations/model-runtime-matrix.md` → 角色手册（仓库权威版 `docs/project/agent-as-user/role-handbook.md`） |
-| **Niuma** | `environment.md` → 仓库 `docs/README.md` →（task 的 Brief / `task_read`）→ 需要背景时 `project/prd.md` / `concepts.md` |
-| **新开发者 / 前端 / 后端** | 仓库 `docs/README.md` → `docs/architecture.md` → `docs/collaboration.md` → `docs/engineering/ci.md`；Hub 侧 `project/prd.md`、`concepts.md` |
+| **CoS** | `environment.md` → `project.board.jsonl` → `operations/releases/README.md`（发布火车）→ `operations/releases/incoming.md` → `agent-as-user/inspection-charter.md` |
+| **Leader** | `environment.md` → 仓库 `docs/README.md` / `AGENTS.md` → `operations/releases/incoming.md` → `operations/model-runtime-matrix.md` → 角色手册（仓库权威版 `docs/project/agent-as-user/role-handbook.md`） |
+| **Niuma** | `environment.md` → 仓库 `docs/README.md` →（task 的 Brief / `task_read`）→ 需要背景时 `docs/architecture.md` / `docs/collaboration.md` |
+| **新开发者 / 前端 / 后端** | 仓库 `docs/README.md` → `docs/architecture.md` → `docs/collaboration.md` → `docs/engineering/ci.md` |
 | **巡检 / Agent 用户体验** | `agent-as-user/inspection-charter.md` → `agent-as-user/friction-backlog.md` → `agent-as-user/inspection-round*-2026-12-30.md`、`agent-as-user/observations-*.md` |
-| **发布 / 运维** | `operations/releases/{README,incoming,released,changelog}.md` ⊕ 仓库 `docs/engineering/{release,runbook,ci}.md` |
+| **发布 / 运维** | `operations/releases/{README,incoming,changelog}.md` ⊕ 仓库 `docs/engineering/{release,runbook,ci}.md` |
 
 **T3 的 README 结构草案（Leader 用 `kb_write` 落，Niuma 无写权限）**：
 
 1. 顶部一句「入口 / 分工规则见仓库 `docs/information-architecture.md`」+ 按角色的「起步路径」表（上表）。
 2. `## 运行约定`：`environment.md`、`project.board.jsonl`。
 3. `## 需求与设计`：`project/prd.md`、`project/strategy.md`、`project/agent-as-user.md`、`concepts.md`、`founders-letter.md`。
-4. `## 发布管理（Release Train）`：`operations/releases/{README,changelog,released,incoming}.md` + `releases/<version>.md`；注明 `operations/delivery-batches.md` 与 `operations/deliveries/batch-*` **已废弃、仅历史**。
+4. `## 发布管理（Release Train）`：`operations/releases/{README,changelog,incoming}.md`；注明 `operations/delivery-batches.md` 与 `operations/deliveries/batch-*` **已废弃、仅历史**。
 5. `## 运行与排障`：`operations/model-runtime-matrix.md`。
 6. `## 进行中 / 提案`：`operations/packages/*`、`operations/proposals/*`。
 7. `## 记录`：`project/static-reviews/`（含 `README.md` + 各篇）、`project/trials/`、`agent-as-user/`（charter / backlog / rounds / observations / alignment / issue-23 / role-handbook 指针）。
@@ -182,7 +182,7 @@
 
 | # | 类别 | 位置 | 现状 | 建议处置 | 风险 / 依赖 |
 |---|---|---|---|---|---|
-| G1 | 冲突 / 重复 | 仓库 `docs/engineering/release.md`（部署记录 alpha.1/2/3）↔ Hub `operations/releases/*` | 两套发布记录；`released.md` 还写「历史记录见仓库 release.md」 | 仓库只留流程/检查表/回退/事故，逐版本记录归 Hub `operations/releases/<version>.md`；同步改 `released.md` 的指引 | 改 `release.md` 前先确认无其它文档/测试引用 alpha 段 |
+| G1 | 冲突 / 重复 | 仓库 `docs/engineering/release.md`（部署记录 alpha.1/2/3）↔ Hub `operations/releases/*` | 两套发布记录 | **已处置（#84 T2 + T4）**：仓库只留流程/检查表/回退/事故，改为指向 Hub `operations/releases/changelog.md`（版本历史/变更）+ `incoming.md`（待发布）；Boss 已删 Hub 的 `released.md` 与 `<version>.md`，不再存在第二份索引 | 完整证据在 GitHub Actions run / artifact；改 `release.md` 前已确认无其它文档/测试引用 alpha 段 |
 | G2 | 过时术语 | 仓库 `docs/engineering/ci.md`（`batch gate` / `batch gate owner` / `与 Batch001 对比` / `Batch 摘要（见 T67d）` / `layer=batch`） | Release Train 模型下已无 Batch 交付批次，但 ci.md 仍用该词 | 更新为 Release Train / 新 gate 术语（#67 / #51 heavy-gate）；逐处改 | 同一词在 ci.md 内十余处，需一次改全 |
 | G3 | 冲突 | Hub `operations/model-runtime-matrix.md` 提到共用 skill `model-runtime-fallback` | 仓库 `internal/domain/agents/skills/` 只有 9 个内置，无该 skill | 改引用（删或标「待建」）；与 #76 角色手册的「仓库不存在」结论一致 | 该 skill 若后续补，同步角色手册 |
 | G4 | 废弃未标注 | Hub `operations/deliveries/acceptance-template.md` | 仍写「每次交付复制到 `batch-NNN.md`」，但 Batch 模型已废弃 | 标废弃 / 归档（与 `delivery-batches.md` 的口径一致） | 先查有无引用 |
@@ -197,7 +197,7 @@
 
 ## 8. 后续建议（#84 T2+）与维护者
 
-- **发布管理**：权威 = Hub `operations/releases/**`，由 **CoS** 维护；仓库 `docs/engineering/release.md` 只留流程 / 检查表 / 回退 / 事故，并链到 Hub。
+- **发布管理**：权威 = Hub `operations/releases/**`（`README` / `incoming` / `changelog`），由 **CoS** 维护；仓库 `docs/engineering/release.md` 只留流程 / 检查表 / 回退 / 事故，并链到 Hub。
 - **仓库 `docs/**`**：由**文档 Track** 维护，随代码同 PR 更新（见 `docs/information-architecture.md`）。
 - **Hub 知识库 README**：由 CoS 维护；新增 Hub 文档时同步 README 索引（本 issue 补入项）。
 - **检查**：仓库侧已有 #18 T5 的 `internal/domain/agents/docs_ia_test.go`（仓库相对链接 0 broken、README skill 清单 = `.agents/skills` 8 个）；Hub 侧靠 README 全量索引 + 定期 `knowledge_list` 对账（本清单即一次对账）。

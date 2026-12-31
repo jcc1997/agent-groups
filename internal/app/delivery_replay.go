@@ -338,6 +338,7 @@ func (a *App) failDeliveryRow(ctx context.Context, row shared.Delivery, class de
 	if a.consumeDeliveryCancelled(ctx, row.ID) {
 		return
 	}
+	row.FailureClass = class.String()
 	changed, err := a.store.FinalizeDeliveryFailureCAS(ctx, row.ID, class.String(), reason)
 	if err != nil {
 		a.log.Warn("finalize delivery failure failed", "deliveryId", row.ID, "agentId", row.AgentID, "error", err)
@@ -357,14 +358,13 @@ func (a *App) failDeliveryRow(ctx context.Context, row shared.Delivery, class de
 	if notify {
 		// Surface the failure to the agent sender(s) in a durable inbox
 		// notice + audit + log (who did not receive and why); storage,
-		// replay and cursor semantics are unchanged.
-		a.notifyDeliveryFailure(ctx, row, reason)
-		a.publish("delivery.failed", map[string]any{
-			"agentId":  row.AgentID,
-			"roomId":   row.RoomID,
-			"messages": deliveryMessageCount(row.MessageIDs),
-			"error":    reason,
-		})
+		// replay and cursor semantics are unchanged. The same additive fields
+		// (messageId/messageIds, roomId, agentStatus, reason, hint, ...) feed
+		// the delivery.failed SSE event so senders can link the message to the
+		// failure (#93 T1).
+		fields := a.notifyDeliveryFailure(ctx, row, reason)
+		fields["messages"] = deliveryMessageCount(row.MessageIDs)
+		a.publish("delivery.failed", fields)
 	}
 	if class.isAbandoned() {
 		ids := parseDeliveryMessageIDs(row.MessageIDs)

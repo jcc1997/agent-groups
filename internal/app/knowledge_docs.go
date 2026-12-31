@@ -277,6 +277,7 @@ func (a *App) BossWriteKnowledgeFile(ctx context.Context, projectID, relPath, co
 		"projectId": projectID, "path": rel, "bytes": len(content), "mode": "overwrite",
 	})
 	a.refreshKnowledgeIndex(ctx, projectID, rel)
+	a.replaceKnowledgeDocImageRefs(ctx, root, rel, content)
 	a.gitTrigger("knowledge-write", logicalKnowledgePath(root, shared.BossMemberID, rel))
 	a.publish("knowledge.updated", map[string]any{
 		"projectId": projectID, "path": rel, "action": "write", "updatedAt": updatedAt,
@@ -479,6 +480,7 @@ func (a *App) knowledgeWrite(ctx context.Context, agentID, rootName, projectID, 
 	a.auditWith(ctx, a.store, agentID, action, logical, "", "", map[string]any{
 		"root": root.Kind, "path": rel, "projectId": root.ProjectID, "bytes": len(body), "mode": mode,
 	})
+	a.replaceKnowledgeDocImageRefs(ctx, root, rel, body)
 	if root.Kind == "project" {
 		// Project knowledge shares the kb FTS derived index with kb_write.
 		a.refreshKnowledgeIndex(ctx, root.ProjectID, rel)
@@ -531,6 +533,7 @@ func toolKnowledgeDelete(ctx context.Context, a *App, agentID string, raw json.R
 	a.auditWith(ctx, a.store, agentID, "knowledge.delete", logical, "", "", map[string]any{
 		"root": root.Kind, "path": rel, "projectId": root.ProjectID,
 	})
+	a.clearKnowledgeDocImageRefs(ctx, root, rel)
 	if root.Kind == "project" {
 		if kerr := a.store.KBIndexDelete(ctx, root.ProjectID, rel); kerr != nil {
 			a.log.Warn("kb fts incremental delete failed", "path", rel, "error", kerr)

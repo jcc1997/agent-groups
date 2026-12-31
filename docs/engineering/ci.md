@@ -80,13 +80,15 @@ bash scripts/test-deploy-backup.sh       # stub ssh/scp/systemctl/curl，验证 
 - **统一日志与汇总**：`.dev/test-frontend/<UTC ts>/` 下有各阶段 `.log`、`summary.md`、`summary.json`；任一阶段失败即非 0 退出（默认 fail-fast，`NO_FAIL_FAST` 语义由 `--no-fail-fast` 提供）。
 - **全量 vs changed-paths 快速集**：默认全量。`make test-frontend SMALL=1 CHANGED="web/src/components/project/DesktopProjectPage.vue ..."` 按改动路径映射到 `web/test` 与 `test/e2e/tests` 的少数文件；`SMALL=1` 不带 `CHANGED` 时从 git（`origin/main...HEAD` + 工作区/未跟踪）取改动。映射规则在 `scripts/test-frontend.mjs` 的 `PATH_RULES`（project / settings / onboarding-model / rooms / markdown-messages / pwa / working-pill / composer-chat / sse-events / board / router / ui-kit）；`web/test/**.test.ts` 直接映射该文件、`test/e2e/tests/**.spec.mjs` 直接映射该 spec；未命中任何规则的 `web/src/**` 保守回退到全量 Vitest + `p0-happy-flow`；非前端改动（如 `internal/`、`docs/`）直接退出 0。
 - **`LIST=1`**：只打印阶段计划（build/typecheck/vitest/e2e/preview 与选中的文件/spec），不执行任何命令，便于自检与审阅映射；`ONLY=e2e|vitest|typecheck|preview` 可只跑指定阶段。
-- **preview 位置**：`make test-frontend` 默认不跑 `test-preview`；`WITH_PREVIEW=1` 或改动 `deploy/preview/**`、`test/preview/**` 时加入。当前 `make check`（PR 门禁）仍包含 `test-preview`（架构契约要求），按影响触发/并入门禁的后续调整见 #68 T3/T4。
+- **preview 位置（#72 T2 定稿）**：PR 门禁 `make gate`（`scripts/gate.mjs` → `scripts/changed-checks.mjs`）的 `preview` 模块只对 `deploy/preview/**`、`test/preview/**`、`scripts/preview/**` 的改动生成 `bash test/preview/preview_test.sh`，其它改动不为无关的 preview 回归买单；全量 `make check` / `make verify` 仍保留 `test-preview`（`test/architecture/makefile_gates_test.go` 断言 `check` 依赖 `test-preview`，覆盖不弱化）；`make test-frontend` 默认不跑 `test-preview`，`WITH_PREVIEW=1` 或改动 preview 路径时加入。
 - **与 `make verify`**：`verify` 语义不变（`check` → `test-contract` → `test-race` → `test-distributed` → e2e），最后一步改为 `$(MAKE) test-frontend SKIP_BUILD=1 ONLY=e2e`，复用 `test-distributed` 已构建的 `web/dist` + `bin/agent-groups`，因此 `make verify` 不再重复 build 两次；独立 `make e2e` 仍自行 build。
 - **退出码与自检**：0 全通过、1 任一阶段失败、2 参数/环境错误（Node 主版本与 `.nvmrc` 不符、缺构建产物、缺 Playwright 等）。静态自检：`node --check scripts/test-frontend.mjs`、`make -n test-frontend`、`make test-frontend LIST=1`；真实运行与同 SHA 耗时对照待测试窗口放行后（#68 T4）。
 
 ### make test-preview
 
 `bash test/preview/preview_test.sh`：针对 `deploy/preview/preview.sh`（验收预览工具链）的 25 个 shell 回归用例。脚本把 `ssh`/`docker`/`caddy`/`curl`/`ss`/`go`/`node`/`pnpm` 替换为本地 stub，在一次性临时目录里搭建临时 git 仓库、`PREVIEW_ROOT` 与 `CADDYFILE`；**不发起真实 ssh、不调用 Hub 主机上的 Docker/Caddy、不读写 `~/.agent-groups` 或生产数据**。覆盖：
+
+**何时跑（#72 T2 最终决定）**：PR 门禁 `make gate` 走 `scripts/changed-checks.mjs` 的 `preview` 模块——只对 `deploy/preview/**`、`test/preview/**`、`scripts/preview/**` 的改动跑本脚本；全量 `make check` / `make verify` 仍包含它（`test/architecture/makefile_gates_test.go` 断言）；`make test-frontend` 默认不跑，`WITH_PREVIEW=1` 或 preview 路径改动时加入。
 
 - `up` 清空数据目录，脚本从 `test/e2e/scripts/<name>.yaml` 发布并只读挂载到 `/scripts/<name>.yaml`，容器带 `AG_E2E_FAKE_RUNTIME=1`/`AG_FAKE_SCRIPT`/`AG_FAKE_SCRIPT_SPEED=1`（默认 `start`，也测具名剧本）；`--script none` 不挂剧本、不启用 fake runtime；
 - 两次 `up` 从 Hub 首启日志的 `open: …?token=…` 行读到不同随机 token，并输出对应 URL；
@@ -186,6 +188,7 @@ Review 默认是**静态 diff review + 证据核对**：先读 PR/分支 diff，
 - 证据缺失或矛盾：先让 Niuma 补证（给出要补的命令/SHA）；确有必要时 Leader 才做**最小定向补跑**，并记录「补跑了什么、为什么、命令与结果」。
 - **同 SHA 同检查不重跑**：同 SHA 同命令已有可复核结果就直接复用，不要求每个 reviewer 再跑一遍整包/全量。
 - **基线红项记为已知不重撞**：已在「已解决红项与已知 flake」或 issue 里记录的基线红项，不要求每个 PR 把它重新跑红一遍；在 review 结论里注明即可。
+- **界面/验收证据的截图走 Hub 图片池**：用 `image_upload`（CoS/Leader）或 Boss `POST /api/v1/images` 上传，在文档里写 `![alt](/api/v1/images/<id>)`，不要写本机路径；做法、权限与限制见 [知识/验收文档的图片证据](image-evidence.md)。
 
 ### 验证分层（不重复跑全量）
 

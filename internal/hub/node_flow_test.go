@@ -235,6 +235,23 @@ func TestNodeWebSocketDrivesAgentStartDeliverStop(t *testing.T) {
 	}
 	env.app.SetLocalNodeID(nodeID)
 
+	// Hello/reconcile barrier: nodews.go writes welcome first and only then
+	// calls HandleNodeHello (applySnapshot + reconcileHelloAgents) on the same
+	// goroutine, and the frame read loop only starts after that returns. So a
+	// heartbeat sent now is processed strictly after the hello is applied:
+	// waiting for its evidence is a deterministic barrier. Without it the
+	// create+start below can race the reconcile, which sees the freshly
+	// created `starting` agent missing from the empty handshake snapshot and
+	// marks it `stalled` → start returns 409 CONFLICT.
+	hbPayload, _ := json.Marshal(nodewire.Heartbeat{})
+	hbFrame, _ := json.Marshal(nodewire.Frame{Type: nodewire.TypeNodeHeartbeat, Payload: hbPayload})
+	if err := conn.Write(ctx, websocket.MessageText, hbFrame); err != nil {
+		t.Fatalf("write heartbeat: %v", err)
+	}
+	waitNodeFlow(t, "node hello applied (heartbeat evidence recorded)", func() bool {
+		return !env.app.NodeEvidence(nodeID).LastHeartbeatAt.IsZero()
+	})
+
 	// 3) Fake node reader: records frames and acks start/deliver/stop.
 	rec := &wsFrameRecorder{}
 	go func() {
