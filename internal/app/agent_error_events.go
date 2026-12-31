@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"agent-groups/internal/domain/agents"
 	"agent-groups/internal/domain/shared"
 	"agent-groups/internal/platform/id"
 	"agent-groups/internal/runtime"
@@ -151,6 +152,123 @@ func agentErrorNoticeHint(targetRole, recipientRole string) string {
 	}
 }
 
+// leaderStatusLabel renders a non-error Leader status for the CoS hint: the
+// healthy lifecycle states read as "正常", anything else surfaces verbatim so
+// the CoS sees an accurate snapshot (e.g. stopped/archived).
+func leaderStatusLabel(status string) string {
+	switch status {
+	case shared.AgentIdle, shared.AgentRunning, shared.AgentStarting:
+		return "正常"
+	case "":
+		return ""
+	default:
+		return status
+	}
+}
+
+// agentErrorNoticeHintLeaderStatus builds the Niuma->CoS agent.error hint with
+// the Leader's current status attached:
+//   - Leader unknown: the base hint, unchanged;
+//   - Leader healthy: the base hint plus a status marker so the CoS knows the
+//     management chain is intact;
+//   - Leader also in error: tell the CoS it may fall back directly, naming the
+//     shared cause when detectable (same node / provider / error class).
+//
+// The base wording ("已通知它的 Leader ... talk-to-leaders skill 的「Niuma 出错」
+// 兜底") is kept in every branch so existing guidance stays intact. Manual CoS
+// fallback is stated explicitly; no automatic recovery is implied or enabled.
+func agentErrorNoticeHintLeaderStatus(leaderName, leaderStatus string, sameCause bool, causeNote string) string {
+	base := agentErrorNoticeHint(shared.RoleNiuma, shared.RoleCoS)
+	if leaderStatus == shared.AgentError {
+		who := "它的 Leader"
+		if leaderName != "" {
+			who = "它的 Leader（" + leaderName + "）"
+		}
+		hint := "已通知" + who + "处理，但该 Leader 当前也 error"
+		if sameCause && causeNote != "" {
+			hint += "（同因：" + causeNote + "）"
+		}
+		return hint + "；请 CoS 直接兜底（agent_continue/worker_continue），按 talk-to-leaders skill 的「Niuma 出错」处理。"
+	}
+	label := leaderStatusLabel(leaderStatus)
+	if label == "" {
+		return base
+	}
+	marker := "该 Leader 当前" + label
+	if label != "正常" {
+		marker = "该 Leader 当前状态 " + label
+	}
+	return "已通知它的 Leader 处理（" + marker + "）。仅在该 Leader 需要协助或无法处理时，按 talk-to-leaders skill 的「Niuma 出错」兜底。"
+}
+
+// effectiveProvider resolves an agent's effective model provider (own config,
+// then the Leader's config when a Niuma inherits it). Best-effort: read/decode
+// errors yield "" so the hint never depends on config resolution succeeding.
+func (a *App) effectiveProvider(ctx context.Context, agent shared.Agent, leader *shared.Agent) string {
+	raw, err := a.store.GetAgentConfig(ctx, agent.ID)
+	if err != nil {
+		return ""
+	}
+	selfCfg, derr := agents.Decode(raw)
+	if derr != nil {
+		return ""
+	}
+	if agent.Role != shared.RoleNiuma {
+		return agents.EffectiveLeader(selfCfg).Provider
+	}
+	var leaderCfg agents.Config
+	if leader != nil {
+		if lraw, lerr := a.store.GetAgentConfig(ctx, leader.ID); lerr == nil {
+			if lc, lderr := agents.Decode(lraw); lderr == nil {
+				leaderCfg = lc
+			}
+		}
+	}
+	return agents.EffectiveNiuma(leaderCfg, selfCfg).Provider
+}
+
+// leaderSharedCauseNote reports a likely common cause between the errored
+// Niuma and its errored Leader: the same execution node, the same effective
+// model provider, or the same error kind/code from the Leader's open episode.
+func (a *App) leaderSharedCauseNote(ctx context.Context, leader, agent shared.Agent, ev shared.AgentErrorEvent) string {
+	notes := make([]string, 0, 3)
+	if ev.NodeID != "" && leader.NodeID == ev.NodeID {
+		notes = append(notes, "同节点")
+	}
+	if lp := a.effectiveProvider(ctx, leader, nil); lp != "" {
+		if np := a.effectiveProvider(ctx, agent, &leader); np == lp {
+			notes = append(notes, "同 provider "+lp)
+		}
+	}
+	if latest, ok, err := a.store.GetLatestAgentErrorEvent(ctx, leader.ID); err == nil && ok && latest.RecoveredAt == "" {
+		switch {
+		case ev.Kind != "" && latest.Kind == ev.Kind:
+			notes = append(notes, "同错误类别 "+ev.Kind)
+		case ev.Code != "" && latest.Code == ev.Code:
+			notes = append(notes, "同错误码 "+ev.Code)
+		}
+	}
+	return strings.Join(notes, "、")
+}
+
+// agentErrorNoticeHintForCoS is the Niuma->CoS hint with the Leader's current
+// state resolved at notice time. A lookup failure falls back to the base hint.
+func (a *App) agentErrorNoticeHintForCoS(ctx context.Context, agent shared.Agent, ev shared.AgentErrorEvent) string {
+	base := agentErrorNoticeHint(shared.RoleNiuma, shared.RoleCoS)
+	if agent.LeaderID == "" {
+		return base
+	}
+	leader, found, err := a.store.GetAgent(ctx, agent.LeaderID)
+	if err != nil || !found {
+		return base
+	}
+	if leader.Status != shared.AgentError {
+		return agentErrorNoticeHintLeaderStatus(leader.Name, leader.Status, false, "")
+	}
+	causeNote := a.leaderSharedCauseNote(ctx, leader, agent, ev)
+	return agentErrorNoticeHintLeaderStatus(leader.Name, leader.Status, causeNote != "", causeNote)
+}
+
 // sendAgentErrorNotices sends one durable agent.error Notice per recipient:
 //   - niuma error -> its leader + CoS;
 //   - leader error -> CoS only;
@@ -207,6 +325,10 @@ func (a *App) sendAgentErrorNotices(ctx context.Context, agent shared.Agent, ev 
 		// Hint is per-notice (per-recipient): the same episode tells a Leader
 		// to handle its Niuma and tells CoS to handle a Leader (or to assist
 		// the Leader for a Niuma); steps live in the role prompt/skill.
+		hint := agentErrorNoticeHint(agent.Role, role)
+		if agent.Role == shared.RoleNiuma && role == shared.RoleCoS {
+			hint = a.agentErrorNoticeHintForCoS(ctx, agent, ev)
+		}
 		payload := map[string]any{
 			"agentId":   ev.AgentID,
 			"agentName": agent.Name,
@@ -219,7 +341,7 @@ func (a *App) sendAgentErrorNotices(ctx context.Context, agent shared.Agent, ev 
 			"nodeName":  nodeName,
 			"at":        ev.At,
 			"message":   readable,
-			"hint":      agentErrorNoticeHint(agent.Role, role),
+			"hint":      hint,
 		}
 		raw, _ := json.Marshal(payload)
 		notice := shared.Notice{
