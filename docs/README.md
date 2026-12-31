@@ -20,7 +20,7 @@ Agent Groups 的仓库文档。**文档放哪、怎么写、怎么同步**见 [�
 | [Runtime](runtime.md)、[接入标准](runtime-integration-standard.md) | 各 Runtime 的现状和准入要求 |
 | [术语](glossary.md) | 每个术语是什么、谁会看到 |
 | [验证入口](engineering/ci.md) | 各项检查覆盖什么、不同改动要加跑什么；工具链版本以这里为准 |
-| [知识/验收文档的图片证据](engineering/image-evidence.md) | 用 `image_upload` 上传截图、在文档里写 `![alt](/api/v1/images/<id>)`、按文档引用授权与图片池限制 |
+| [知识/验收文档的图片证据](engineering/image-evidence.md) | 用 `image_upload` 上传截图、在文档里写 `![alt](/api/v1/images/<id>)`、聊天里用 `room_say` 引用图床、按文档引用授权与图片池限制 |
 | [前端测试分层与去重](engineering/frontend-test-strategy.md) | jsdom vs 浏览器边界；15 组 Vitest↔Playwright 重叠候选的决定与文件级迁移清单 |
 | [发布、回退和事故](engineering/release.md) | 合并之后怎么上线（发布火车）、回退与事故、发布检查表与真实 runtime 证据检查点 |
 | [运维 runbook](engineering/runbook.md) | 干净主机安装、凭据注入、Caddy/TLS、备份恢复、升级回滚、节点升级、卸载与数据保留 |
