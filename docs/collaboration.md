@@ -66,6 +66,17 @@ Leader 和 Niuma 的共同/角色提示词与人格只出现 CoS，不出现 Bos
 
 固定 L0 的协作词汇（[glossary.md](glossary.md)）：**Frame / Brief / Swarm / Handback / Rollup / Playbook**。其中 `Swarm` 是 leader 的并行打法（不是平台工具/对象），`Rollup` 默认是**按任务逐项状态**的持续汇报（验收 Rollup 是冻结快照的另一件产物），`Handback` 是 niuma 交付回复（替代旧称 Report）。术语表固定嵌入 L0，不是 skill。
 
+### Issue 关联文档（#73，2026-12-31）
+
+- **模型**：`IssueRelatedDoc` JSON `{issueId, path, title, addedBy, addedAt, sortOrder, available, missing?}`；`path` 是 issue 所在项目知识库的相对路径；`available` / `missing` 是读路径派生（不持久化）。`GET /api/v1/issues/{id}` 的 `IssueDetail.relatedDocs` 非 nil。
+- **存储**：sqlite 表 `issue_related_docs`（PK `(issue_id, path)` 去重，索引 `(issue_id, sort_order, added_at)`，FK `issues(id)`），migration **v104**（位于 #60 v101 / #58 v102 / #85 v103 之后）。同 issue + 同 path 幂等：add/remove 重复调用不报错、不改已有行。
+- **MCP 工具**：
+  - `issue_docs_list {issueId}`（任意角色可读）→ `{issueId, docs:[IssueRelatedDoc]}`（按 `sort_order, added_at, path` 排序）；按查看者读权限过滤（无权限条目不返回、不泄露标题）；原文档已删 → `missing:true, available:false` 且 `title` 置空只留 path。
+  - `issue_docs_add {issueId, path, title?, sortOrder?}` → `{issueId, doc, added}`：CoS 任意 issue；Leader 仅自己负责的 issue；Boss（HTTP）可；Niuma 只读（`FORBIDDEN`）。`path` 必须是该 issue 所在项目知识库存在且调用者可读的相对路径；URL/外链、绝对路径、`..` 拒绝为 `BAD_ARG`；`title` 默认文件名（≤300 runes）。同 `(issueId, path)` 幂等（`added:false`、不改旧行、不写审计）；成功写审计 `issue.doc.add`。
+  - `issue_docs_remove {issueId, path}` → `{issueId, path, removed}`：同写权限；幂等（`removed:false` 不写审计）；成功写审计 `issue.doc.remove`。
+- **HTTP（Boss token）**：`GET /api/v1/issues/{id}/docs` → `{issueId, docs}`；`POST /api/v1/issues/{id}/docs` body `{path, title?, sortOrder?}` → `{issueId, doc, added}`；`DELETE /api/v1/issues/{id}/docs?path=<urlencoded>` → `{issueId, path, removed}`（缺 path `BAD_ARG`）；`GET /api/v1/issues/{id}` 的 `IssueDetail` 带 `relatedDocs`。
+- **权限与审计**：读任意角色（按项目知识库读权限过滤）；写 CoS / 负责 Leader / Boss；审计 target=issueId，detail 含 `issueId`/`path`（add 另带 `title`/`sortOrder`）。
+
 ### Task 派工锚点（#85，2026-12-31）
 
 - **字段**：`shared.Task` 有可空锚点 `threadRootId` / `dispatchMessageId` / `dispatchRoomId`（旧 task 为空/`null`；DB 迁移 v103 给 `tasks` 加这三列，旧行 NULL）。读路径另派生 `handbackReplyHint`（有锚点时 = `room_say reply_to=<threadRootId>`，无锚点为空）与 `anchorNote`（`task_read` 返回：有锚点写明回复入口；无锚点明确写「无派工锚点（旧 task）…不阻塞」）。

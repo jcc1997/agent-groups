@@ -9,6 +9,7 @@ import type {
   IssueOwnerOverrideInput,
   IssueOwnerOverrideResult,
   IssuePatch,
+  IssueRelatedDoc,
   Task,
 } from '../../api/types'
 import { useUnsavedChanges } from '../../composables/useUnsavedChanges'
@@ -37,8 +38,15 @@ import {
 } from '../../lib/issueDetail'
 import { ISSUE_PRIORITY_OPTIONS, issueListStatusLabel, issueListStatusTone } from '../../lib/issueList'
 import { issueOwnerView } from '../../lib/issueOwner'
+import {
+  isIssueDocForbidden,
+  issueRelatedDocDisplayTitle,
+  issueRelatedDocHref,
+  issueRelatedDocIsBroken,
+} from '../../lib/issueRelatedDocs'
 import { leaderPresence, leaderPresenceLabel } from '../../lib/leader'
 import Avatar from '../ui/Avatar.vue'
+import Button from '../ui/Button.vue'
 import EmptyState from '../ui/EmptyState.vue'
 import ErrorBanner from '../ui/ErrorBanner.vue'
 import Icon from '../ui/Icon.vue'
@@ -47,6 +55,7 @@ import MarkdownView from '../ui/MarkdownView.vue'
 import Select, { type SelectOption } from '../ui/Select.vue'
 import IssueEditDialog from './IssueEditDialog.vue'
 import IssueOwnerDialog from './IssueOwnerDialog.vue'
+import IssueRelatedDocPicker from './IssueRelatedDocPicker.vue'
 
 /**
  * Issue detail page (T7a): header (`#number title`, four-state status,
@@ -98,6 +107,12 @@ const props = withDefaults(
     onOverrideOwner?: (input: IssueOwnerOverrideInput) => Promise<IssueOwnerOverrideResult | void>
     onRetryChanges?: () => void
     onOpenChangeMessage?: (url: string) => void
+    /** #73 linked project-knowledge documents (always an array). */
+    relatedDocs?: IssueRelatedDoc[]
+    /** #73 related-doc writes: a 403 means the viewer is read-only. */
+    onAddRelatedDoc?: (path: string) => Promise<unknown>
+    onRemoveRelatedDoc?: (path: string) => Promise<unknown>
+    onOpenRelatedDoc?: (path: string) => void
   }>(),
   {
     tasks: () => [],
@@ -116,6 +131,7 @@ const props = withDefaults(
     canReopen: false,
     showTitle: false,
     initialTaskId: '',
+    relatedDocs: () => [],
   },
 )
 
@@ -554,6 +570,76 @@ function openChangeMessage(target: string): void {
     return
   }
   if (router?.push) void Promise.resolve(router.push(target)).catch(() => {})
+}
+
+/* --------------------------- related docs (#73) --------------------------- */
+
+const relatedDocs = computed<IssueRelatedDoc[]>(() => props.relatedDocs ?? [])
+const relatedDocPickerOpen = ref(false)
+const relatedDocReadOnly = ref(false)
+const removingRelatedDocPath = ref('')
+const relatedDocError = ref('')
+
+/** Writes are hidden when the host does not wire them or the Hub said 403. */
+const relatedDocsWritable = computed(
+  () => !relatedDocReadOnly.value && Boolean(props.onAddRelatedDoc || props.onRemoveRelatedDoc),
+)
+const relatedDocPaths = computed(() => relatedDocs.value.map((doc) => doc.path))
+
+function relatedDocHref(doc: IssueRelatedDoc): string {
+  return issueRelatedDocHref(props.projectId, doc.path)
+}
+
+function openRelatedDoc(doc: IssueRelatedDoc): void {
+  if (issueRelatedDocIsBroken(doc)) return
+  if (props.onOpenRelatedDoc) {
+    props.onOpenRelatedDoc(doc.path)
+    return
+  }
+  const href = relatedDocHref(doc)
+  if (href && router?.push) void Promise.resolve(router.push(href)).catch(() => {})
+}
+
+function openRelatedDocPicker(): void {
+  if (!relatedDocsWritable.value) return
+  relatedDocError.value = ''
+  relatedDocPickerOpen.value = true
+}
+
+function closeRelatedDocPicker(): void {
+  relatedDocPickerOpen.value = false
+}
+
+async function pickRelatedDoc(path: string): Promise<void> {
+  relatedDocError.value = ''
+  try {
+    await props.onAddRelatedDoc?.(path)
+    relatedDocPickerOpen.value = false
+  } catch (cause) {
+    if (isIssueDocForbidden(cause)) {
+      relatedDocReadOnly.value = true
+      relatedDocPickerOpen.value = false
+      return
+    }
+    throw cause
+  }
+}
+
+async function removeRelatedDoc(doc: IssueRelatedDoc): Promise<void> {
+  if (relatedDocReadOnly.value || removingRelatedDocPath.value) return
+  relatedDocError.value = ''
+  removingRelatedDocPath.value = doc.path
+  try {
+    await props.onRemoveRelatedDoc?.(doc.path)
+  } catch (cause) {
+    if (isIssueDocForbidden(cause)) {
+      relatedDocReadOnly.value = true
+    } else {
+      relatedDocError.value = errorMessage(cause)
+    }
+  } finally {
+    removingRelatedDocPath.value = ''
+  }
 }
 
 /* ------------------------------ task list -------------------------------- */
@@ -1097,6 +1183,100 @@ onBeforeUnmount(() => {
           </div>
         </article>
       </div>
+    </section>
+
+    <section class="issue-block issue-related-docs-block" data-testid="issue-related-docs">
+      <div class="issue-block-head">
+        <h3>关联文档</h3>
+        <div class="issue-related-docs-head-actions">
+          <span v-if="relatedDocs.length">{{ relatedDocs.length }} 篇</span>
+          <Button
+            v-if="relatedDocsWritable"
+            size="sm"
+            variant="quiet"
+            data-testid="issue-related-doc-add"
+            :on-click="openRelatedDocPicker"
+          >＋ 添加关联文档</Button>
+        </div>
+      </div>
+
+      <ErrorBanner
+        v-if="relatedDocError"
+        message="关联文档操作失败。"
+        :hint="relatedDocError"
+        test-id="issue-related-doc-error"
+      />
+
+      <ul
+        v-if="relatedDocs.length"
+        class="issue-related-doc-list"
+        data-testid="issue-related-doc-list"
+      >
+        <li
+          v-for="doc in relatedDocs"
+          :key="doc.path"
+          class="issue-related-doc-item"
+          data-testid="issue-related-doc-row"
+          :data-path="doc.path"
+          :data-broken="issueRelatedDocIsBroken(doc) ? 'true' : 'false'"
+        >
+          <div class="issue-related-doc-main">
+            <template v-if="issueRelatedDocIsBroken(doc)">
+              <span class="issue-related-doc-missing" data-testid="issue-related-doc-missing">已失效</span>
+              <span class="issue-related-doc-path">{{ doc.path }}</span>
+            </template>
+            <template v-else>
+              <a
+                class="issue-related-doc-link"
+                data-testid="issue-related-doc-link"
+                :href="relatedDocHref(doc) || undefined"
+                @click.prevent.stop="openRelatedDoc(doc)"
+              >{{ issueRelatedDocDisplayTitle(doc) }}</a>
+              <span class="issue-related-doc-path">{{ doc.path }}</span>
+            </template>
+          </div>
+          <div class="issue-related-doc-meta">
+            <span v-if="doc.addedBy" data-testid="issue-related-doc-added-by">{{ doc.addedBy }}</span>
+            <time
+              v-if="doc.addedAt"
+              :datetime="doc.addedAt"
+              data-testid="issue-related-doc-added-at"
+            >{{ formatDateTime(doc.addedAt) }}</time>
+            <IconButton
+              v-if="relatedDocsWritable"
+              label="移除关联文档"
+              data-testid="issue-related-doc-remove"
+              :disabled="removingRelatedDocPath === doc.path"
+              :on-click="() => removeRelatedDoc(doc)"
+            >
+              <Icon name="close" :size="14" />
+            </IconButton>
+          </div>
+        </li>
+      </ul>
+
+      <EmptyState
+        v-else
+        title="还没有关联文档"
+        description="把项目知识库里的文档关联到这里，方便从 issue 直达。"
+        data-testid="issue-related-docs-empty"
+      >
+        <Button
+          v-if="relatedDocsWritable"
+          size="sm"
+          variant="outline"
+          data-testid="issue-related-doc-add-empty"
+          :on-click="openRelatedDocPicker"
+        >＋ 添加关联文档</Button>
+      </EmptyState>
+
+      <IssueRelatedDocPicker
+        v-if="relatedDocPickerOpen"
+        :project-id="props.projectId"
+        :existing-paths="relatedDocPaths"
+        :on-close="closeRelatedDocPicker"
+        :on-pick="pickRelatedDoc"
+      />
     </section>
 
     <section class="issue-block issue-changes-block" data-testid="issue-changes">
@@ -1654,6 +1834,74 @@ onBeforeUnmount(() => {
   cursor: not-allowed;
 }
 /* T7b changes log */
+/* #73 related docs */
+.issue-related-docs-block {
+  margin-top: var(--space-4);
+}
+.issue-related-docs-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.issue-related-doc-list {
+  list-style: none;
+  margin: 0;
+  padding: var(--space-1) var(--space-3);
+  display: grid;
+  gap: 0;
+  border: 1px solid var(--hair);
+  border-radius: 8px;
+  background: var(--sheet);
+}
+.issue-related-doc-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-2) 0;
+  border-top: 1px solid color-mix(in srgb, var(--hair) 70%, transparent);
+}
+.issue-related-doc-item:first-child {
+  border-top: 0;
+}
+.issue-related-doc-main {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 1px var(--space-2);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.issue-related-doc-link {
+  font-size: 13.5px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.issue-related-doc-path {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.issue-related-doc-missing {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--amber) 14%, transparent);
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+.issue-related-doc-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 11px;
+}
 .issue-changes-block {
   margin-top: var(--space-4);
 }

@@ -208,6 +208,12 @@ type Queries interface {
 	ListTasksByOwner(ctx context.Context, agentID string) ([]shared.Task, error)
 	UpdateTask(ctx context.Context, t shared.Task) error
 	InsertTaskNote(ctx context.Context, note shared.TaskNote) error
+	// Issue related documents (#73): (issue_id, path) is unique; Add is an
+	// idempotent insert (reports whether a row was inserted) and Remove is an
+	// idempotent delete (reports whether a row was removed).
+	ListIssueRelatedDocs(ctx context.Context, issueID string) ([]shared.IssueRelatedDoc, error)
+	AddIssueRelatedDoc(ctx context.Context, doc shared.IssueRelatedDoc) (inserted bool, err error)
+	RemoveIssueRelatedDoc(ctx context.Context, issueID, path string) (removed bool, err error)
 	// ListTaskNotes returns one task's notes in chronological order (oldest
 	// first). Implementations may cap the history window.
 	ListTaskNotes(ctx context.Context, taskID string) ([]shared.TaskNote, error)
