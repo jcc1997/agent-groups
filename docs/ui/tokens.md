@@ -18,6 +18,12 @@ Agent Groups Web UI 的设计 token 用 CSS 自定义属性表达。**权威定�
 - 表头约定：第一列写反引号包裹的 token 名；值列放反引号原文。颜色表五列（浅色 / 深色），其余四列（值 / 用途 / 何时用）。
 - 字面量颜色（`rgba(...)` 焦点环等）和尚未 token 化的圆角/字号不在本页；见 [design principles](design-principles.md) 与全 UI 盘点。
 
+## 现状说明
+
+- `tokens.css` 是从原型 1:1 还原来的，其中 23 个几何 token 目前没有任何 `var()` 引用（`--layout-page-bottom`、`--nav-pad-x`、`--nav-pad-top`、`--nav-pad-bottom`、`--nav-item-height`、`--room-head-px`、`--room-head-pt`、`--room-head-gap`、`--room-inner-max`、`--room-body-px`、`--room-body-pt`、`--room-body-pb`、`--room-tabs-gap`、`--room-tabs-mt`、`--room-tab-pad`、`--composer-px`、`--composer-pt`、`--composer-pb`、`--msg-gap`、`--board-block-pt`、`--board-block-pb`、`--space-13`、`--space-30`），对应样式仍以字面值写在 `app.css` 等文件里。本页照实登记其设计用途，接线与清理留给后续 UI 梳理。
+- 颜色、字体、阴影、缓动、列表表面定义在 `app.css` 的 `:root`，不在 `tokens.css`；这是当前单一权威的现状，不要在 `tokens.css` 里再造一组同名 token。
+- 字号、圆角、动效时长大多仍是直接值（见「圆角与形状约定」与「阴影与动效」）。
+
 ## 颜色与 surface
 
 浅色是默认主题，深色由 `html[data-theme="dark"]` 整体替换；两列值必须与 `app.css` 一致。

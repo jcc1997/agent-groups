@@ -33,7 +33,7 @@ Agent Groups 的 Web UI 是一个工作台，不是营销页：信息要能被�
 
 ## 布局栅格
 
-- 应用壳固定：顶栏 `--layout-topbar`（56px）+ 左侧全局导航 `--layout-sidebar`（208px）；主区水平留白 `--layout-page-x`（40px）、顶部 `--layout-page-y`（32px）、底部 `--layout-page-bottom`（44px）。
+- 应用壳固定：顶栏 `--layout-topbar`（56px）+ 左侧全局导航 `--layout-sidebar`（208px，DesktopShell 会按导航宽度覆盖）；主区水平留白 `--layout-page-x`（40px）、顶部 `--layout-page-y`（32px）、底部 `--space-11`（44px）。
 - 内容列上限 `--layout-content-max`（1240px）。左右双栏用 CSS grid：索引列定宽（`--layout-leader-index` 280px、`--settings-index` 176px），内容列 `minmax(0, 1fr)`，列间距来自 tokens。
 - 拆栏用 `SplitLayout` / `.ui-split`；主列 `min-width: 0`，长内容不撑破栅格。
 - 固定格式元素用稳定尺寸（`aspect-ratio`、`min-height`、固定行高），hover/loading/文案变化不能导致布局跳动。
