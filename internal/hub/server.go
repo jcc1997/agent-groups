@@ -157,6 +157,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/agents/{id}/config/audits", s.requireBoss(http.HandlerFunc(s.handleListConfigAudits)))
 	mux.Handle("POST /api/v1/agents/{id}/config/rollback", s.requireBoss(http.HandlerFunc(s.handleRollbackConfig)))
 	mux.Handle("GET /api/v1/rooms", s.requireBoss(http.HandlerFunc(s.handleListRooms)))
+	mux.Handle("GET /api/v1/pending-requests", s.requireBoss(http.HandlerFunc(s.handlePendingRequests)))
 	mux.Handle("GET /api/v1/rooms/{id}", s.requireBoss(http.HandlerFunc(s.handleGetRoom)))
 	mux.Handle("GET /api/v1/rooms/{id}/messages", s.requireBoss(http.HandlerFunc(s.handleListMessages)))
 	mux.Handle("POST /api/v1/rooms/{id}/messages", s.requireBoss(http.HandlerFunc(s.handlePostMessage)))
@@ -198,6 +199,10 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/issues/{id}", s.requireBoss(http.HandlerFunc(s.handleGetIssue)))
 	mux.Handle("PATCH /api/v1/issues/{id}", s.requireBoss(http.HandlerFunc(s.handlePatchIssue)))
 	mux.Handle("GET /api/v1/issues/{id}/changes", s.requireBoss(http.HandlerFunc(s.handleIssueChanges)))
+	// Issue related documents (#73): list/add/remove project-knowledge links.
+	mux.Handle("GET /api/v1/issues/{id}/docs", s.requireBoss(http.HandlerFunc(s.handleGetIssueDocs)))
+	mux.Handle("POST /api/v1/issues/{id}/docs", s.requireBoss(http.HandlerFunc(s.handleAddIssueDoc)))
+	mux.Handle("DELETE /api/v1/issues/{id}/docs", s.requireBoss(http.HandlerFunc(s.handleRemoveIssueDoc)))
 	// Ownership lifecycle: claim/transfer/release happen through the
 	// CoS-only MCP tool issue_owner (leaders/Niuma are TOOL_FORBIDDEN; the
 	// CoS is not blocked by in-flight work). The Boss-only owner endpoint is
@@ -218,6 +223,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/projects/{id}/board/ops", s.requireBoss(http.HandlerFunc(s.handleEditProjectBoard)))
 	mux.Handle("GET /api/v1/skills", s.requireBoss(http.HandlerFunc(s.handleListSkills)))
 	mux.Handle("POST /api/v1/skills", s.requireBoss(http.HandlerFunc(s.handleCreateSkill)))
+	mux.Handle("GET /api/v1/skills/manifest", s.requireBoss(http.HandlerFunc(s.handleSkillManifest)))
 	mux.Handle("GET /api/v1/skills/{id}", s.requireBoss(http.HandlerFunc(s.handleGetSkill)))
 	mux.Handle("PATCH /api/v1/skills/{id}", s.requireBoss(http.HandlerFunc(s.handlePatchSkill)))
 	mux.Handle("DELETE /api/v1/skills/{id}", s.requireBoss(http.HandlerFunc(s.handleDeleteSkill)))

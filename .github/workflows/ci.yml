@@ -2,9 +2,11 @@ name: ci
 
 on:
   pull_request:
-  push:
-    branches:
-      - main
+  # Push-to-main no longer auto-runs the full verify (#104): PRs are gated by
+  # pr-gate with the branch required to be up to date with main, and releases
+  # run the full verify on the release tag. workflow_dispatch keeps an opt-in
+  # manual full verify available.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -93,7 +95,7 @@ jobs:
           make gate
 
   main-verify:
-    if: github.event_name == 'push'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:

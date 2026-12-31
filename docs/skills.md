@@ -4,6 +4,8 @@
 
 提示词怎么组装（CommonPrompt → RolePrompt → Persona → Skills → hardRules）、默认选择 / seed / 升级 / 权限 / 发布的机制细节见 [collaboration.md](collaboration.md) §4。
 
+内置 skill 的元数据（`id` / `title` / `description` / `defaultRoles` / `order`）**单一来源**在 `internal/domain/agents/skills/*.md` 顶部的 YAML frontmatter：`BuiltinSkills` 顺序、`DefaultCoSSkillIDs` / `DefaultLeaderSkillIDs` / `DefaultNiumaSkillIDs`、sqlite seed、`skill_get` / `skill_reset` 的默认值，以及只读接口 `GET /api/v1/skills/manifest` 都由它派生；改标题、描述、默认角色或顺序只改这一处（强调正文另在本页同步）。
+
 ## 一览
 
 按 UI 顺序：CoS 5 → Leader 3 → Niuma 1（即 `BuiltinSkills` 固定顺序）。
@@ -105,6 +107,7 @@
   - Rollup：CoS 需要知道的事有了变化就说（做完了什么、卡在哪、接下来做什么）；没变化不说。
   - Final Rollup：对着 Frame 每条写结果和证据，没做到/没验证的写在最前；发之前核对自检表、交付范围、字节数/sha 与最终交付状态一致；用 `room_say` 发请求卡 `{"type":"request","kind":"final_rollup","issueIds":["iss_…"],"body":"…","url":"可选"}`（只发文字不会让 issue 变 accepted）。
   - Proposal：背景、几个方案和代价、推荐哪个；发之前先查有没有重复的（`issue_list` / `hub_search`），手上的活不停；用请求卡 `{"type":"request","kind":"proposal","title":"…","background":"…","desiredResult":"…","body":"…","projectId":"可选"}`。
+  - 关联文档：用 `issue_docs_add` 把方案/验收证据文档挂到 issue（只能选本项目知识库已有文档，相对路径）；Niuma 用 `issue_docs_list` 只读；`issue_docs_remove` 移除。
 - **源文件**：`internal/domain/agents/skills/advance-issue.md`
 - **默认与生效**：Leader 默认 3 之一（`defaultSelected=true`）；改动在下一次真实投递随最新有效指令刷新生效，不 Stop/Start。
 

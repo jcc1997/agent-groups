@@ -505,11 +505,14 @@ function rowAria(row: RoomListRow): string {
 .index-head-right { margin-left: auto; display: inline-flex; align-items: center; gap: var(--space-2); font-family: var(--mono); font-size: 9px; color: var(--muted); }
 .leader-index-inner {
   min-width: 0;
-  max-width: 100%;
   grid-template-columns: minmax(0, 1fr);
   /* Room list scrolls without showing the system scrollbar (issue #37): a
      classic scrollbar would steal width from the narrow rail and force a
-     horizontal scrollbar over the room names. */
+     horizontal scrollbar over the room names. Do not clamp max-width here
+     (issue #96): app.css pulls the scrollport 12px left with a -12px
+     margin-left + 12px padding-left gutter so the active row's ::before bar
+     stays visible; clamping the margin box to the aside width left the inner
+     12px short on the right and clipped rows and the rail meta. */
   overflow-x: hidden;
   scrollbar-width: none;
   -ms-overflow-style: none;

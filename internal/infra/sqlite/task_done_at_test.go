@@ -145,21 +145,21 @@ func TestTaskCreatedDoneStampsDoneAt(t *testing.T) {
 	}
 }
 
-// Backfill rules for migration v105, against audit rows seeded at v104.
+// Backfill rules for migration v106, against audit rows seeded at v105.
 func TestTaskDoneAtBackfillFromAudit(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hub.db")
 	var pre []migration
 	for _, m := range migrations {
-		if m.version <= 104 {
+		if m.version <= 105 {
 			pre = append(pre, m)
 		}
 	}
-	if pre[len(pre)-1].version != 104 {
-		t.Fatalf("expected v104 to be the last pre-done_at migration, got v%d", pre[len(pre)-1].version)
+	if pre[len(pre)-1].version != 105 {
+		t.Fatalf("expected v105 to be the last pre-done_at migration, got v%d", pre[len(pre)-1].version)
 	}
 	db, err := openWithMigrations(path, pre)
 	if err != nil {
-		t.Fatalf("open v104: %v", err)
+		t.Fatalf("open v105: %v", err)
 	}
 	store := db.NewStore()
 	seedTaskT3Project(t, store, "p_bf")

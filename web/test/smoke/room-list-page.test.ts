@@ -999,15 +999,24 @@ describe('room list scrollbar and overflow (issue #37)', () => {
       'utf8',
     )
     const style = sfc.slice(sfc.indexOf('<style'))
-    const inner = style.match(/\.leader-index-inner\s*\{[^}]*\}/)?.[0] ?? ''
+    // Strip block comments so explanatory prose cannot satisfy or trip the
+    // declaration assertions below.
+    const inner = (style.match(/\.leader-index-inner\s*\{[^}]*\}/)?.[0] ?? '').replace(/\/\*[\s\S]*?\*\//g, '')
     expect(inner).toMatch(/scrollbar-width:\s*none/)
     expect(inner).toMatch(/overflow-x:\s*hidden/)
     expect(inner).toMatch(/min-width:\s*0/)
+    // #96: the -12px gutter must not be re-clamped; a max-width here squeezes
+    // the inner's margin box to the aside width and clips the list on the right.
+    expect(inner).not.toMatch(/max-width/)
     expect(style).toMatch(/\.leader-index-inner::-webkit-scrollbar\s*\{[^}]*display:\s*none/)
 
     // The list still scrolls vertically (wheel / keyboard) in the desktop layout.
     const appCss = readFileSync(resolve(process.cwd(), 'src/styles/app.css'), 'utf8')
     expect(appCss).toMatch(/\.leader-index > \.leader-index-inner \{[^}]*overflow-y:\s*auto/)
+    // The gutter that keeps the active row's ::before bar visible stays in place.
+    expect(appCss).toMatch(
+      /\.leader-index > \.leader-index-inner \{[^}]*margin-left: calc\(var\(--space-3\) \* -1\);[^}]*padding-left: var\(--space-3\);/,
+    )
     // Rail labels stay clipped inside the collapsed sidebar.
     expect(style).toMatch(/:global\(\.leader-layout\.is-open \.leader-rail-meta\)\s*\{[^}]*max-width:\s*100%/)
   })

@@ -1,3 +1,11 @@
+---
+id: lead-niuma
+title: 带 Niuma
+description: 派 task、写 Brief、按 Handback 看结果并安排独立复核。
+defaultRoles: [leader]
+order: 8
+---
+
 # 带 Niuma
 
 **什么时候用：** Frame 过了。

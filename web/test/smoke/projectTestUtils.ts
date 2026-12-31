@@ -4,7 +4,15 @@ import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 import { vi } from 'vitest'
 import DesktopProjectPage from '../../src/components/project/DesktopProjectPage.vue'
 import type { ExecutionNode } from '../../src/api/nodes'
-import type { Agent, BoardReadResult, Issue, IssueChange, Project, Task } from '../../src/api/types'
+import type {
+  Agent,
+  BoardReadResult,
+  Issue,
+  IssueChange,
+  IssueRelatedDoc,
+  Project,
+  Task,
+} from '../../src/api/types'
 import { issueTracksFromPlaybook } from '../../src/lib/issueList'
 import { viewRouteFromRouter } from '../../src/router'
 import type { Route } from '../../src/types'
@@ -87,6 +95,8 @@ export interface HubOptions {
   tasks?: Record<string, Task[]>
   /** Change log entries keyed by issue id (GET /issues/{id}/changes). */
   changes?: Record<string, IssueChange[]>
+  /** #73 related docs keyed by issue id (GET /issues/{id} + /issues/{id}/docs). */
+  relatedDocs?: Record<string, IssueRelatedDoc[]>
   playbooks?: Record<string, PlaybookRecord>
   /** Knowledge files keyed by project id; PUT updates/appends here. */
   knowledge?: Record<string, KnowledgeRecord[]>
@@ -119,6 +129,7 @@ export interface ProjectHub {
   issues: Record<string, Issue[]>
   tasks: Record<string, Task[]>
   changes: Record<string, IssueChange[]>
+  relatedDocs: Record<string, IssueRelatedDoc[]>
   playbooks: Record<string, PlaybookRecord>
   knowledge: Record<string, KnowledgeRecord[]>
   boards: Record<string, Record<string, BoardReadResult>>
@@ -135,6 +146,10 @@ export function createProjectHub(options: HubOptions): ProjectHub {
   const issues = options.issues ?? {}
   const tasks = options.tasks ?? {}
   const changes = options.changes ?? {}
+  const relatedDocs: Record<string, IssueRelatedDoc[]> = {}
+  for (const [id, list] of Object.entries(options.relatedDocs ?? {})) {
+    relatedDocs[id] = list.map((doc) => ({ ...doc }))
+  }
   const playbooks: Record<string, PlaybookRecord> = {}
   for (const [id, record] of Object.entries(options.playbooks ?? {})) {
     playbooks[id] = { ...record }
@@ -677,6 +692,56 @@ export function createProjectHub(options: HubOptions): ProjectHub {
       return jsonResponse(200, { ok: true, data: { issue: found } })
     }
 
+    const issueDocsMatch = /^\/api\/v1\/issues\/([^/]+)\/docs$/.exec(path)
+    if (issueDocsMatch) {
+      const id = decodeURIComponent(issueDocsMatch[1]!)
+      const found = Object.values(issues).flat().find((item) => item.id === id)
+      if (!found) {
+        return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND', message: 'issue not found' } })
+      }
+      const list = relatedDocs[id] ?? (relatedDocs[id] = [])
+      if (method === 'GET') {
+        return jsonResponse(200, { ok: true, data: { issueId: id, docs: list } })
+      }
+      if (method === 'POST') {
+        const data = (body ?? {}) as Record<string, unknown>
+        const rel = typeof data.path === 'string' ? data.path : ''
+        if (!rel) {
+          return jsonResponse(400, { ok: false, error: { code: 'BAD_ARG', message: 'path is required' } })
+        }
+        const existing = list.find((doc) => doc.path === rel)
+        if (existing) {
+          return jsonResponse(200, { ok: true, data: { issueId: id, doc: existing, added: false } })
+        }
+        const base = rel.split('/').filter(Boolean).pop() ?? rel
+        const title =
+          typeof data.title === 'string' && data.title.trim()
+            ? data.title.trim()
+            : base.replace(/\.[^.]+$/, '') || base
+        const doc: IssueRelatedDoc = {
+          issueId: id,
+          path: rel,
+          title,
+          addedBy: 'boss',
+          addedAt: timestamp(),
+          sortOrder: typeof data.sortOrder === 'number' ? data.sortOrder : 0,
+          available: true,
+          missing: false,
+        }
+        list.push(doc)
+        return jsonResponse(200, { ok: true, data: { issueId: id, doc, added: true } })
+      }
+      if (method === 'DELETE') {
+        const rel = url.searchParams.get('path') ?? ''
+        const index = list.findIndex((doc) => doc.path === rel)
+        if (index < 0) {
+          return jsonResponse(200, { ok: true, data: { issueId: id, path: rel, removed: false } })
+        }
+        list.splice(index, 1)
+        return jsonResponse(200, { ok: true, data: { issueId: id, path: rel, removed: true } })
+      }
+    }
+
     const issueMatch = /^\/api\/v1\/issues\/([^/]+)$/.exec(path)
     if (issueMatch) {
       const id = decodeURIComponent(issueMatch[1]!)
@@ -697,6 +762,7 @@ export function createProjectHub(options: HubOptions): ProjectHub {
             ...(ownerProject ? { project: ownerProject } : {}),
             playbook,
             tracks,
+            relatedDocs: relatedDocs[id] ?? [],
           },
         })
       }
@@ -751,6 +817,7 @@ export function createProjectHub(options: HubOptions): ProjectHub {
     issues,
     tasks,
     changes,
+    relatedDocs,
     playbooks,
     knowledge,
     boards,

@@ -17,7 +17,7 @@ const (
 	dashboardGranularity       = "3h"
 	dashboardBucketSecs        = int64(3 * 3600)
 	dashboardDefaultRange      = "7d"
-	dashboardTokenBackfillNote = "token time series is recorded from schema v104 " +
+	dashboardTokenBackfillNote = "token time series is recorded from schema v105 " +
 		"(append-only agent_token_usage_events); earlier cumulative usage stays in " +
 		"agent_token_usage and is not backfilled into the chart."
 )

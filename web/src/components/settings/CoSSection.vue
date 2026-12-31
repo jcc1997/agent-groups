@@ -3,11 +3,13 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { suggestAgentName } from '../../api/agents'
 import { errorMessage } from '../../api/client'
 import { runtimeDisplayName } from '../../api/meta'
+import { getSkillManifest } from '../../api/skills'
+import type { SkillManifestEntry } from '../../api/skills'
 import { fixedLayerText } from '../../lib/personaTemplates'
 import {
   DEFAULT_COS_NAME,
-  DEFAULT_COS_SKILLS,
-  DEFAULT_COS_SKILLS_LABEL,
+  cosDefaultsFromManifest,
+  cosDefaultsLabel,
   runtimeNeedsProvider,
   sameStringSet,
   cosIsRunning,
@@ -275,13 +277,46 @@ const skillOptions = computed(() => {
   return list
 })
 const skillsError = computed(() => skills.available === false || Boolean(skills.error))
-/** Prompt-v10 CoS default skills: warn unless all five are enabled in the repo. */
-const defaultSkillEnabled = computed(() =>
-  DEFAULT_COS_SKILLS.every((defaultSkill) =>
-    skills.skills.some((skill) => skill.id === defaultSkill.id && skill.enabled),
-  ),
+
+/**
+ * CoS default skills come from the backend manifest
+ * (`GET /api/v1/skills/manifest`, single source in skills/*.md frontmatter);
+ * no locally hardcoded name list.
+ */
+const skillManifest = ref<SkillManifestEntry[]>([])
+const manifestLoading = ref(false)
+const manifestLoaded = ref(false)
+const manifestError = ref('')
+const cosDefaultSkills = computed(() => cosDefaultsFromManifest(skillManifest.value))
+const cosDefaultSkillsLabel = computed(() => cosDefaultsLabel(cosDefaultSkills.value))
+const defaultSkillEnabled = computed(
+  () =>
+    cosDefaultSkills.value.length > 0 &&
+    cosDefaultSkills.value.every((defaultSkill) =>
+      skills.skills.some((skill) => skill.id === defaultSkill.id && skill.enabled),
+    ),
 )
-const defaultSkillWarning = computed(() => skills.loaded && !defaultSkillEnabled.value)
+const defaultSkillWarning = computed(
+  () =>
+    skills.loaded &&
+    manifestLoaded.value &&
+    cosDefaultSkills.value.length > 0 &&
+    !defaultSkillEnabled.value,
+)
+
+async function loadSkillManifest(force = false): Promise<void> {
+  if (manifestLoading.value || (manifestLoaded.value && !force)) return
+  manifestLoading.value = true
+  manifestError.value = ''
+  try {
+    skillManifest.value = await getSkillManifest()
+    manifestLoaded.value = true
+  } catch (cause) {
+    manifestError.value = errorMessage(cause)
+  } finally {
+    manifestLoading.value = false
+  }
+}
 
 function onRuntimeChange(event: Event): void {
   draft.runtimeId = (event.target as HTMLSelectElement).value
@@ -305,7 +340,7 @@ function openSkillsRepo(): void {
 }
 
 async function retrySkills(): Promise<void> {
-  await skills.load(true)
+  await Promise.all([skills.load(true), loadSkillManifest(true)])
 }
 
 function flash(message: string): void {
@@ -506,6 +541,7 @@ function onResetClick(): void {
 
 onMounted(() => {
   void skills.load()
+  void loadSkillManifest()
   syncDraft()
 })
 
@@ -750,7 +786,11 @@ onBeforeUnmount(() => {
           data-testid="cos-skills-empty"
         />
         <p v-if="defaultSkillWarning" class="cos-inline-warn" role="status" data-testid="cos-default-skill-warning">
-          仓库中未全部启用 5 个 CoS 默认 skill：{{ DEFAULT_COS_SKILLS_LABEL }}；缺失或禁用的项下一轮不再注入，可在 skill 仓库启用。
+          仓库中未全部启用 {{ cosDefaultSkills.length }} 个 CoS 默认 skill：{{ cosDefaultSkillsLabel }}；缺失或禁用的项下一轮不再注入，可在 skill 仓库启用。
+        </p>
+        <p v-if="manifestError" class="cos-inline-warn" role="status" data-testid="cos-default-skill-error">
+          CoS 默认 skill 清单读取失败：{{ manifestError }}
+          <button type="button" class="settings-text-btn" @click="loadSkillManifest(true)">重试</button>
         </p>
       </div>
 

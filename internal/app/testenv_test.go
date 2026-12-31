@@ -37,9 +37,12 @@ import (
 // worker_start/restart/continue/reset_session/archive (+5) = 72;
 // skill_reset restores an overridden builtin platform skill (+1) = 73;
 // issue 60 adds image_upload (+1) = 74;
-// #92 P2 adds request_withdraw (submitter withdraws a pending handback, +1) = 75;
-// #99 adds metrics_query (CoS-only dashboard metrics tool, +1) = 76.
-const wantToolCount = 76
+// #92 P2 adds request_withdraw (submitter withdraws a pending handback, +1) = 75.
+// issue 73 adds issue_docs_list/add/remove (+3) = 78;
+// task_search adds cross-issue task query (+1) = 79.
+// #92 P2b adds pending_requests (CoS unified pending-requests query, +1) = 80.
+// #99 adds metrics_query (CoS-only dashboard metrics tool, +1) = 81.
+const wantToolCount = 81
 
 // fakeRuntime implements runtime.Port for application-layer tests.
 type fakeRuntime struct {

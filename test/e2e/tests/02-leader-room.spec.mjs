@@ -48,8 +48,55 @@ test('E2 leader room: Boss message shows as CoS with Boss badge, fake leader ech
   // Leader room header has no avatar (prototype rule) and the composer is wired.
   await expect(page.locator('.room-head .avatar')).toHaveCount(0);
 
+  // Issue #96: selecting a row leaves the list in the narrow state. The inner
+  // scrollport and the active row must flush with the aside's right edge and
+  // must not overflow horizontally (the -12px gutter must not be clamped back).
+  const aside = page.locator('aside.leader-index');
+  const indexInner = page.locator('.leader-index-inner');
+  const activeRow = page.locator('.leader-row.active');
+  await expect(activeRow).toHaveCount(1);
+  await expect
+    .poll(
+      async () => {
+        const [a, i, r] = await Promise.all([
+          aside.boundingBox(),
+          indexInner.boundingBox(),
+          activeRow.boundingBox(),
+        ]);
+        if (!a || !i || !r) return 9999;
+        const asideRight = a.x + a.width;
+        return Math.max(Math.abs(i.x + i.width - asideRight), Math.abs(r.x + r.width - asideRight));
+      },
+      { timeout: 10_000, message: 'room list column right edge flush with aside (#96)' },
+    )
+    .toBeLessThanOrEqual(1);
+  const overflow = await indexInner.evaluate((el) => ({
+    scrollWidth: el.scrollWidth,
+    clientWidth: el.clientWidth,
+  }));
+  expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.clientWidth);
+
   const text = `你好，报个到 ${uid('ping')}`;
   await composer.fill(text);
+  // Focusing the composer collapses the list into the narrow 72px rail; the
+  // rail meta label must stay inside the inner scrollport (not clipped right).
+  await expect(page.locator('.leader-layout')).toHaveClass(/is-open/);
+  const railMeta = page.locator('.leader-row.active .leader-rail-meta');
+  await expect
+    .poll(
+      async () => {
+        const [a, i, m] = await Promise.all([
+          aside.boundingBox(),
+          indexInner.boundingBox(),
+          railMeta.boundingBox(),
+        ]);
+        if (!a || !i || !m) return 9999;
+        if (a.width > 74) return 9999; // wait for the rail collapse animation
+        return m.x + m.width - (i.x + i.width);
+      },
+      { timeout: 10_000, message: 'rail meta stays inside the inner scrollport (#96)' },
+    )
+    .toBeLessThanOrEqual(1);
   await room.getByTestId('chat-send').click();
   const sentBubble = room.getByTestId('message-item').filter({ hasText: text }).first();
   await expect(sentBubble).toBeVisible({ timeout: 20_000 });

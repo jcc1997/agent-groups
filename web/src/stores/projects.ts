@@ -1,6 +1,7 @@
 import { ref } from 'vue'
 import { defineStore } from 'pinia'
 import {
+  addIssueRelatedDoc as addIssueRelatedDocApi,
   createIssue as createIssueApi,
   createProject,
   getProject,
@@ -10,6 +11,7 @@ import {
   listProjects,
   normalizeProject,
   overrideIssueOwner as overrideIssueOwnerApi,
+  removeIssueRelatedDoc as removeIssueRelatedDocApi,
   updateIssue as updateIssueApi,
   updateProject,
   updateProjectPlaybook,
@@ -27,6 +29,7 @@ import type {
   IssueOwnerOverrideInput,
   IssueOwnerOverrideResult,
   IssuePatch,
+  IssueRelatedDoc,
   Project,
   ProjectPatch,
   ProjectPlaybook,
@@ -228,6 +231,51 @@ export const useProjectsStore = defineStore('projects', () => {
     if (!issueId) throw new Error('issueId is required')
     const result = await overrideIssueOwnerApi(issueId, input)
     applyIssueProjection(result.issue)
+    return result
+  }
+
+  /**
+   * POST /issues/{id}/docs: link one existing project-knowledge document.
+   * Updates the loaded issue detail's relatedDocs in place (dedupe by path)
+   * and returns the Hub's `added` flag (false when already linked).
+   */
+  async function addIssueRelatedDoc(
+    issueId: string,
+    path: string,
+  ): Promise<{ doc: IssueRelatedDoc; added: boolean }> {
+    if (!issueId) throw new Error('issueId is required')
+    const result = await addIssueRelatedDocApi(issueId, path)
+    const detail = issueDetails.value[issueId]
+    if (detail) {
+      const current = detail.relatedDocs ?? []
+      const next = [...current.filter((item) => item.path !== result.doc.path), result.doc]
+      issueDetails.value = {
+        ...issueDetails.value,
+        [issueId]: { ...detail, relatedDocs: next },
+      }
+    }
+    return result
+  }
+
+  /**
+   * DELETE /issues/{id}/docs?path=...: unlink one related document. Updates
+   * the loaded issue detail's relatedDocs in place and returns the Hub's
+   * `removed` flag (false when nothing was linked).
+   */
+  async function removeIssueRelatedDoc(
+    issueId: string,
+    path: string,
+  ): Promise<{ path: string; removed: boolean }> {
+    if (!issueId) throw new Error('issueId is required')
+    const result = await removeIssueRelatedDocApi(issueId, path)
+    const detail = issueDetails.value[issueId]
+    if (detail) {
+      const next = (detail.relatedDocs ?? []).filter((item) => item.path !== result.path)
+      issueDetails.value = {
+        ...issueDetails.value,
+        [issueId]: { ...detail, relatedDocs: next },
+      }
+    }
     return result
   }
 
@@ -466,6 +514,8 @@ export const useProjectsStore = defineStore('projects', () => {
     createIssue,
     updateIssue,
     overrideIssueOwner,
+    addIssueRelatedDoc,
+    removeIssueRelatedDoc,
     loadIssueChanges,
     applyIssueActivity,
     update,
