@@ -39,6 +39,9 @@ type TaskReadResult struct {
 	// when present, or an explicit "no anchor (legacy task), not blocking"
 	// note when threadRootId is empty.
 	AnchorNote string `json:"anchorNote"`
+	// Notes is the additive task_notes projection (oldest first), omitted when
+	// the task has no notes.
+	Notes []shared.TaskNote `json:"notes,omitempty"`
 }
 
 // taskTxBeforeRecheckHook is a test seam invoked at the start of a task
@@ -448,9 +451,13 @@ func toolTaskRead(ctx context.Context, a *App, agentID string, raw json.RawMessa
 	if root := strings.TrimSpace(decorated.ThreadRootID); root != "" {
 		anchorNote = "派工锚点：用 room_say 的 reply_to=" + root + "（本 task 的 thread）回复与交 Handback。"
 	}
+	notes, nerr := a.store.ListTaskNotes(ctx, task.ID)
+	if nerr != nil {
+		return nil, internal(nerr)
+	}
 	return TaskReadResult{
 		Task: decorated, Project: res.Project, Playbook: playbook,
-		PlaybookInfo: info, Issue: res.Issue, AnchorNote: anchorNote,
+		PlaybookInfo: info, Issue: res.Issue, AnchorNote: anchorNote, Notes: notes,
 	}, nil
 }
 

@@ -403,6 +403,34 @@ func (c *conn) InsertTaskNote(ctx context.Context, note shared.TaskNote) error {
 	return err
 }
 
+// taskNotesReadLimit bounds ListTaskNotes so a long note history cannot bloat
+// task_read; the most recent notes are kept.
+const taskNotesReadLimit = 100
+
+// ListTaskNotes returns one task's notes in chronological order (oldest first),
+// keeping the most recent taskNotesReadLimit entries.
+func (c *conn) ListTaskNotes(ctx context.Context, taskID string) ([]shared.TaskNote, error) {
+	rows, err := c.query(ctx,
+		`SELECT id, task_id, author_id, text, created_at FROM (
+			SELECT id, task_id, author_id, text, created_at, rowid AS rid
+			FROM task_notes WHERE task_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?
+		) ORDER BY created_at ASC, rid ASC`,
+		taskID, taskNotesReadLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := []shared.TaskNote{}
+	for rows.Next() {
+		var note shared.TaskNote
+		if err := rows.Scan(&note.ID, &note.TaskID, &note.AuthorID, &note.Text, &note.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, note)
+	}
+	return out, rows.Err()
+}
+
 func (c *conn) UpdateTask(ctx context.Context, t shared.Task) error {
 	// issue_id/project_id are immutable here: a task stays under its issue
 	// (and therefore project) even if the caller mutates a stale struct.

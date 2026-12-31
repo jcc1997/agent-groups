@@ -138,6 +138,22 @@ const BaseVersion = 100
 var migrations = []migration{
 	{
 		version: 101,
+		name:    "knowledge doc image references",
+		sql: `
+-- Document -> image references parsed from knowledge documents (issue 60).
+CREATE TABLE knowledge_doc_images (
+  root       TEXT NOT NULL,
+  project_id TEXT NOT NULL DEFAULT '',
+  agent_id   TEXT NOT NULL DEFAULT '',
+  doc_path   TEXT NOT NULL,
+  image_id   TEXT NOT NULL,
+  PRIMARY KEY (root, project_id, agent_id, doc_path, image_id)
+);
+CREATE INDEX idx_knowledge_doc_images_image ON knowledge_doc_images(image_id);
+`,
+	},
+	{
+		version: 102,
 		name:    "task dispatch anchors",
 		sql: `ALTER TABLE tasks ADD COLUMN thread_root_id TEXT;
 ALTER TABLE tasks ADD COLUMN dispatch_message_id TEXT;

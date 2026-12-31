@@ -67,7 +67,7 @@ Leader 和 Niuma 的共同/角色提示词与人格只出现 CoS，不出现 Bos
 
 ### Task 派工锚点（#85，2026-12-31）
 
-- **字段**：`shared.Task` 有可空锚点 `threadRootId` / `dispatchMessageId` / `dispatchRoomId`（旧 task 为空/`null`；DB 迁移 v101 给 `tasks` 加这三列，旧行 NULL）。读路径另派生 `handbackReplyHint`（有锚点时 = `room_say reply_to=<threadRootId>`，无锚点为空）与 `anchorNote`（`task_read` 返回：有锚点写明回复入口；无锚点明确写「无派工锚点（旧 task）…不阻塞」）。
+- **字段**：`shared.Task` 有可空锚点 `threadRootId` / `dispatchMessageId` / `dispatchRoomId`（旧 task 为空/`null`；DB 迁移 v102 给 `tasks` 加这三列，旧行 NULL）。读路径另派生 `handbackReplyHint`（有锚点时 = `room_say reply_to=<threadRootId>`，无锚点为空）与 `anchorNote`（`task_read` 返回：有锚点写明回复入口；无锚点明确写「无派工锚点（旧 task）…不阻塞」）。
 - **自动建锚点**：`task_create` 带 `ownerAgentId`（直接指派给可运行的 Niuma）时，在该 Niuma 的 office 房间（该 leader 的共享团队房间）插一条派工消息作 **thread 根**并写回三字段：作者是发起方（Leader/CoS），`mentions` 含 owner，内容含 taskId、标题、issue 编号与标题、负责人、`task_read` 指针与 `reply_to=<threadRootId>`；无 owner（backlog）不发消息、锚点留空。
 - **task_assign**：无锚点的 task 指派给 Niuma → 发「派工」消息并写回锚点；改派给另一位 Niuma → 在**新 owner 的 office 房间**发「改派」消息（含原负责人）并更新锚点（新 thread 根：改派可能跨 Leader/房间）；同一 owner 且已有锚点 → 幂等不重发；置空 owner 或非 Niuma owner → 不发消息、保留原锚点。
 - **Niuma 怎么回**：回复、讨论与 Handback 用 `room_say` 的 `reply_to=<threadRootId>`（`task_read` 的 `handbackReplyHint` 就是这一串）；`task_read` / `task_list` 都返回锚点字段。旧 task 无锚点不阻塞：照常读、照常在可见 thread/office 房间交 Handback。

@@ -35,7 +35,11 @@ func registerWorkTools() {
 			"status":{"type":"string","enum":["active","archived"]}
 		},"required":["projectId"],"additionalProperties":false}`, toolProjectUpdate)
 	registerTool("project_list", "列出项目。", `{"type":"object","properties":{},"additionalProperties":false}`, toolProjectList)
-	registerTool("work_overview", "全局工作概览（仅 CoS）：进行中项目的 issue 状态计数与当前待处理/进行中 issue 摘要，以及等在 CoS 的 Final Rollup/Proposal 请求和未分配负责人的待处理 issue。只读实时计算。", `{"type":"object","properties":{},"additionalProperties":false}`, toolWorkOverview)
+	registerTool("work_overview", "全局工作概览（仅 CoS，只读实时计算）：进行中项目的 issue 计数与当前 issue 摘要（阶段 stage：developing|awaiting_gate|gate_passed|awaiting_evidence|awaiting_acceptance|accepted、owner、lastUpdate、waitingOn/阻塞、branch/mrUrl）；等在 CoS 的 Final Rollup/Proposal 请求与未分配 issue；每个 Leader/Niuma 的在手 issue/task 与运行状态；顶部 attention 队列（等待中的 request、stalled/error、超期无更新、idle 但 task in_progress，按 issue/agent 归并去重）；gate 为 #51 占位（当前 null）。可用 issueId / agentId 取子集。", `{
+		"type":"object","properties":{
+			"issueId":{"type":"string","description":"可选：只看该 issue 相关子集（projects[].issues、agents、attention、awaitingCoS）"},
+			"agentId":{"type":"string","description":"可选：只看该 Leader/Niuma 相关子集"}
+		},"additionalProperties":false}`, toolWorkOverview)
 	registerTool("playbook_read", "读取项目 Playbook（任意角色可读）。", `{
 		"type":"object","properties":{"projectId":{"type":"string"}},"required":["projectId"],"additionalProperties":false}`, toolPlaybookRead)
 	registerTool("playbook_update", "更新项目 Playbook（仅 CoS）。覆盖保存整篇 Markdown。", `{

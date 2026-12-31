@@ -154,10 +154,10 @@ func TestTaskAnchorColumnsAndRoundTrip(t *testing.T) {
 	}
 }
 
-// TestMigration101AddsTaskAnchorColumnsToV100 covers upgrading an existing v100
-// database: the v101 migration adds the columns and old task rows read back
+// TestMigrationAddsTaskAnchorColumnsToV100 covers upgrading an existing v100
+// database: the task-anchor migration adds the columns and old task rows read back
 // with empty anchors (NULL), not blocked.
-func TestMigration101AddsTaskAnchorColumnsToV100(t *testing.T) {
+func TestMigrationAddsTaskAnchorColumnsToV100(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hub.db")
 	ctx := context.Background()
 	now := "2026-01-01T00:00:00Z"
@@ -178,7 +178,8 @@ func TestMigration101AddsTaskAnchorColumnsToV100(t *testing.T) {
 		t.Fatalf("create iss-old: %v", err)
 	}
 	// Insert the legacy row with v100 SQL: the new CreateTask already writes
-	// the v101 anchor columns, which do not exist yet on this database.
+	// the anchor columns (added by a later migration), which do not exist yet
+	// on this database.
 	if _, err := db.Exec(`INSERT INTO tasks (id, issue_id, project_id, number, title, description, completion_criteria, brief, status, owner_agent_id, branch, mr_url, depends_on, created_at, updated_at)
 		VALUES ('t-old', 'iss-old', 'proj-old', 1, 'old task', '', '', '', 'backlog', NULL, '', '', '[]', ?, ?)`, now, now); err != nil {
 		t.Fatalf("insert t-old (v100): %v", err)
@@ -187,17 +188,17 @@ func TestMigration101AddsTaskAnchorColumnsToV100(t *testing.T) {
 		t.Fatalf("close v100: %v", err)
 	}
 
-	// Open() applies the pending v101 migration.
+	// Open() applies the pending migrations (including the task-anchor one).
 	db2, err := Open(path)
 	if err != nil {
-		t.Fatalf("open upgrade to v101: %v", err)
+		t.Fatalf("open upgrade: %v", err)
 	}
 	defer func() { _ = db2.Close() }()
 	if v, _ := db2.SchemaVersion(); v != LatestVersion {
 		t.Fatalf("upgraded user_version = %d, want %d", v, LatestVersion)
 	}
 	if LatestVersion < 101 {
-		t.Fatalf("LatestVersion = %d, want >= 101 (v101 anchor migration)", LatestVersion)
+		t.Fatalf("LatestVersion = %d, want >= 101 (post-release migrations exist)", LatestVersion)
 	}
 	store2 := db2.NewStore()
 	got, ok, err := store2.GetTask(ctx, "t-old")
