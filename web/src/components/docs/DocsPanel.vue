@@ -388,7 +388,7 @@ function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
 .docs-breadcrumbs {
   font-family: var(--mono);
   font-size: 10.5px;
-  line-height: 1.5;
+  line-height: var(--line-height-base);
   letter-spacing: 0.02em;
   color: var(--muted);
 }
@@ -399,7 +399,7 @@ function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
   color: var(--ink);
 }
 .docs-breadcrumb-kind {
-  padding: 0 5px;
+  padding: 0 var(--space-1-25);
   border: 1px solid color-mix(in srgb, var(--copper) 35%, var(--hair));
   border-radius: 4px;
   color: var(--copper-ink);
@@ -421,7 +421,7 @@ function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   line-height: 1.2;
   color: var(--muted);
   white-space: nowrap;
@@ -457,7 +457,7 @@ function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
   width: 32px;
   height: 32px;
   padding: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   cursor: pointer;
   transition: background 0.15s var(--ease), color 0.15s var(--ease);
 }
@@ -479,7 +479,7 @@ function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
   resize: vertical;
   font-family: var(--mono);
   font-size: 12.5px;
-  line-height: 1.7;
+  line-height: var(--line-height-loose);
   white-space: pre-wrap;
   tab-size: 2;
 }
@@ -489,9 +489,9 @@ function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
 .docs-save-error,
 .docs-external-hint {
   margin: var(--space-2) 0 0;
-  font-size: 12px;
+  font-size: var(--font-size-md);
   line-height: 1.55;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   padding: var(--space-2) var(--space-2-5);
   overflow-wrap: anywhere;
 }
@@ -513,7 +513,7 @@ function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
   flex-wrap: wrap;
 }
 .docs-edit-hint {
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   color: var(--muted);
 }
 .knowledge-file-skeleton {
@@ -522,7 +522,7 @@ function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
 }
 .knowledge-file-skeleton-line {
   height: 13px;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: var(--sheet-2);
   animation: docs-pulse 1.3s ease-in-out infinite;
 }
@@ -551,22 +551,22 @@ function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
 .knowledge-file-body :deep(h2),
 .knowledge-file-body :deep(h3) {
   font-family: var(--serif);
-  font-size: 16px;
-  font-weight: 500;
+  font-size: var(--font-size-2xl);
+  font-weight: var(--font-weight-medium);
   color: var(--ink);
   margin: var(--space-4) 0 var(--space-1-5);
 }
 .knowledge-file-body :deep(h4),
 .knowledge-file-body :deep(h5),
 .knowledge-file-body :deep(h6) {
-  font-size: 13px;
-  font-weight: 600;
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-semibold);
   color: var(--ink);
   margin: var(--space-3) 0 var(--space-1-5);
 }
 .knowledge-file-body :deep(strong) {
   color: var(--ink);
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
 }
 .knowledge-file-body :deep(a) {
   color: var(--copper-ink);
@@ -576,7 +576,7 @@ function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
 .knowledge-file-body :deep(blockquote) {
   margin: 0 0 var(--space-3);
   padding: var(--space-2) var(--space-3);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--sheet-2);
   color: var(--muted);
 }
@@ -589,11 +589,11 @@ function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
   margin: 0;
   padding: var(--space-3);
   border: 1px solid var(--hair);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--sheet);
   font-family: var(--mono);
   font-size: 11.5px;
-  line-height: 1.7;
+  line-height: var(--line-height-loose);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
