@@ -363,3 +363,9 @@
   font-size: 12px;
   line-height: 1.4;
 }
+
+/* issue #125 T125-3d (M7): phone composer controls get a 44px hit area. */
+@media (max-width: 720px) {
+  .composer-attach,
+  .composer-send { width: 44px; height: 44px; }
+}

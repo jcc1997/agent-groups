@@ -381,3 +381,19 @@ section.room.thread-open.thread-fullscreen > .thread-panel {
 .thread-panel-composer .composer-box { padding: var(--space-1-5); }
 .thread-panel-composer .composer-attachments { padding-left: var(--space-1); }
 .thread-panel-composer .composer-attachment-error { padding-left: var(--space-1); }
+
+/* issue #125 T125-3d (A-08/M7): phone touch targets for thread + message
+   actions. The visual pills stay the same size; the reply pill expands its
+   hit area with a transparent pseudo-element so it never covers message text. */
+@media (max-width: 720px) {
+  .msg-reply-button {
+    position: relative;
+  }
+  .msg-reply-button::after {
+    content: '';
+    position: absolute;
+    inset: -13px -6px;
+  }
+  .thread-panel-back { min-height: 44px; padding: var(--space-2) var(--space-3); }
+  .thread-panel-close { width: 44px; height: 44px; }
+}

@@ -362,4 +362,12 @@ onBeforeUnmount(() => {
   line-height: 1;
   cursor: pointer;
 }
+/* issue #125 T125-3d (M7): phone lightbox controls get a 44px hit area. */
+@media (max-width: 720px) {
+  .msg-image-viewer-close,
+  .msg-image-viewer-step {
+    width: 44px;
+    height: 44px;
+  }
+}
 </style>

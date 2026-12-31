@@ -289,7 +289,13 @@ h1, h2, h3, p { margin: 0; }
   .discussion { max-height: 360px; }
 }
 @media (max-width: 720px) {
-  .topbar { height: 48px; padding: 0 var(--space-3); }
+  /* PWA safe area: the notch/status-bar inset pads the topbar instead of
+     letting its content sit under it (keeps the 56px bar height + inset). */
+  .topbar {
+    height: calc(var(--layout-topbar) + var(--safe-top, 0px));
+    flex: 0 0 calc(var(--layout-topbar) + var(--safe-top, 0px));
+    padding: var(--safe-top, 0px) var(--space-3) 0;
+  }
   .brand span:last-child { display: none; }
   .global-nav { display: none; }
   .main { padding: var(--space-4-5) var(--space-3-5) var(--space-16); }
@@ -511,7 +517,7 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 @media (max-width: 720px) {
   .leader-page {
     height: calc(
-      100dvh - var(--layout-topbar) - var(--space-4-5) - 56px - var(--safe-bottom, 0px) -
+      100dvh - var(--layout-topbar) - var(--safe-top, 0px) - var(--space-4-5) - 56px - var(--safe-bottom, 0px) -
         var(--space-3)
     );
   }
@@ -2121,4 +2127,19 @@ pre.md-mermaid-fallback { border-color: var(--hair-strong); }
   body:has(.cos-chat[data-cos-chat-state="collapsed"]) .leader-page:has(.room) {
     padding-bottom: 44px;
   }
+}
+
+/* issue #125 T125-3d (A-08/M7): phone touch targets — every common control
+   gets a >= 44px hit area at <=720px. Where a control must stay visually
+   small (inline text buttons) the hit area grows with transparent padding and
+   a matching negative margin so nothing else moves. */
+@media (max-width: 720px) {
+  .icon-btn { width: 44px; height: 44px; }
+  .btn { min-height: 44px; }
+  .btn-sm { min-height: 44px; padding: var(--space-2) var(--space-3); }
+  .input, .select, .textarea { min-height: 44px; }
+  /* text keeps its 6px top gap (margin-top 6 - padding 14 = -8); position
+     relative keeps the enlarged hit area above the positioned `.msg-collapse`. */
+  .msg-expand-btn { position: relative; padding: 14px 10px; margin: -8px -10px -14px; }
+  .md-image-lightbox-close { width: 44px; height: 44px; top: 8px; right: 10px; }
 }

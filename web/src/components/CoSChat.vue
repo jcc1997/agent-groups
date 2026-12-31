@@ -622,7 +622,7 @@ onBeforeUnmount(() => {
     position: fixed;
     left: 0;
     right: 0;
-    top: var(--layout-topbar);
+    top: calc(var(--layout-topbar) + var(--safe-top, 0px));
     bottom: 0;
     z-index: 39;
     background: rgba(12, 14, 20, .32);
@@ -634,8 +634,8 @@ onBeforeUnmount(() => {
     right: 0;
     width: 100%;
     max-width: none;
-    height: min(88dvh, calc(100dvh - var(--layout-topbar)));
-    max-height: calc(100dvh - var(--layout-topbar));
+    height: min(88dvh, calc(100dvh - var(--layout-topbar) - var(--safe-top, 0px)));
+    max-height: calc(100dvh - var(--layout-topbar) - var(--safe-top, 0px));
     transform: none;
     border-radius: 14px 14px 0 0;
     border-bottom: 0;
