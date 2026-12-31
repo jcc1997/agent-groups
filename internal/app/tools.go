@@ -1233,6 +1233,16 @@ func (a *App) sendRoomSay(ctx context.Context, agent shared.Agent, room shared.R
 			if err := a.bindImageReferences(ctx, q, imageIDs, room.ID, msg.ID); err != nil {
 				return err
 			}
+			// A new Handback card for a task replaces any still-undecided
+			// Handback for the same task: older cards become superseded in
+			// the same transaction so a task never shows two pending cards.
+			for _, hb := range handbackRequestParts(msg.Content) {
+				ids, serr := a.requests.SupersedePendingHandbacksTx(ctx, q, hb.taskID, msg.ID, now)
+				if serr != nil {
+					return serr
+				}
+				stageRequestMessageUpdate(ctx, ids...)
+			}
 			if i < len(decisionPlans) && len(decisionPlans[i].decisions) > 0 {
 				reason := strings.TrimSpace(msg.Content.PlainText())
 				for _, dp := range decisionPlans[i].decisions {
@@ -1329,7 +1339,7 @@ func (a *App) sendRoomSay(ctx context.Context, agent shared.Agent, room shared.R
 	for _, m := range createdMsgs {
 		a.publish("message.created", map[string]any{"roomId": room.ID, "message": m})
 	}
-	a.requests.publishMessageUpdates(ctx, requestDecisionIDs(decisionPlans)...)
+	a.requests.publishMessageUpdates(ctx, append(requestDecisionIDs(decisionPlans), decisionEvents.messageUpdates...)...)
 	a.publishDecisionEvents(decisionEvents)
 	// Site changes first (their backlog includes these new messages); fanout
 	// then queues for members already sited here (dispatcher dedupes message ids).

@@ -1,4 +1,5 @@
 import { normalizeRuntimeId, runtimeDisplayName } from '../api/meta'
+import type { SkillManifestEntry } from '../api/skills'
 import type { RuntimeInfo } from '../api/types'
 
 /* -------------------------------------------------------------------------- */
@@ -140,33 +141,32 @@ export function runtimeNeedsProvider(runtimeId: string): boolean {
 export const DEFAULT_COS_NAME = 'Old Humpy'
 
 /**
- * Default skills assigned to a new CoS (prompt-v10): the five CoS role
- * defaults, matching backend `agents.DefaultCoSSkillIDs`. New CoS creation
- * selects every enabled one; missing/disabled defaults are warned about.
+ * One CoS default skill shown in settings (id + display name from the
+ * backend manifest).
  */
 export interface DefaultCosSkill {
   id: string
   name: string
 }
 
-export const DEFAULT_COS_SKILLS: readonly DefaultCosSkill[] = [
-  { id: 'chat-requirements', name: '聊需求' },
-  { id: 'kickoff-project', name: '立项开工' },
-  { id: 'talk-to-leaders', name: '和 Leader 沟通' },
-  { id: 'review-frame', name: '看 Frame 和验收' },
-  { id: 'show-boss-page', name: '带 Boss 看页面' },
-]
-export const DEFAULT_COS_SKILL_IDS: readonly string[] = DEFAULT_COS_SKILLS.map((skill) => skill.id)
-export const DEFAULT_COS_SKILLS_LABEL = DEFAULT_COS_SKILLS.map(
-  (skill) => `${skill.name}（${skill.id}）`,
-).join('、')
-
 /**
- * Compatibility aliases for the pre-8 branch Onboarding.vue import:
- * the first default CoS skill. New code should use DEFAULT_COS_SKILLS/IDS.
+ * Default skills assigned to a new CoS, derived from the backend manifest
+ * (`GET /api/v1/skills/manifest`): entries whose `defaultRoles` include `cos`,
+ * kept in manifest order. Titles/ids come from the backend single source
+ * (`internal/domain/agents/skills/*.md` frontmatter); no local name list.
  */
-export const DEFAULT_COS_SKILL_ID = DEFAULT_COS_SKILL_IDS[0]
-export const DEFAULT_COS_SKILL_NAME = DEFAULT_COS_SKILLS[0].name
+export function cosDefaultsFromManifest(
+  manifest: readonly SkillManifestEntry[],
+): DefaultCosSkill[] {
+  return manifest
+    .filter((entry) => entry.defaultRoles.includes('cos'))
+    .map((entry) => ({ id: entry.id, name: entry.title || entry.id }))
+}
+
+/** `name（id）` labels for CoS default skill warnings. */
+export function cosDefaultsLabel(skills: readonly DefaultCosSkill[]): string {
+  return skills.map((skill) => `${skill.name}（${skill.id}）`).join('、')
+}
 
 export type CoSStatusKey = 'working' | 'idle' | 'stopped' | 'unresponsive' | 'unknown'
 

@@ -1,3 +1,11 @@
+---
+id: advance-issue
+title: 推进 issue
+description: 接手 issue、决定先做哪个，发出 Rollup、Final Rollup 和 Proposal。
+defaultRoles: [leader]
+order: 7
+---
+
 # 推进 issue
 
 **什么时候用：** 手上有 issue 的时候。

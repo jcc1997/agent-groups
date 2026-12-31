@@ -4,6 +4,8 @@
 
 提示词怎么组装（CommonPrompt → RolePrompt → Persona → Skills → hardRules）、默认选择 / seed / 升级 / 权限 / 发布的机制细节见 [collaboration.md](collaboration.md) §4。
 
+内置 skill 的元数据（`id` / `title` / `description` / `defaultRoles` / `order`）**单一来源**在 `internal/domain/agents/skills/*.md` 顶部的 YAML frontmatter：`BuiltinSkills` 顺序、`DefaultCoSSkillIDs` / `DefaultLeaderSkillIDs` / `DefaultNiumaSkillIDs`、sqlite seed、`skill_get` / `skill_reset` 的默认值，以及只读接口 `GET /api/v1/skills/manifest` 都由它派生；改标题、描述、默认角色或顺序只改这一处（强调正文另在本页同步）。
+
 ## 一览
 
 按 UI 顺序：CoS 5 → Leader 3 → Niuma 1（即 `BuiltinSkills` 固定顺序）。

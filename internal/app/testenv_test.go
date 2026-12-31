@@ -37,8 +37,9 @@ import (
 // worker_start/restart/continue/reset_session/archive (+5) = 72;
 // skill_reset restores an overridden builtin platform skill (+1) = 73;
 // issue 60 adds image_upload (+1) = 74;
-// issue 73 adds issue_docs_list/add/remove (+3) = 77.
-const wantToolCount = 77
+// #92 P2 adds request_withdraw (submitter withdraws a pending handback, +1) = 75.
+// issue 73 adds issue_docs_list/add/remove (+3) = 78.
+const wantToolCount = 78
 
 // fakeRuntime implements runtime.Port for application-layer tests.
 type fakeRuntime struct {

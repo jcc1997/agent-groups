@@ -471,14 +471,25 @@ type DecisionContent struct {
 }
 
 // Request decision states projected onto request messages (PRD 4.4). Pending
-// is derived when no decision row exists; withdrawn is reserved for modules
-// that cancel an issue/task before it is decided.
+// is derived when no decision row exists; withdrawn is set when the submitter
+// withdraws or a module cancels an issue/task before the request is decided;
+// superseded is set when the request is replaced or its target is closed.
 const (
 	RequestStatusPending   = "pending"
 	RequestStatusApproved  = "approved"
 	RequestStatusRejected  = "rejected"
 	RequestStatusWithdrawn = "withdrawn"
+	// RequestStatusSuperseded marks a pending request that was closed without
+	// a decision because it was replaced: a newer request for the same target
+	// was sent, the target task became done (Handback approval or a direct
+	// task_status), or the target was reassigned. The original request message
+	// is never rewritten; only the derived decision state changes.
+	RequestStatusSuperseded = "superseded"
 )
+
+// PendingHandbackStaleAfter is the age after which an undecided Handback
+// request is reported as stale in read models (work_overview / task_read).
+const PendingHandbackStaleAfter = 24 * 60 * 60 // seconds (24h)
 
 // RequestActor identifies who a request waits on or who decided it.
 type RequestActor struct {
@@ -500,7 +511,7 @@ type RequestResult struct {
 // MessageRequestState is the derived read-only state of one request part in a
 // message JSON (aligned with the message's request parts in content order).
 type MessageRequestState struct {
-	Status            string         `json:"status"` // pending|approved|rejected|withdrawn
+	Status            string         `json:"status"` // pending|approved|rejected|withdrawn|superseded
 	PendingWith       *RequestActor  `json:"pendingWith,omitempty"`
 	DecidedBy         *RequestActor  `json:"decidedBy,omitempty"`
 	DecidedAt         string         `json:"decidedAt,omitempty"`
@@ -1046,6 +1057,32 @@ type IssueRelatedDoc struct {
 	Missing   bool `json:"missing,omitempty"`
 }
 
+// PendingHandback is the read-only lifecycle view of one undecided Handback
+// request (pending), derived from the stored request message plus the current
+// task state. AgeSeconds/Age are measured against the read time and Stale is
+// true once the request has been pending longer than
+// PendingHandbackStaleAfter. It is never persisted.
+type PendingHandback struct {
+	MessageID   string `json:"messageId"`
+	RoomID      string `json:"roomId,omitempty"`
+	TaskID      string `json:"taskId"`
+	IssueID     string `json:"issueId,omitempty"`
+	AuthorID    string `json:"authorId,omitempty"`
+	AuthorName  string `json:"authorName,omitempty"`
+	Body        string `json:"body,omitempty"`
+	URL         string `json:"url,omitempty"`
+	Status      string `json:"status"` // pending
+	CreatedAt   string `json:"createdAt,omitempty"`
+	AgeSeconds  int64  `json:"ageSeconds"`
+	Age         string `json:"age"`
+	Stale       bool   `json:"stale"`
+	TaskStatus  string `json:"taskStatus,omitempty"`
+	TaskNumber  int    `json:"taskNumber,omitempty"`
+	TaskTitle   string `json:"taskTitle,omitempty"`
+	IssueNumber int    `json:"issueNumber,omitempty"`
+	IssueTitle  string `json:"issueTitle,omitempty"`
+}
+
 // WorkOverview is the compact global read model returned by the CoS-only
 // work_overview tool. All arrays are non-nil (empty arrays when no data).
 // The projects/awaitingCoS fields keep their original shape; agents,
@@ -1063,6 +1100,11 @@ type WorkOverview struct {
 	// Gate is the #51 gate holder/queue placeholder. It is nil (JSON null)
 	// until the gate projection is wired; never fabricated by the MVP.
 	Gate *WorkOverviewGate `json:"gate"`
+	// PendingHandbacks lists every undecided Handback request across office
+	// rooms (grouped by issue/task through TaskID/IssueID, oldest first) with
+	// submitter, age and stale flag so the CoS can see what still waits on a
+	// Leader approval.
+	PendingHandbacks []PendingHandback `json:"pendingHandbacks"`
 }
 
 // WorkOverviewProject is one active project with issue state counts and its
@@ -1237,6 +1279,12 @@ type Task struct {
 	Stale              bool     `json:"stale"`
 	StaleReasons       []string `json:"staleReasons,omitempty"`
 	HandbackReplyHint  string   `json:"handbackReplyHint,omitempty"`
+
+	// PendingHandback is the derived read-only view of the newest undecided
+	// Handback request waiting on this task's Leader (never persisted). Absent
+	// when none is pending or the task can no longer be approved (done,
+	// cancelled, or its issue cancelled/archived).
+	PendingHandback *PendingHandback `json:"pendingHandback,omitempty"`
 }
 
 // RuntimeInfo is the detection result for one runtime (G3 /api/v1/meta).

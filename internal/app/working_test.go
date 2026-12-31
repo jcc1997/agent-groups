@@ -678,3 +678,199 @@ func TestWorkingStaysVisibleThroughInterimAck(t *testing.T) {
 		return ag.Status == shared.AgentIdle && !ag.Working
 	})
 }
+
+// ----- #94: working projection recovery after node reconnect -----
+
+func workingBusEvents(env *appEnv, after int64) []map[string]any {
+	replay, _, cancel := env.app.Bus().Subscribe(after, 512)
+	defer cancel()
+	var out []map[string]any
+	for _, ev := range replay {
+		if ev.Type != EventAgentWorking {
+			continue
+		}
+		var data map[string]any
+		if json.Unmarshal(ev.Data, &data) == nil {
+			out = append(out, data)
+		}
+	}
+	return out
+}
+
+func waitWorkingBusEvent(t *testing.T, env *appEnv, after int64, agentID string, working bool) map[string]any {
+	t.Helper()
+	var got map[string]any
+	waitUntil(t, fmt.Sprintf("agent.working=%v for %s", working, agentID), func() bool {
+		for _, p := range workingBusEvents(env, after) {
+			if p["agentId"] == agentID && p["working"] == working {
+				got = p
+				return true
+			}
+		}
+		return false
+	})
+	return got
+}
+
+// newWorkingNodeEnv builds a node-mode env with one leader placed on the node
+// and its DB row already running.
+func newWorkingNodeEnv(t *testing.T) (*appEnv, shared.Node, *fakeNodeConn, string, string) {
+	t.Helper()
+	env := newNodeModeEnv(t)
+	conn := &fakeNodeConn{}
+	node := addTestNode(t, env, "node-working-"+t.Name(), `{"runtimes":[{"id":"fake"}]}`, conn)
+	env.app.SetLocalNodeID(node.ID)
+	leaderID, roomID := m64CreateLeader(t, env)
+	if err := env.store.UpdateAgentStatus(context.Background(), leaderID, shared.AgentRunning, "sess-working", nowString()); err != nil {
+		t.Fatalf("set agent running: %v", err)
+	}
+	return env, node, conn, leaderID, roomID
+}
+
+// A WS disconnect clears working; reconnecting with a hello that confirms an
+// active turn (DB still running) must rebuild the projection and re-announce
+// agent.working working=true.
+func TestWorkingRestoredOnNodeHelloAfterDisconnect(t *testing.T) {
+	env, node, conn, leaderID, roomID := newWorkingNodeEnv(t)
+	ctx := context.Background()
+
+	before := env.app.Bus().LastID()
+	env.app.agentWorkingStarted(ctx, leaderID, "seed")
+	waitWorkingBusEvent(t, env, before, leaderID, true)
+
+	// Node transport drops: working is cleared with reason node.disconnected.
+	env.app.UnregisterNodeConnection(node.ID, conn)
+	stop := waitWorkingBusEvent(t, env, before, leaderID, false)
+	if stop["reason"] != "node.disconnected" {
+		t.Fatalf("disconnect working=false reason = %v, want node.disconnected", stop["reason"])
+	}
+	if working, _, _ := env.app.workingProjection(leaderID); working {
+		t.Fatalf("working projection after disconnect = true, want cleared")
+	}
+
+	// Reconnect hello: DB row is running + snapshot confirms an active turn.
+	env.app.RegisterNodeConnection(node.ID, conn)
+	snap := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-working")
+	snap.Status = shared.AgentRunning
+	snap.TurnActive = boolPtrFlag(true)
+	snap.EventSeq = 1
+	before = env.app.Bus().LastID()
+	env.app.HandleNodeHello(node.ID, nodewire.Hello{
+		Protocol: nodewire.ProtocolVersion, BootID: "boot-2",
+		Agents: []nodewire.AgentSnapshot{snap},
+	})
+	start := waitWorkingBusEvent(t, env, before, leaderID, true)
+	if start["reason"] != "node.hello" || start["roomId"] != roomID {
+		t.Fatalf("restored working payload = %v, want reason=node.hello room=%s", start, roomID)
+	}
+	if working, room, _ := env.app.workingProjection(leaderID); !working || room != roomID {
+		t.Fatalf("working projection after hello = working:%v room:%q, want true/%s", working, room, roomID)
+	}
+
+	// A repeated hello for the same running agent dedupes: no second
+	// working=true is emitted for the same room.
+	before = env.app.Bus().LastID()
+	env.app.HandleNodeHello(node.ID, nodewire.Hello{
+		Protocol: nodewire.ProtocolVersion, BootID: "boot-2",
+		Agents: []nodewire.AgentSnapshot{snap},
+	})
+	for _, p := range workingBusEvents(env, before) {
+		if p["agentId"] == leaderID && p["working"] == true {
+			t.Fatalf("repeated hello emitted duplicate working=true: %v", p)
+		}
+	}
+}
+
+// Reconnecting with a snapshot where the turn already ended (non-active
+// process -> reconcile converges running to stalled) must not emit working=true
+// and must clear any leftover in-memory indicator.
+func TestWorkingClearedOnNodeHelloWhenTurnEnded(t *testing.T) {
+	env, node, conn, leaderID, _ := newWorkingNodeEnv(t)
+	ctx := context.Background()
+
+	// Simulate a leftover working indicator (e.g. a reconnect race).
+	before := env.app.Bus().LastID()
+	env.app.agentWorkingStarted(ctx, leaderID, "seed")
+	waitWorkingBusEvent(t, env, before, leaderID, true)
+	env.app.RegisterNodeConnection(node.ID, conn)
+
+	ended := m64Snap(leaderID, nodewire.ProcessStateStopped, "sess-working")
+	ended.Status = shared.AgentStopped
+	ended.TurnActive = boolPtrFlag(false)
+	before = env.app.Bus().LastID()
+	env.app.HandleNodeHello(node.ID, nodewire.Hello{
+		Protocol: nodewire.ProtocolVersion, BootID: "boot-3",
+		Agents: []nodewire.AgentSnapshot{ended},
+	})
+
+	ag, _, err := env.store.GetAgent(ctx, leaderID)
+	if err != nil {
+		t.Fatalf("get agent: %v", err)
+	}
+	if ag.Status != shared.AgentStalled {
+		t.Fatalf("reconciled status after ended turn = %q, want stalled", ag.Status)
+	}
+	for _, p := range workingBusEvents(env, before) {
+		if p["agentId"] == leaderID && p["working"] == true {
+			t.Fatalf("unexpected working=true after turn ended: %v", p)
+		}
+	}
+	if working, _, _ := env.app.workingProjection(leaderID); working {
+		t.Fatalf("working projection after ended turn = true, want cleared")
+	}
+}
+
+// Legacy nodes omit TurnActive. A hello whose status is not running must not
+// produce a false working=true; an active process without any turn evidence is
+// treated as not working too and clears any leftover indicator.
+func TestWorkingNotRestoredOnLegacyNodeHelloWithoutActiveTurn(t *testing.T) {
+	env, node, conn, leaderID, _ := newWorkingNodeEnv(t)
+	ctx := context.Background()
+	env.app.RegisterNodeConnection(node.ID, conn)
+
+	// Old node: no TurnActive, status idle -> reconcile converges running to
+	// idle and no working=true is emitted.
+	legacy := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-working")
+	legacy.Status = shared.AgentIdle
+	legacy.TurnActive = nil
+	before := env.app.Bus().LastID()
+	env.app.HandleNodeHello(node.ID, nodewire.Hello{
+		Protocol: nodewire.ProtocolVersion, BootID: "boot-4",
+		Agents: []nodewire.AgentSnapshot{legacy},
+	})
+	if ag, _, _ := env.store.GetAgent(ctx, leaderID); ag.Status != shared.AgentIdle {
+		t.Fatalf("legacy idle reconcile status = %q, want idle", ag.Status)
+	}
+	for _, p := range workingBusEvents(env, before) {
+		if p["agentId"] == leaderID && p["working"] == true {
+			t.Fatalf("legacy node hello without active turn produced working=true: %v", p)
+		}
+	}
+	if working, _, _ := env.app.workingProjection(leaderID); working {
+		t.Fatalf("working projection after legacy hello = true, want false")
+	}
+
+	// Old node reporting an active process but neither TurnActive nor a status
+	// label: DB stays running after reconcile, but there is no active-turn
+	// evidence, so working must not be announced (any leftover is cleared).
+	if err := env.store.UpdateAgentStatus(ctx, leaderID, shared.AgentRunning, "sess-working", nowString()); err != nil {
+		t.Fatalf("reset running: %v", err)
+	}
+	env.app.agentWorkingStarted(ctx, leaderID, "seed")
+	ambiguous := m64Snap(leaderID, nodewire.ProcessStateActive, "sess-working")
+	ambiguous.Status = ""
+	ambiguous.TurnActive = nil
+	before = env.app.Bus().LastID()
+	env.app.HandleNodeHello(node.ID, nodewire.Hello{
+		Protocol: nodewire.ProtocolVersion, BootID: "boot-5",
+		Agents: []nodewire.AgentSnapshot{ambiguous},
+	})
+	for _, p := range workingBusEvents(env, before) {
+		if p["agentId"] == leaderID && p["working"] == true {
+			t.Fatalf("ambiguous legacy hello produced working=true: %v", p)
+		}
+	}
+	if working, _, _ := env.app.workingProjection(leaderID); working {
+		t.Fatalf("working projection after ambiguous legacy hello = true, want cleared")
+	}
+}

@@ -57,7 +57,11 @@ func (a *App) decorateTask(ctx context.Context, q ports.Queries, req shared.Issu
 			owners[ag.ID] = ag
 		}
 	}
-	return decorateTaskRecord(req.Status, task, owners), nil
+	out := decorateTaskRecord(req.Status, task, owners)
+	if err := a.applyPendingHandbackToTask(ctx, q, req, &out); err != nil {
+		return shared.Task{}, err
+	}
+	return out, nil
 }
 
 // decorateTasks fills task-truth flags for an issue's tasks.
@@ -73,17 +77,24 @@ func (a *App) decorateTasks(ctx context.Context, q ports.Queries, req shared.Iss
 	for i, task := range tasks {
 		out[i] = decorateTaskRecord(req.Status, task, owners)
 	}
+	if err := a.applyPendingHandbacksToTasks(ctx, q, req, out); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
 // decorateTaskByID fills task-truth flags for one task, loading its
 // issue status and owner agent when the caller has not loaded them.
 func (a *App) decorateTaskByID(ctx context.Context, q ports.Queries, task shared.Task) (shared.Task, error) {
-	status := ""
-	if req, found, err := q.GetIssue(ctx, task.IssueID); err != nil {
+	var (
+		issue shared.Issue
+		found bool
+	)
+	if loaded, ok, err := q.GetIssue(ctx, task.IssueID); err != nil {
 		return shared.Task{}, err
-	} else if found {
-		status = req.Status
+	} else if ok {
+		issue = loaded
+		found = true
 	}
 	owners := map[string]shared.Agent{}
 	if task.OwnerAgentID != "" {
@@ -93,7 +104,15 @@ func (a *App) decorateTaskByID(ctx context.Context, q ports.Queries, task shared
 			owners[ag.ID] = ag
 		}
 	}
-	return decorateTaskRecord(status, task, owners), nil
+	status := ""
+	if found {
+		status = issue.Status
+	}
+	out := decorateTaskRecord(status, task, owners)
+	if err := a.applyPendingHandbackToTask(ctx, q, issue, &out); err != nil {
+		return shared.Task{}, err
+	}
+	return out, nil
 }
 
 // decorateTaskListAcrossIssues fills task-truth flags for tasks that
@@ -106,21 +125,47 @@ func (a *App) decorateTaskListAcrossIssues(ctx context.Context, q ports.Queries,
 	if err != nil {
 		return nil, err
 	}
-	reqStatus := map[string]string{}
+	issues := map[string]shared.Issue{}
 	out := make([]shared.Task, len(tasks))
 	for i, task := range tasks {
-		status, cached := reqStatus[task.IssueID]
+		req, cached := issues[task.IssueID]
 		if !cached {
-			if req, found, rerr := q.GetIssue(ctx, task.IssueID); rerr != nil {
+			if loaded, found, rerr := q.GetIssue(ctx, task.IssueID); rerr != nil {
 				return nil, rerr
 			} else if found {
-				status = req.Status
+				req = loaded
 			}
-			reqStatus[task.IssueID] = status
+			issues[task.IssueID] = req
 		}
-		out[i] = decorateTaskRecord(status, task, owners)
+		out[i] = decorateTaskRecord(req.Status, task, owners)
+		if err := a.applyPendingHandbackToTask(ctx, q, req, &out[i]); err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
+}
+
+// applyPendingHandbackToTask fills Task.PendingHandback for one task using the
+// issue context; applyPendingHandbacksToTasks does the same for a batch with a
+// single pending snapshot read.
+func (a *App) applyPendingHandbackToTask(ctx context.Context, q ports.Queries, req shared.Issue, task *shared.Task) error {
+	snap, err := a.requests.PendingSnapshot(ctx, q)
+	if err != nil {
+		return err
+	}
+	applyPendingHandback(task, snap, req.Status, req.ArchivedAt)
+	return nil
+}
+
+func (a *App) applyPendingHandbacksToTasks(ctx context.Context, q ports.Queries, req shared.Issue, tasks []shared.Task) error {
+	snap, err := a.requests.PendingSnapshot(ctx, q)
+	if err != nil {
+		return err
+	}
+	for i := range tasks {
+		applyPendingHandback(&tasks[i], snap, req.Status, req.ArchivedAt)
+	}
+	return nil
 }
 
 // BossFlaggedTasks implements GET /api/v1/tasks/stale: every task carrying a

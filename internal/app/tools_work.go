@@ -35,7 +35,7 @@ func registerWorkTools() {
 			"status":{"type":"string","enum":["active","archived"]}
 		},"required":["projectId"],"additionalProperties":false}`, toolProjectUpdate)
 	registerTool("project_list", "列出项目。", `{"type":"object","properties":{},"additionalProperties":false}`, toolProjectList)
-	registerTool("work_overview", "全局工作概览（仅 CoS，只读实时计算）：进行中项目的 issue 计数与当前 issue 摘要（阶段 stage：developing|awaiting_gate|gate_passed|awaiting_evidence|awaiting_acceptance|accepted、owner、lastUpdate、waitingOn/阻塞、branch/mrUrl）；等在 CoS 的 Final Rollup/Proposal 请求与未分配 issue；每个 Leader/Niuma 的在手 issue/task 与运行状态；顶部 attention 队列（等待中的 request、stalled/error、超期无更新、idle 但 task in_progress，按 issue/agent 归并去重）；gate 为 #51 占位（当前 null）。可用 issueId / agentId 取子集。", `{
+	registerTool("work_overview", "全局工作概览（仅 CoS，只读实时计算）：进行中项目的 issue 计数与当前 issue 摘要（阶段 stage：developing|awaiting_gate|gate_passed|awaiting_evidence|awaiting_acceptance|accepted、owner、lastUpdate、waitingOn/阻塞、branch/mrUrl）；等在 CoS 的 Final Rollup/Proposal 请求与未分配 issue；每个 Leader/Niuma 的在手 issue/task 与运行状态；顶部 attention 队列（等待中的 request、stalled/error、超期无更新、idle 但 task in_progress，按 issue/agent 归并去重）；gate 为 #51 占位（当前 null）；pendingHandbacks 为待审批的 pending handback（按 task/issue 归组，含提交者、age、stale>24h）。可用 issueId / agentId 取子集。", `{
 		"type":"object","properties":{
 			"issueId":{"type":"string","description":"可选：只看该 issue 相关子集（projects[].issues、agents、attention、awaitingCoS）"},
 			"agentId":{"type":"string","description":"可选：只看该 Leader/Niuma 相关子集"}
@@ -152,6 +152,10 @@ func registerWorkTools() {
 			"taskId":{"type":"string"},
 			"text":{"type":"string"}
 		},"required":["taskId","text"],"additionalProperties":false}`, toolTaskNote)
+	registerTool("request_withdraw", "提交者撤回自己尚未裁决的 handback 请求（裁决前；已裁决/已撤回/已 superseded 返回 CONFLICT，非作者 FORBIDDEN）。替换 = 重发一张同 task 的 handback 卡，旧卡自动 superseded。", `{
+		"type":"object","properties":{
+			"requestMessageId":{"type":"string","description":"pending handback 请求的消息 id（见 work_overview.pendingHandbacks 或 room_read）"}
+		},"required":["requestMessageId"],"additionalProperties":false}`, toolRequestWithdraw)
 }
 
 // ----- project tools -----

@@ -673,6 +673,16 @@ func toolTaskUpdate(ctx context.Context, a *App, agentID string, raw json.RawMes
 			}
 			withdrawnRequestIDs = append(withdrawnRequestIDs, ids...)
 		}
+		if updated.Status == shared.TaskDone || (args.OwnerAgentID != nil && updated.OwnerAgentID != previousOwner) {
+			// Closing or reassigning a task supersedes every undecided
+			// Handback pointing at it (a done task never shows 待审批, and a
+			// reassigned task's old submitter can no longer be approved).
+			ids, serr := a.requests.SupersedePendingHandbacksTx(ctx, q, updated.ID, "", updated.UpdatedAt)
+			if serr != nil {
+				return serr
+			}
+			withdrawnRequestIDs = append(withdrawnRequestIDs, ids...)
+		}
 		if len(changed) > 0 {
 			detail := map[string]any{
 				"taskId":                    updated.ID,
@@ -783,6 +793,9 @@ func toolTaskAssign(ctx context.Context, a *App, agentID string, raw json.RawMes
 		task        shared.Task
 		rejection   *taskOwnerRejection
 		dispatchMsg *shared.Message
+		// supersededRequestIDs collects pending Handbacks closed by a
+		// reassignment (message.updated is published after commit).
+		supersededRequestIDs []string
 	)
 	err := a.store.WithTx(ctx, func(q ports.Queries) error {
 		invokeTaskTxRecheckHook(ctx, q)
@@ -864,6 +877,16 @@ func toolTaskAssign(ctx context.Context, a *App, agentID string, raw json.RawMes
 		if uerr := q.UpdateTask(ctx, task); uerr != nil {
 			return uerr
 		}
+		if task.OwnerAgentID != previousOwner {
+			// Reassigning a task supersedes its pending Handback cards: the
+			// old submitter is no longer the owner and could never be
+			// approved.
+			ids, serr := a.requests.SupersedePendingHandbacksTx(ctx, q, task.ID, "", now)
+			if serr != nil {
+				return serr
+			}
+			supersededRequestIDs = append(supersededRequestIDs, ids...)
+		}
 		return a.auditWith(ctx, q, agentID, "task.assign", task.ID, "", "", map[string]any{
 			"ownerAgentId": owner, "previousOwnerAgentId": previousOwner, "ownerStatus": ownerStatus,
 			"fromStatus": fromStatus, "toStatus": task.Status,
@@ -883,6 +906,7 @@ func toolTaskAssign(ctx context.Context, a *App, agentID string, raw json.RawMes
 		}
 		return nil, internal(err)
 	}
+	a.requests.publishMessageUpdates(ctx, supersededRequestIDs...)
 	a.publishTaskUpdated(req.ProjectID, req.ID, task.ID, "assign")
 	a.publishTaskDispatchMessage(ctx, agentID, dispatchMsg)
 	out, decorateErr := a.decorateTask(ctx, a.store, req, task)
@@ -959,6 +983,15 @@ func toolTaskStatus(ctx context.Context, a *App, agentID string, raw json.RawMes
 			ids, werr := a.requests.WithdrawForScopeTx(ctx, q, nil, []string{task.ID}, now)
 			if werr != nil {
 				return werr
+			}
+			withdrawnRequestIDs = append(withdrawnRequestIDs, ids...)
+		}
+		if task.Status == shared.TaskDone {
+			// A done task must not keep dangling pending Handback cards: any
+			// other undecided Handback for this task becomes superseded.
+			ids, serr := a.requests.SupersedePendingHandbacksTx(ctx, q, task.ID, "", now)
+			if serr != nil {
+				return serr
 			}
 			withdrawnRequestIDs = append(withdrawnRequestIDs, ids...)
 		}

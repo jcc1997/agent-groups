@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"testing"
 
+	"agent-groups/internal/domain/agents"
 	"agent-groups/internal/domain/shared"
 )
 
@@ -242,5 +243,49 @@ func TestSkillSlugRenameHTTP(t *testing.T) {
 	// Boss auth still required.
 	if status, _ := env.do(http.MethodPatch, "/api/v1/skills/hub-new", "", map[string]any{"slug": "hub-anon"}); status != http.StatusUnauthorized {
 		t.Fatalf("unauthorized rename = %d, want 401", status)
+	}
+}
+
+// TestSkillsManifestAPI pins GET /api/v1/skills/manifest: requireBoss, ordered
+// by frontmatter `order`, and field-for-field equal to the embedded single
+// source (agents.BuiltinSkillManifest) instead of a second hard-coded list.
+func TestSkillsManifestAPI(t *testing.T) {
+	env := newTestEnv(t)
+
+	if status, _ := env.do(http.MethodGet, "/api/v1/skills/manifest", "", nil); status != http.StatusUnauthorized {
+		t.Fatalf("unauthorized manifest = %d, want 401", status)
+	}
+	status, body := env.do(http.MethodGet, "/api/v1/skills/manifest", env.boss, nil)
+	if status != http.StatusOK {
+		t.Fatalf("manifest = %d, want 200", status)
+	}
+	items, ok := body["data"].(map[string]any)["skills"].([]any)
+	if !ok {
+		t.Fatalf("manifest payload missing skills list: %v", body)
+	}
+	want := agents.BuiltinSkillManifest()
+	if len(items) != len(want) {
+		t.Fatalf("manifest skills = %d, want %d", len(items), len(want))
+	}
+	for i, w := range want {
+		got, ok := items[i].(map[string]any)
+		if !ok {
+			t.Fatalf("manifest[%d] not an object: %v", i, items[i])
+		}
+		if got["id"] != w.ID || got["title"] != w.Title || got["description"] != w.Description {
+			t.Fatalf("manifest[%d] = %v, want id/title/description %q/%q/%q", i, got, w.ID, w.Title, w.Description)
+		}
+		if int(got["order"].(float64)) != w.Order {
+			t.Fatalf("manifest[%d] order = %v, want %d", i, got["order"], w.Order)
+		}
+		roles, ok := got["defaultRoles"].([]any)
+		if !ok || len(roles) != len(w.DefaultRoles) {
+			t.Fatalf("manifest[%d] defaultRoles = %v, want %v", i, got["defaultRoles"], w.DefaultRoles)
+		}
+		for j, r := range w.DefaultRoles {
+			if roles[j] != r {
+				t.Fatalf("manifest[%d] defaultRoles[%d] = %v, want %q", i, j, roles[j], r)
+			}
+		}
 	}
 }

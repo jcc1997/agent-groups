@@ -327,7 +327,9 @@ func (db *DB) seedPlatformSkills() error {
 		for _, id := range agents.DefaultLeaderSkillIDs {
 			defaultSelected[id] = true
 		}
-		for _, id := range agents.BuiltinSkills {
+		// Single source: embedded skills/*.md frontmatter (+ body) via agents.
+		for _, meta := range agents.BuiltinSkillManifest() {
+			id := meta.ID
 			var exists int
 			if err := tx.QueryRow(`SELECT count(*) FROM skills WHERE id = ?`, id).Scan(&exists); err != nil {
 				return err
@@ -335,17 +337,12 @@ func (db *DB) seedPlatformSkills() error {
 			if exists > 0 {
 				continue
 			}
-			title, body := agents.SkillContent(id)
-			name := platformSkillNames[id]
-			if name == "" {
-				name = title
+			_, body := agents.SkillContent(id)
+			if strings.TrimSpace(body) == "" {
+				return fmt.Errorf("embedded builtin skill %q body is empty", id)
 			}
-			if name == "" {
-				name = id
-			}
-			description := platformSkillDescriptions[id]
-			if description == "" {
-				description = seedSkillDescription(body)
+			if strings.TrimSpace(meta.Title) == "" || strings.TrimSpace(meta.Description) == "" {
+				return fmt.Errorf("embedded builtin skill %q metadata missing title/description", id)
 			}
 			sel := 0
 			if defaultSelected[id] {
@@ -354,7 +351,7 @@ func (db *DB) seedPlatformSkills() error {
 			if _, err := tx.Exec(
 				`INSERT INTO skills (id, name, description, body, created_by, created_by_kind, default_selected, enabled, created_at, updated_at)
 				 VALUES (?, ?, ?, ?, 'platform', 'platform', ?, 1, ?, ?)`,
-				id, name, description, body, sel, now, now); err != nil {
+				id, meta.Title, meta.Description, body, sel, now, now); err != nil {
 				return err
 			}
 		}
@@ -390,84 +387,20 @@ var retiredPlatformSkillIDs = []string{
 	"issue-design", "boss-communication",
 }
 
-// platformSkillNames are the human-readable (Chinese) titles for the embedded
-// platform skills; prompt artifacts render `### <name>`.
-var platformSkillNames = map[string]string{
-	"chat-requirements": "聊需求",
-	"kickoff-project":   "立项开工",
-	"talk-to-leaders":   "和 Leader 沟通",
-	"review-frame":      "看 Frame 和验收",
-	"show-boss-page":    "带 Boss 看页面",
-	"write-frame":       "写 Frame",
-	"advance-issue":     "推进 issue",
-	"lead-niuma":        "带 Niuma",
-	"do-task":           "做 task",
-}
-
-// platformSkillDescriptions holds explicit short descriptions for the nine
-// builtins (so the Settings/UI list never shows a raw body line).
-var platformSkillDescriptions = map[string]string{
-	"chat-requirements": "Boss 带来新想法或想改方向时，一问一答聊清目标、范围和白板；首次设置完成后主动开聊，已有项目先自己了解并提 Track 分法和 Playbook 初稿。",
-	"kickoff-project":   "已有项目先自己了解并提 Track 分法和 Playbook 初稿；需求聊清后，分 Track、写 Playbook、建首批 issue 并复述等 Boss 说开工。",
-	"talk-to-leaders":   "派活、回答、追问、改方向、协调 Leader：先办哪一件、六种来回、怎么说到位。",
-	"review-frame":      "看 Leader 的 Frame 是否过关，按 Frame 逐条验收并向 Boss 说明要看什么。",
-	"show-boss-page":    "在 Boss 正聊这件事时，用 page_router 把页面带到对应位置；页面上下文不随消息送达，需要时先 action=current 确认 Boss 当前页。",
-	"write-frame":       "接到 issue 先看真实材料，先写怎样算完成，再倒推动哪里和拆哪些 task。",
-	"advance-issue":     "接手 issue、决定先做哪个，发出 Rollup、Final Rollup 和 Proposal。",
-	"lead-niuma":        "派 task、写 Brief、按 Handback 看结果并安排独立复核。",
-	"do-task":           "按 Brief 做 task，自检后交回先写没做到和没验证的 Handback。",
-}
-
 // PlatformSkillDefaults returns the embedded canonical name, description and
-// body for a builtin platform skill id. ok is false when id has no embedded
-// skill body (not a builtin platform skill).
+// body for a builtin platform skill id, read from the single source
+// (agents.BuiltinSkillMetaByID + agents.SkillContent). ok is false when id has
+// no embedded builtin metadata/body.
 func PlatformSkillDefaults(id string) (name, description, body string, ok bool) {
-	title, content := agents.SkillContent(id)
-	if strings.TrimSpace(content) == "" {
+	meta, found := agents.BuiltinSkillMetaByID(id)
+	if !found {
 		return "", "", "", false
 	}
-	name = platformSkillNames[id]
-	if name == "" {
-		name = title
+	_, body = agents.SkillContent(id)
+	if strings.TrimSpace(body) == "" {
+		return "", "", "", false
 	}
-	if name == "" {
-		name = id
-	}
-	description = platformSkillDescriptions[id]
-	if description == "" {
-		description = seedSkillDescription(content)
-	}
-	return name, description, content, true
-}
-
-// isGoalLine reports whether line is a skill's leading Goal sentence
-// (`**Goal:** …` or `**目标：** …`). Skill descriptions skip it so the UI shows
-// the skill's own summary instead of its Goal.
-func isGoalLine(line string) bool {
-	trimmed := strings.TrimSpace(line)
-	lower := strings.ToLower(trimmed)
-	return strings.HasPrefix(lower, "**goal:**") ||
-		strings.HasPrefix(lower, "**goal**:") ||
-		strings.HasPrefix(trimmed, "**目标：**") ||
-		strings.HasPrefix(trimmed, "**目标:**") ||
-		strings.HasPrefix(trimmed, "**目标**：")
-}
-
-// seedSkillDescription derives a short description from the skill markdown
-// (first non-empty, non-heading line; 200 rune cap).
-func seedSkillDescription(body string) string {
-	for _, line := range strings.Split(body, "\n") {
-		line = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "- "))
-		if line == "" || strings.HasPrefix(line, "#") || isGoalLine(line) {
-			continue
-		}
-		runes := []rune(line)
-		if len(runes) > 200 {
-			line = string(runes[:200])
-		}
-		return line
-	}
-	return ""
+	return meta.Title, meta.Description, body, true
 }
 
 // migrateLegacyAgentConfigSkills rewrites the skills array of every existing
