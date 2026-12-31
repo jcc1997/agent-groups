@@ -37,6 +37,6 @@ describe('mobile batch 2c residuals (issue #125)', () => {
     // Desktop rules remain the source of truth above 720px.
     expect(css).toMatch(/\.md-table > table \{ min-width: 100%; border-collapse: collapse; \}/)
     expect(css).toMatch(/\.topbar \{ height: var\(--layout-topbar\); flex: 0 0 var\(--layout-topbar\);/)
-    expect(css).toMatch(/\.page-title \{ font-size: 32px; line-height: 1\.1; \}/)
+    expect(css).toMatch(/\.page-title \{ font-size: var\(--font-size-32\); line-height: 1\.1; \}/)
   })
 })

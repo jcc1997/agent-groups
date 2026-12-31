@@ -102,7 +102,7 @@ describe('phone touch targets (T125-3d M7/A-08)', () => {
   it('keeps the desktop (>720) sizes untouched', () => {
     const appCss = read('src/styles/app.css')
     expect(appCss).toMatch(/^\.icon-btn \{ width: 30px; height: 30px;/m)
-    expect(appCss).toMatch(/^\.btn-sm \{ padding: var\(--space-1-25\) var\(--space-2\); font-size: 11px; \}/m)
+    expect(appCss).toMatch(/^\.btn-sm \{ padding: var\(--space-1-25\) var\(--space-2\); font-size: var\(--font-size-sm\); \}/m)
     const composer = read('src/styles/composer.css')
     expect(composer).toMatch(/\.composer-attach \{[^}]*width:\s*30px;\s*height:\s*30px;/s)
     const thread = read('src/styles/thread.css')
