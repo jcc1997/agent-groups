@@ -19,7 +19,8 @@ test('#108 CoS Chat # searches issues, inserts #number and links cross-project; 
   try {
     const hub = iso.hub;
     await ensureOnboardingCompleted(hub);
-    const leader = await createLeaderApi(hub, { name: uid('108 Leader') });
+    const leaderName = uid('108 Leader');
+    await createLeaderApi(hub, { name: leaderName });
     const project = await createProjectApi(hub, uid('108 项目'));
     const title = `108搜索目标${uid('t')}`;
     const issue = await createIssueApi(hub, project.id, {
@@ -40,7 +41,7 @@ test('#108 CoS Chat # searches issues, inserts #number and links cross-project; 
     await expect(list).toBeVisible({ timeout: 15_000 });
     const first = list.getByTestId('composer-candidate').first();
     await expect(first).toHaveAttribute('data-candidate-type', 'issue', { timeout: 15_000 });
-    await expect(list).not.toContainText(leader.name);
+    await expect(list).not.toContainText(leaderName);
 
     // Keyword narrows to the created issue; Enter inserts `#number`.
     await composer.fill(`#${title}`);
@@ -67,7 +68,7 @@ test('#108 CoS Chat # searches issues, inserts #number and links cross-project; 
     await composer.fill('@');
     const members = page.getByTestId('composer-candidates');
     await expect(members).toBeVisible({ timeout: 10_000 });
-    const memberOption = members.getByTestId('composer-candidate').filter({ hasText: leader.name });
+    const memberOption = members.getByTestId('composer-candidate').filter({ hasText: leaderName });
     await expect(memberOption).toHaveAttribute('data-candidate-type', 'person-ref');
     await expect(members).not.toContainText(`#${issue.number}`);
   } finally {
