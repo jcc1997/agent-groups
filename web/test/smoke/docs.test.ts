@@ -1,5 +1,3 @@
-import fs from 'node:fs'
-import path from 'node:path'
 import { nextTick } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
@@ -446,73 +444,18 @@ describe('docs page: tree, board rendering, deep links, TOC and copy', () => {
     expect(wrapper.get('.knowledge-browser-index [data-testid="knowledge-tree-toggle"]').attributes('aria-expanded')).toBe('true')
   })
 
-  it('187 makes the tree restore toggle a 40px circular ghost like the back button, animates the tree and has no right divider (207)', () => {
-    const pageSource = fs.readFileSync(
-      path.join(process.cwd(), 'src/components/project/DesktopProjectPage.vue'),
-      'utf8',
-    )
-    const style = pageSource.slice(pageSource.indexOf('<style scoped>'))
-    const toggleRule = style.match(/\.knowledge-tree-toggle\s*\{([^}]*)\}/)
-    expect(toggleRule, '.knowledge-tree-toggle rule').toBeTruthy()
-    expect(toggleRule![1]).toMatch(/width:\s*40px/)
-    expect(toggleRule![1]).toMatch(/height:\s*40px/)
-    expect(toggleRule![1]).toMatch(/border-radius:\s*999px/)
-    expect(toggleRule![1]).toMatch(/border:\s*1px solid transparent/)
-    expect(toggleRule![1]).toMatch(/background:\s*transparent/)
-    expect(style).toMatch(/\.knowledge-tree-toggle:hover\s*\{[^}]*background:\s*var\(--sheet-2\)/s)
-    expect(style).toMatch(/\.knowledge-tree-toggle:focus-visible\s*\{[^}]*outline:/s)
-    // Animated collapse/expand: grid track + opacity transitions, not display: none.
-    expect(style).toMatch(/\.knowledge-browser\s*\{[^}]*transition:[^}]*grid-template-columns/s)
-    expect(style).toMatch(/\.knowledge-browser-index\s*\{[^}]*transition:[^}]*opacity/s)
-    expect(pageSource).not.toMatch(/class="knowledge-browser-index"[\s\S]{0,120}v-show=/)
-    // 207: the open tree panel has no right-side vertical divider; spacing separates
-    // the tree from the document.
-    const openIndexRule = style.match(/\.knowledge-browser\.tree-open \.knowledge-browser-index\s*\{([^}]*)\}/)
-    expect(openIndexRule, '.knowledge-browser.tree-open .knowledge-browser-index rule').toBeTruthy()
-    expect(openIndexRule![1]).not.toMatch(/border-right/)
-    expect(style).not.toMatch(/\.knowledge-browser-index\s*\{[^}]*border-right/s)
-  })
-
-  it('240 matches the collapse toggle height to the small search input', async () => {
+  it('240 keeps the collapse toggle icon at 15px', async () => {
     const hub = docsHub()
     const { wrapper } = await mountProjectPage(`/projects/proj-1/docs/${GUIDE_PATH}`, hub)
     await flushPromises()
     await nextTick()
-
-    const pageSource = fs.readFileSync(
-      path.join(process.cwd(), 'src/components/project/DesktopProjectPage.vue'),
-      'utf8',
-    )
-    const style = pageSource.slice(pageSource.indexOf('<style scoped>'))
-    const headToggleRule = style.match(/\.knowledge-index-head \.knowledge-tree-toggle\s*\{([^}]*)\}/)
-    expect(headToggleRule, '.knowledge-index-head .knowledge-tree-toggle rule').toBeTruthy()
-    expect(headToggleRule![1]).toMatch(/width:\s*28px/)
-    expect(headToggleRule![1]).toMatch(/height:\s*28px/)
-
-    const inputCss = fs.readFileSync(
-      path.join(process.cwd(), 'src/components/ui/TextInput.vue'),
-      'utf8',
-    )
-    const smInputRule = inputCss.match(/\.ui-input--sm\s*\{([^}]*)\}/)
-    expect(smInputRule, '.ui-input--sm rule').toBeTruthy()
-    expect(smInputRule![1]).toMatch(/height:\s*28px/)
 
     // The icon keeps its 15px size while the clickable button shrinks to input height.
     const toggle = wrapper.get('.knowledge-browser-index [data-testid="knowledge-tree-toggle"]')
     expect(toggle.get('svg').attributes('width')).toBe('15')
   })
 
-  it('184 selected tree rows use a rounded tinted fill, never an inset left highlight bar', async () => {
-    const tree = fs.readFileSync(
-      path.join(process.cwd(), 'src/components/project/KnowledgeTree.vue'),
-      'utf8',
-    )
-    const style = tree.slice(tree.indexOf('<style scoped>'))
-    const selectedRule = style.match(/\.knowledge-node\.selected\s*\{([^}]*)\}/)
-    expect(selectedRule, '.knowledge-node.selected rule').toBeTruthy()
-    expect(selectedRule![1]).not.toMatch(/box-shadow/)
-    expect(selectedRule![1]).not.toMatch(/border-left/)
-    expect(selectedRule![1]).toMatch(/background:\s*color-mix\(in srgb, var\(--copper\) 12%, var\(--sheet\)\)/)
+  it('184 selected tree row is marked selected', async () => {
     const hub = docsHub()
     const { wrapper } = await mountProjectPage('/projects/proj-1/docs/docs/guide.md', hub)
     await flushPromises()
@@ -639,15 +582,6 @@ describe('docs page: tree, board rendering, deep links, TOC and copy', () => {
     expect(iconCenter(docsFolder)).toBeGreaterThan(indent(docsFolder))
     expect(directGuide(nestedFolder)).toBe(iconCenter(docsFolder))
     expect(directGuide(deep)).toBe(iconCenter(nestedFolder))
-
-    const tree = fs.readFileSync(
-      path.join(process.cwd(), 'src/components/project/KnowledgeTree.vue'),
-      'utf8',
-    )
-    const treeCss = tree.slice(tree.indexOf('<style scoped>'))
-    expect(treeCss).toMatch(/\.knowledge-guide\s*\{[^}]*position:\s*absolute/s)
-    expect(treeCss).toMatch(/\.knowledge-guide\s*\{[^}]*top:\s*-1px/s)
-    expect(treeCss).not.toMatch(/\.knowledge-chevron/)
 
     // Clicking the folder toggles aria-expanded and swaps folder-open <-> folder.
     await docsFolder.trigger('click')

@@ -173,6 +173,25 @@ func (c *conn) ListIssues(ctx context.Context, projectID string) ([]shared.Issue
 	return out, rows.Err()
 }
 
+// ListAllIssues returns every issue regardless of project, ordered by project
+// then number (dashboard throughput series).
+func (c *conn) ListAllIssues(ctx context.Context) ([]shared.Issue, error) {
+	rows, err := c.query(ctx, `SELECT `+issueColumns+` FROM issues ORDER BY project_id, number, created_at`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := []shared.Issue{}
+	for rows.Next() {
+		r, err := scanIssue(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
 func (c *conn) UpdateIssue(ctx context.Context, r shared.Issue) error {
 	_, err := c.exec(ctx,
 		`UPDATE issues SET title = ?, goal = ?, owner_agent_id = ?, status = ?, acceptance_round = ?, priority = ?, track = ?, waiting_on_issue_id = ?, frame = ?, updated_at = ?, closed_at = ?, archived_at = ? WHERE id = ?`,
@@ -262,14 +281,17 @@ func (c *conn) SetIssueOwner(ctx context.Context, id, ownerAgentID, updatedAt st
 
 // ----- tasks -----
 
-const taskColumns = `id, issue_id, number, title, description, completion_criteria, brief, status, owner_agent_id, branch, mr_url, depends_on, thread_root_id, dispatch_message_id, dispatch_room_id, created_at, updated_at`
+const taskColumns = `id, issue_id, number, title, description, completion_criteria, brief, status, owner_agent_id, branch, mr_url, depends_on, thread_root_id, dispatch_message_id, dispatch_room_id, created_at, updated_at, done_at, done_source`
+
+// taskDoneSourceRecorded marks a done_at written by the live status path.
+const taskDoneSourceRecorded = "recorded"
 
 func scanTask(row scanner) (shared.Task, error) {
 	var t shared.Task
-	var owner, threadRoot, dispatchMessage, dispatchRoom sql.NullString
+	var owner, threadRoot, dispatchMessage, dispatchRoom, doneAt, doneSource sql.NullString
 	err := row.Scan(&t.ID, &t.IssueID, &t.Number, &t.Title, &t.Description, &t.CompletionCriteria, &t.Brief,
 		&t.Status, &owner, &t.Branch, &t.MRURL, &t.DependsOn, &threadRoot, &dispatchMessage, &dispatchRoom,
-		&t.CreatedAt, &t.UpdatedAt)
+		&t.CreatedAt, &t.UpdatedAt, &doneAt, &doneSource)
 	if err != nil {
 		return t, err
 	}
@@ -278,6 +300,8 @@ func scanTask(row scanner) (shared.Task, error) {
 	t.ThreadRootID = nullString(threadRoot)
 	t.DispatchMessageID = nullString(dispatchMessage)
 	t.DispatchRoomID = nullString(dispatchRoom)
+	t.DoneAt = nullString(doneAt)
+	t.DoneSource = nullString(doneSource)
 	return t, nil
 }
 
@@ -320,7 +344,7 @@ func (c *conn) CreateTask(ctx context.Context, t shared.Task) error {
 		if n, rerr := res.RowsAffected(); rerr == nil && n == 0 {
 			return shared.NotFound("issue not found")
 		}
-		return nil
+		return c.stampCreatedDone(ctx, t)
 	}
 	// Per-project task numbers start at 1. The INSERT..SELECT computes max+1
 	// atomically in one write statement while SQLite serializes writes, so
@@ -345,7 +369,23 @@ func (c *conn) CreateTask(ctx context.Context, t shared.Task) error {
 	if n, rerr := res.RowsAffected(); rerr == nil && n == 0 {
 		return shared.NotFound("issue not found")
 	}
-	return nil
+	return c.stampCreatedDone(ctx, t)
+}
+
+// stampCreatedDone records done_at for a task inserted already done, so the
+// authoritative completion time never depends on the create path.
+func (c *conn) stampCreatedDone(ctx context.Context, t shared.Task) error {
+	if t.Status != shared.TaskDone {
+		return nil
+	}
+	at := t.UpdatedAt
+	if at == "" {
+		at = t.CreatedAt
+	}
+	_, err := c.exec(ctx,
+		`UPDATE tasks SET done_at = ?, done_source = ? WHERE id = ?`,
+		at, taskDoneSourceRecorded, t.ID)
+	return err
 }
 
 func (c *conn) GetTask(ctx context.Context, id string) (shared.Task, bool, error) {
@@ -377,7 +417,8 @@ func (c *conn) ListTasks(ctx context.Context, issueID string) ([]shared.Task, er
 }
 
 // ListAllTasks returns every task row across all issues (task_search read
-// model). Newest-updated first; task_search re-sorts with a stable tie-break.
+// model and the dashboard throughput series). Newest-updated first; task_search
+// re-sorts with a stable tie-break and the dashboard does not depend on order.
 func (c *conn) ListAllTasks(ctx context.Context) ([]shared.Task, error) {
 	rows, err := c.query(ctx, `SELECT `+taskColumns+` FROM tasks ORDER BY updated_at DESC, id`)
 	if err != nil {
@@ -488,12 +529,20 @@ func (c *conn) UpdateTask(ctx context.Context, t shared.Task) error {
 			t.DependsOn = "[]"
 		}
 	}
+	// done_at is the single write point for completion time. Entering done
+	// stamps it once (kept on later edits while done); leaving done clears it.
 	_, err := c.exec(ctx,
-		`UPDATE tasks SET title = ?, description = ?, completion_criteria = ?, brief = ?, status = ?, owner_agent_id = ?, branch = ?, mr_url = ?, depends_on = ?, thread_root_id = ?, dispatch_message_id = ?, dispatch_room_id = ?, updated_at = ? WHERE id = ?`,
+		`UPDATE tasks SET title = ?, description = ?, completion_criteria = ?, brief = ?, status = ?, owner_agent_id = ?, branch = ?, mr_url = ?, depends_on = ?, thread_root_id = ?, dispatch_message_id = ?, dispatch_room_id = ?, updated_at = ?,
+		        done_at = CASE WHEN ? = 'done' THEN CASE WHEN status = 'done' THEN done_at ELSE ? END ELSE NULL END,
+		        done_source = CASE WHEN ? = 'done' THEN CASE WHEN status = 'done' THEN done_source ELSE '`+taskDoneSourceRecorded+`' END ELSE NULL END
+		 WHERE id = ?`,
 		t.Title, t.Description, t.CompletionCriteria, t.Brief, t.Status, nullable(t.OwnerAgentID),
 		t.Branch, t.MRURL, t.DependsOn,
 		nullable(t.ThreadRootID), nullable(t.DispatchMessageID), nullable(t.DispatchRoomID),
-		t.UpdatedAt, t.ID)
+		t.UpdatedAt,
+		t.Status, t.UpdatedAt,
+		t.Status,
+		t.ID)
 	return err
 }
 

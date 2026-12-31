@@ -28,6 +28,7 @@ type pendingRequestEntry struct {
 	authorName string
 	body       string
 	title      string
+	projectID  string
 	issueIDs   []string
 	seq        int64
 	createdAt  string
@@ -371,6 +372,7 @@ func (r *Requests) computePendingSnapshot(ctx context.Context, q ports.Queries) 
 					}
 				case shared.RequestKindProposal:
 					entry.title = v.title
+					entry.projectID = v.projectID
 					snap.entries = append(snap.entries, entry)
 				}
 			}

@@ -634,3 +634,42 @@ func TestPlaybookUpdateRejectsMissingOrEmptyContent(t *testing.T) {
 		t.Fatalf("legal update did not publish playbook.updated")
 	}
 }
+
+// project_create / project_read carry the starter Playbook (~1.2KB since the
+// Hub-vs-repo doc boundary section landed), so they keep a dedicated inline
+// budget: a freshly created project must come back inline instead of spilling
+// to node-local tmp. An agent that was created but not started yet cannot
+// persist that spill (the Node does not own it → TOOL_FORBIDDEN) and only a
+// preview would survive, losing the project id.
+func TestProjectToolsInlineBudget(t *testing.T) {
+	if got := toolInlineByteBudget("project_create"); got != projectInlineBytes {
+		t.Fatalf("project_create inline budget = %d, want %d", got, projectInlineBytes)
+	}
+	if got := toolInlineByteBudget("project_read"); got != projectInlineBytes {
+		t.Fatalf("project_read inline budget = %d, want %d", got, projectInlineBytes)
+	}
+	if projectInlineBytes <= maxInlineBytes {
+		t.Fatalf("projectInlineBytes = %d, want > generic %d", projectInlineBytes, maxInlineBytes)
+	}
+	env := newAppEnv(t)
+	cosID, _ := env.seedCoS()
+	out, toolErr := env.callTool(cosID, "project_create", map[string]any{
+		"name": "边界项目", "description": "metadata only",
+	})
+	if toolErr != nil {
+		t.Fatalf("project_create: %v", toolErr)
+	}
+	project, ok := out.(map[string]any)
+	if !ok {
+		t.Fatalf("project_create result = %#v, want a map", out)
+	}
+	if tr, _ := project["truncated"].(bool); tr {
+		t.Fatalf("project_create result spilled to the truncation envelope: %v", project)
+	}
+	if id, _ := project["id"].(string); id == "" {
+		t.Fatalf("project_create did not return an inline id: %v", project)
+	}
+	if pb, _ := project["playbook"].(string); pb == "" {
+		t.Fatalf("project_create did not return the starter playbook: %v", project)
+	}
+}
