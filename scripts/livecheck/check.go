@@ -156,11 +156,8 @@ func firstDiffLine(a, b string) string {
 
 type playbookResult struct {
 	OK            bool
-	RepoBytes     int
 	LiveBytes     int
-	RepoSHA       string
 	LiveSHA       string
-	RepoIsPointer bool
 	HasProvenance bool
 	SourceCommit  string
 	SourceSHA     string
@@ -169,29 +166,20 @@ type playbookResult struct {
 	Problems      []string
 }
 
-// evaluatePlaybook checks the Playbook drift contract after 2026-12-29
-// (docs/information-architecture.md §3–§5.4): the Hub project Playbook is the
-// single authoritative source, so the repo Playbook file must be only a short
-// pointer page and the live project Playbook must be present and non-empty.
-// The repo text is no longer compared with the live body. If the live copy
-// still carries an optional provenance block, its fields are syntax-checked
-// only; provenance is not required and its sha256 is not compared to the repo
-// (the repo page is a pointer, not the source text).
-func evaluatePlaybook(repoContent []byte, liveContent string) playbookResult {
-	repoNorm := normalizePlain(string(repoContent))
-	res := playbookResult{
-		RepoBytes:     len(repoNorm),
-		RepoSHA:       sha256Hex(repoContent),
-		RepoIsPointer: isPlaybookPointerPage(repoContent),
-	}
+// evaluatePlaybook checks the live Hub project Playbook. Per
+// docs/information-architecture.md (external-developer visibility is the
+// repo boundary), the repo no longer carries a Playbook body or pointer page;
+// the Hub project Playbook is the single authoritative source. So this only
+// verifies the live copy is present and non-empty. If it still carries an
+// optional provenance block, its fields are syntax-checked only; provenance is
+// not required.
+func evaluatePlaybook(liveContent string) playbookResult {
+	res := playbookResult{}
 	prov, body, has := splitPlaybookProvenance(liveContent)
 	bodyNorm := normalizePlain(body)
 	res.LiveBytes = len(bodyNorm)
 	res.LiveSHA = sha256Hex([]byte(bodyNorm))
 	res.HasProvenance = has
-	if !res.RepoIsPointer {
-		res.Problems = append(res.Problems, "docs/project/playbook.md must be a short pointer page to the Hub project Playbook (the single authoritative source)")
-	}
 	if bodyNorm == "" {
 		res.Problems = append(res.Problems, "live project Playbook is empty")
 	}
@@ -403,16 +391,11 @@ func runCheck(args []string) int {
 		}
 	}
 
-	// 2) Repo Playbook must be a pointer page; live Hub project Playbook is the
-	// single authoritative source (must be readable and non-empty).
+	// 2) Live Hub project Playbook is the single authoritative source (must be
+	// readable and non-empty). The repo no longer carries a Playbook page.
 	projectID, err := resolveProjectID(ctx, client, cf.projectID)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "livecheck check:", err)
-		return 2
-	}
-	repoPB, err := os.ReadFile(filepath.Join(repoRoot, repoPlaybookPath))
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "livecheck check: read repo playbook:", err)
 		return 2
 	}
 	livePB, err := client.getKnowledgeFile(ctx, projectID, knowledgePath)
@@ -420,14 +403,14 @@ func runCheck(args []string) int {
 		fmt.Fprintf(os.Stderr, "livecheck check: read live playbook (project %s path %s): %v\n", projectID, knowledgePath, err)
 		return 2
 	}
-	pb := evaluatePlaybook(repoPB, livePB.Content)
+	pb := evaluatePlaybook(livePB.Content)
 	pbStatus := "OK"
 	if !pb.OK {
 		pbStatus = "DRIFT"
 		drift++
 	}
-	fmt.Printf("PLAYBOOK %-5s project=%s repo=%dB pointer=%v live=%dB sha256=%s provenance=%v version=%s source_commit=%s synced_at=%s\n",
-		pbStatus, projectID, pb.RepoBytes, pb.RepoIsPointer, pb.LiveBytes, pb.LiveSHA, pb.HasProvenance, pb.Version, pb.SourceCommit, pb.SyncedAt)
+	fmt.Printf("PLAYBOOK %-5s project=%s live=%dB sha256=%s provenance=%v version=%s source_commit=%s synced_at=%s\n",
+		pbStatus, projectID, pb.LiveBytes, pb.LiveSHA, pb.HasProvenance, pb.Version, pb.SourceCommit, pb.SyncedAt)
 	for _, p := range pb.Problems {
 		fmt.Printf("      problem: %s\n", p)
 	}
@@ -441,6 +424,6 @@ func runCheck(args []string) int {
 		fmt.Printf("RESULT: DRIFT — %d finding(s); exit 1\n", drift)
 		return 1
 	}
-	fmt.Println("RESULT: OK — skill bodies, Hub Playbook (repo pointer page), and docs anchors match")
+	fmt.Println("RESULT: OK — skill bodies, live Hub Playbook, and docs anchors match")
 	return 0
 }

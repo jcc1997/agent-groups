@@ -6,9 +6,9 @@ Agent Groups 支持的 runtime 及当前状态。接入规范见 [runtime-integr
 |---|---|---|---|
 | **Claude Code** | 长驻 `claude -p --input-format stream-json --output-format stream-json` | 已符合常驻标准 | 使用本机 `claude` CLI 登录态；per-agent workspace；权限模式映射见下 |
 | **Codex** | 长驻 `codex app-server` JSON-RPC | 已符合常驻标准 | `codex login`；每 agent 独立 `CODEX_HOME`，只读复制用户配置；thread sandbox 跟随权限模式（见下） |
-| **Pi** | 长驻 `pi --mode rpc` | 已符合常驻标准；真实两轮 / 忙时 steer / cancel 已验证（2026-12-28） | provider 凭据走 hub/node 环境变量；usage 汇总回合内 `turn_end` 的 message/toolResults usage |
+| **Pi** | 长驻 `pi --mode rpc` | 已符合常驻标准；真实两轮 / 忙时 steer / cancel 已验证  | provider 凭据走 hub/node 环境变量；usage 汇总回合内 `turn_end` 的 message/toolResults usage |
 | **DSH** | 长驻 DSH Host + plugin（Unix socket） | 已符合常驻标准 | 由 DSH 插件控制面连接；per-agent `DSH_HOME`；provider 凭据走环境；usage 由插件汇总回合内 `assistant/message` step usage |
-| **OpenCode** | 长驻 `opencode serve --stdio --port 0 --hostname 127.0.0.1`（v2 HTTP API + SSE） | 已符合常驻标准（M10 完成，`c8fbab9`） | 见下方「OpenCode 现状」 |
+| **OpenCode** | 长驻 `opencode serve --stdio --port 0 --hostname 127.0.0.1`（v2 HTTP API + SSE） | 已符合常驻标准 | 见下方「OpenCode 现状」 |
 | `fake` | 进程内假 agent | 仅测试/开发 | `AG_E2E_FAKE_RUNTIME=1`；不调用模型，不可作为正式 runtime |
 
 ## 通用约定
@@ -18,14 +18,14 @@ Agent Groups 支持的 runtime 及当前状态。接入规范见 [runtime-integr
 - **协议 DTO 单一来源（B2）**：跨 runtime / Node / adapter 共享的 `AgentSpec` / `Event` / `Skill` 唯一定义在 `internal/protocol`（v1 wire JSON 字段名与 `omitempty` 不变）；`runtime.AgentSpec`、`nodewire.AgentSpec`、`adapterproto.Config` 嵌入复用，边界只映射本地字段（runtime 的 Cwd/Env/WorktreePath/InstructionDigest、wire 的 Token/git 身份、adapter 配置的 mcp/limits 形状与仅内存的 Env/prompt/skills）。`adapter-config.json` 仍不含 Env、secrets、SystemPrompt/Guidance/Skills；新增共享字段只改 `internal/protocol`，由字段穷举映射测试守住。
 - **指令与 MCP**：平台组装的 system prompt/instructions（固定 L0 + persona + prompt-mode skills + hardRules）必须注入；平台 MCP endpoint 以 remote/MCP 配置接入（80 个工具），模型不靠 shell/curl 绕过。
 
-- **指令/skill 变更下一轮生效（8-T3）**：skill/prompt/人格/选择变更不再 Stop→Start 重载常驻 runtime，也不打断当前回合；下一次真实投递（普通消息 envelope 或 system/notice 文本）会按需在末尾附加带版本标记的最新有效指令/skill 刷新块（固定共同/角色提示词 + persona + 全部已解析 skill 完整正文与 id/name/description 元数据 + hardRules；原生 skill 模式也包含正文与说明；纯 runtime/model 不改变指纹）。发送成功后记录版本，已是当前版本不重复附加；Start 成功以本次 Spawn 实际注入的 `AgentSpec.InstructionDigest` 作为初始已送达版本（Start 失败不记录），刚启动后的第一条消息不重复附带。失败/hello replay 按当前版本重试；snapshot-backed notice 重放剥离旧刷新块并按当前版本重算；ack 丢失结算不凭空记录版本；Hub 重启后内存表为空，下一轮至多安全重发一次。刷新块只发给该 agent 本人，不写 messages、不发 room 消息、不影响未读/游标/needsReply，Leader/Niuma 刷新文本不出现 Boss。
+- **指令/skill 变更下一轮生效**：skill/prompt/人格/选择变更不再 Stop→Start 重载常驻 runtime，也不打断当前回合；下一次真实投递（普通消息 envelope 或 system/notice 文本）会按需在末尾附加带版本标记的最新有效指令/skill 刷新块（固定共同/角色提示词 + persona + 全部已解析 skill 完整正文与 id/name/description 元数据 + hardRules；原生 skill 模式也包含正文与说明；纯 runtime/model 不改变指纹）。发送成功后记录版本，已是当前版本不重复附加；Start 成功以本次 Spawn 实际注入的 `AgentSpec.InstructionDigest` 作为初始已送达版本（Start 失败不记录），刚启动后的第一条消息不重复附带。失败/hello replay 按当前版本重试；snapshot-backed notice 重放剥离旧刷新块并按当前版本重算；ack 丢失结算不凭空记录版本；Hub 重启后内存表为空，下一轮至多安全重发一次。刷新块只发给该 agent 本人，不写 messages、不发 room 消息、不影响未读/游标/needsReply，Leader/Niuma 刷新文本不出现 Boss。
 - **Node 放置**：Node 通过 `node` 子命令运行并上报 runtime 能力；只有装了对应 CLI 的 Node 才出现在可放置列表。单机模式 Hub 自动拉起本机 Node。
-- **Node 自更新与回滚（REL-4）**：Hub `node.update` 更新前先校验 artifact sha256/size、执行 `<artifact> version` 预检；安装时保留 `<exe>.prev` 并写 `<exe>.update.json` 待健康状态，原子替换后 `syscall.Exec`。新版本 30s 内未完成 Hub 握手、启动失败或崩溃重启（有界尝试）会自动恢复 `.prev` 并 re-exec 旧版本，重连后向 Hub 补发 `UPDATE_FAILED` ack；健康更新保留 `.prev` 供 `ag node update --rollback`（或 Hub `POST /api/v1/nodes/{id}/update` body `{"action":"rollback"}`）显式回退；无 `.prev` 时返回清晰错误。旧节点首次仍需手工升级一次。
+- **Node 自更新与回滚**：Hub `node.update` 更新前先校验 artifact sha256/size、执行 `<artifact> version` 预检；安装时保留 `<exe>.prev` 并写 `<exe>.update.json` 待健康状态，原子替换后 `syscall.Exec`。新版本 30s 内未完成 Hub 握手、启动失败或崩溃重启（有界尝试）会自动恢复 `.prev` 并 re-exec 旧版本，重连后向 Hub 补发 `UPDATE_FAILED` ack；健康更新保留 `.prev` 供 `ag node update --rollback`（或 Hub `POST /api/v1/nodes/{id}/update` body `{"action":"rollback"}`）显式回退；无 `.prev` 时返回清晰错误。旧节点首次仍需手工升级一次。
 - **Node/agent 优雅停止与孤儿进程**：Node 收到 SIGTERM 后取消 `RunWS` 循环，`runNodeRun` 的 defer 调用 `Executor.Close()` 停止全部 agent/runtime 子进程后退出。Hub 停止本机 Node 时不再用 `exec.CommandContext` 让 ctx 取消直接 SIGKILL，而是 `exec.Command` 启动后显式发 SIGTERM 并等待（8s 预算），超时才 SIGKILL 进程组。Linux 上本机 Node 设 `Pdeathsig=SIGTERM`（Hub 异常死亡时触发 Node 自己的停止流程），Claude/Codex/OpenCode/Pi/DSH 的 agent 子进程设 `Pdeathsig=SIGKILL`（Node 被强杀后内核回收 agent，避免孤儿继续占端口/写 workspace）；macOS 无 `Pdeathsig`，依赖上述优雅停止路径。所有 agent 子进程都以独立进程组启动（`Setpgid`，pgid = 子进程 pid），停止/杀进程树时用 `kill(-pid)` 覆盖其 shell/工具子进程；进程已退出（ESRCH）时退化为按单 pid 发送。启动孤儿清理按 pid 或残留进程组回收上个 Hub 进程留下的 agent 及其子进程（即使组 leader 已退出）。
 - **模型/provider**：创建或配置 agent 时填写；空 model 使用 runtime 默认（OpenCode 默认免费模型 `opencode/deepseek-v4.1-flash-free`，可用性随 OpenCode 上架变化；可通过 `opencode models` 查看可用项）。
 - **Token 用量（usage，只统计 token、不统计金额）**：Claude 取 stream-json `result.usage`（`input_tokens`/`output_tokens`/`cache_read_input_tokens`→`cache.read`/`cache_creation_input_tokens`→`cache.write`，忽略 `total_cost_usd`），写入 `turn.end.usage`；Codex 取 app-server `thread/tokenUsage/updated` 的 `tokenUsage.total`（thread 累计，`inputTokens` 扣除 `cachedInputTokens` 得 input、cached→`cache.read`、`outputTokens`/`reasoningOutputTokens`→output/reasoning），按 thread 持久化基线换算本回合 delta，`turnId` 非当前活跃轮时只推进基线不计入。无 usage 的回合 `turn.end` 不带 `usage`。上述字段名按协议文档/fake 契约测试固定，尚未在真实 Claude/Codex CLI 上验证。
 
-## 插话与打断（4-T6，2026-12-26）
+## 插话与打断
 
 Hub 默认投递仍是 `followup`（排队到当前轮结束）。交付层**只对以下三种合法组合**按中断投递处理（防御性校验作者、房间、接收方与角色；其他情况即使消息带 `data.interrupt=true` 也一律普通 followup）：
 
@@ -33,7 +33,7 @@ Hub 默认投递仍是 `followup`（排队到当前轮结束）。交付层**只
 2. **Leader → Niuma**：Leader 在自己的 office/团队房间（`room.Kind == office`）发言，消息带 `data.interrupt == true`，接收方是该房间的 Niuma；
 3. **Boss → CoS**：Boss 在唯一的 Boss 房间（`store.BossRoom`，CoS Chat）发言，接收方是 CoS（无需 `data.interrupt` 标记）。
 
-Niuma→Leader 伪造 `data.interrupt`、Leader→CoS、CoS 在非 Leader 房、Boss 在非 Boss 房带 `data.interrupt`、无标记的 CoS/Leader 普通消息等均不会升级；`room_say` 侧的顶层 `interrupt` 校验与嵌套 data 过滤由 3-T7 负责，交付层仍做上述兜底校验。
+Niuma→Leader 伪造 `data.interrupt`、Leader→CoS、CoS 在非 Leader 房、Boss 在非 Boss 房带 `data.interrupt`、无标记的 CoS/Leader 普通消息等均不会升级；`room_say` 侧的顶层 `interrupt` 校验与嵌套 data 过滤交付层做上述兜底校验。
 
 交付层行为（`internal/app/delivery_interrupt.go`、`delivery.go`、`delivery_replay.go`）：
 
@@ -52,7 +52,7 @@ Niuma→Leader 伪造 `data.interrupt`、Leader→CoS、CoS 在非 Leader 房、
 
 用户可见性：中断成功时消息直接进当前轮，不新增「排队中」状态；驱动拒绝/不支持 steer 时 Hub 自动回退，用户不会看到失败提示，消息在当前轮取消后的新轮处理（Codex 空闲等无需打断的场景就按普通 followup 消息处理）。
 
-五种 Runtime 的代码/测试结论（2026-12-28 已用真实 vendor CLI 跑完 basic 两轮、忙时 steer、忙时 cancel，见下方「真实 runtime 矩阵验证」；其余行为仍以 adapter 源码与 fake/fixture 测试为准）：
+五种 Runtime 的代码/测试结论（已用真实 vendor CLI 跑完 basic 两轮、忙时 steer、忙时 cancel，见下方「真实 runtime 矩阵验证」；其余行为仍以 adapter 源码与 fake/fixture 测试为准）：
 
 | Runtime | 忙时 steer | 空闲时 steer | Cancel 行为 | cancel 后已排队 followup |
 |---|---|---|---|---|
@@ -62,7 +62,7 @@ Niuma→Leader 伪造 `data.interrupt`、Leader→CoS、CoS 在非 Leader 房、
 | **OpenCode** | 支持：运行中 POST prompt `delivery:"steer"`；失败 `STEER_FAILED`，成功 `applied=steer`。真实 `opencode v2.6.0` 已验证（见下）。 | adapter 显式降级：无活跃 turn 时 `applied=followup`、`degraded=true`、`degradeReason=agent-idle` 并新起一轮；有队列时排入本地队列。 | POST `/api/session/{id}/interrupt` 请求打断；宽限期后强制结束并重启 server；`finishTurn` 生成 `cancelled` 的 `turn.end`。真实 `opencode v2.6.0` 已验证：cancel 成功、同 session 下一轮可继续（见下）。 | 保留：本地 `queue` 在取消的 `finishTurn` 后由 `dispatchNextQueued` 自动起下一轮。 |
 | **DSH** | 真实 plugin（`plugins/dsh/lib/host-bridge.js`）在 `isRunning()` 时调用 `agent.steer(message)` 并回 `appliedMode=steer`；失败回 `DELIVER_FAILED` 等错误。真实 `dsh 0.2.2-rc.5` 已验证（见下）。 | 真实 plugin 显式降级：`isRunning()==false` 时 `appliedMode=followup`、`degraded=true`、`degradeReason=agent-idle`，调用 `agent.followup` 起新轮。`testdata/fakedsh` / `fake-plugin.mjs` 覆盖 idle 降级与 cancel 协议。 | 调 `runtime.agent.cancel({kind:'user'},{keepInbox:true})`，`CancelResult` ok 且 `cancelled=isRunning()`；失败 `CANCEL_FAILED`。真实 `dsh 0.2.2-rc.5` 已验证：cancel 成功、同 session 下一轮可继续（见下）。 | 保留：`keepInbox:true` 明确保留排队 inbox，cancel 只打断当前轮，不丢已排队投递；真实 DSH Host 的忙时 steer/cancel 已验证（见下）。 |
 
-真实 Claude Code 验证（2026-12-26，`claude` 2.1.358）：
+真实 Claude Code 验证（`claude` 2.1.358）：
 
 ```bash
 AG_RUN_REAL_DRIVER_INTEGRATION=1 go test ./internal/runtime/ -run 'TestRealDriverClaude(MidTurnSteer)?' -v -count=1
@@ -71,7 +71,7 @@ AG_RUN_REAL_DRIVER_INTEGRATION=1 go test ./internal/runtime/ -run 'TestRealDrive
 - `TestRealDriverClaudeMidTurnSteer`：真实 Claude 用 Bash 执行 `sleep 8` 的一轮进行中（TurnStarted 后 2s）发送 `ModeSteer`，返回 `applied=steer`；同一轮只有 1 个 `turn.finished`（status=completed），模型没有回复原指令的 `FIRST_DONE`，而是在工具结束后的下一步收到 steer 文本并回复 `STEERED`（约 8.5s，原 `sleep` 未被中止）；随后同一 session 的第二个 followup 轮正常回复 `SECOND_DONE`。
 - `TestRealDriverClaude`：单轮 `PONG` 仍通过（2.34s）。
 
-### 真实 runtime 矩阵验证（2026-12-28）
+### 真实 runtime 矩阵验证 
 
 - **测试入口**：`internal/runtime/real_runtime_matrix_test.go`（默认 `t.Skip`，`AG_RUN_REAL_DRIVER_INTEGRATION=1` 门控）；保留原有 `driver_integration_test.go`、`dsh_integration_test.go`、`adapters/opencode/v26_real_test.go`。
 - **环境**：
@@ -85,22 +85,22 @@ AG_RUN_REAL_DRIVER_INTEGRATION=1 go test ./internal/runtime/ -run 'TestRealDrive
     go test ./internal/runtime ./internal/runtime/adapters/opencode \
       -run '^Test(RealDriver|RealDSHControlPlaneAndMCP|OpenCodeV26RealRuleLayer)' -v -count=1
   ```
-- **结果（2026-12-28，17 项全部通过，总耗时约 162s + 1.5s）**：
+- **结果（17 项全部通过，总耗时约 162s + 1.5s）**：
   - 版本与路线：Claude Code 2.1.358（`haiku`）、`codex-cli 0.134.0`（`gpt-5.6-luna`）、`pi 1.6.0`（`opencode-go/deepseek-v4.1-flash`）、`dsh 0.2.2-rc.5`（`opencode-go/deepseek-v4.1-flash`）、`opencode v2.6.0`（`opencode-go/deepseek-v4.1-flash`）。
   - 两轮同 session：Pi/DSH/OpenCode 各完成 `PONG` + `PONG2`，session 不变（Claude/Codex 原有 `TestRealDriverClaude`/`TestRealDriverCodex` 通过）；DSH 控制面 + MCP 真实 Host 测试通过；OpenCode 真实 v2.6 规则层测试通过。
   - 忙时 steer：Claude/Codex/Pi/DSH/OpenCode 均在 `sleep` 回合中发送 `ModeSteer`，返回 `applied=steer`，只有 1 个 `turn.finished`、回复 `STEERED` 不含 `FIRST_DONE`，随后同 session 第二轮 `SECOND_DONE` 成功。
   - 忙时 cancel：Claude/Codex/Pi/DSH/OpenCode 均在 `sleep` 回合中 `m.Cancel`，`Cancel` 竞价返回 <=5ms、`turn.finished` 状态为 `cancelled`/`interrupted`/`aborted`、取消事件约 21–25ms；没有 `FIRST_DONE`，只产生 1 个 `turn.finished`，同 session 下一轮 `AFTER_CANCEL` 成功完成。
   - 补充重复：OpenCode cancel 稳定时序后 5/5 通过；DSH cancel 延后到工具执行后 5/5 通过。
 - **时序说明（真实模型边界）**：OpenCode 的 `tool_start` 在模型开始流式生成工具参数时发出，DSH 插件目前不向 Hub 转发 tool 生命周期事件；如果取消发生在工具真正执行之前，cancel 本身仍立即成功并结束本轮，但会话历史里留着一条未回答的旧用户消息，下一轮模型可能继续旧指令（例如再跑 `sleep 30` 回 `FIRST_DONE`）。这是中断后模型上下文行为，不是 adapter/session 状态错误；矩阵测试在确认工具已开始执行后再取消，断言保持严格（取消快、单 finish、无旧结果、下一轮新结果、session 不变）。早期取消后的模型续跑行为记为产品观察项，首版本后评估是否注入取消标记。
-- **仍未做的真实环境项**：各 runtime 同 Hub+Node 的 stop→start 会话恢复专项（OpenCode 已有 M10 真实两轮含 stop→start，其余 runtime 矩阵测试只覆盖同进程/同 session 两轮）、Boss 插话的真实 UI 场景（E2E F13 fake runtime；T4 OpenCode 真机）、OpenCode `permission.asked→reply→ReadTool` 端到端与 own-tmp/symlink 拒绝、DSH 控制面/真实 Host 以外未覆盖项。
+- **仍未做的真实环境项**：各 runtime 同 Hub+Node 的 stop→start 会话恢复专项（OpenCode 已有真实两轮含 stop→start，其余 runtime 矩阵测试只覆盖同进程/同 session 两轮）、Boss 插话的真实 UI 场景（E2E F13 fake runtime；OpenCode 真机）、OpenCode `permission.asked→reply→ReadTool` 端到端与 own-tmp/symlink 拒绝、DSH 控制面/真实 Host 以外未覆盖项。
 - **证据保存**：本机 `.dev/evidence/real-runtime-matrix-20261228204847.txt`（sha256 `0602aa3571504e959588f480a32c81f6963397fbf7474af360c47b4e8f9c783a`）；补充 OpenCode/DSH 5 连证据分别 `real-opencode-cancel-wait-exec-20261228203626.txt`（sha256 `977bb9fddd78b0ef8c0d17a19d01f270e2db363c5b72c4f178ac1237638cfbf1`）、`real-dsh-cancel-6s-20261228204746.txt`（sha256 `7f247852e1f49482a4d63b9ae27457c897f26af2243b03cf794be13da46aacc0`）；`.dev/evidence/` 不入库。
 
-## 断线、Hub 重启与超时接续（4-T7，2026-12-26）
+## 断线、Hub 重启与超时接续
 
 - **断线**：节点断连只清 live working 状态，不把 DB 状态改成 idle（`running` 保持 `running`）；节点状态投影由连接证据判定 offline（含连接后尚未收到首个 heartbeat 即断开的场景，使用 `LastFrameAt` 证据而非回退 DB TTL）；断线期间消息保留 pending/`dispatched` 行，不丢、不失败、游标不前进。
 - **重连 `node.hello` 状态核对**（`reconcileHelloStatus`）：`running`/`starting` 且进程 active 且有活跃回合（`turnActive=true`，或旧节点 `Status=running` 回退）保持/恢复 `running`；`stalled` + active + 活跃回合恢复 `running`；有活跃回合但明确 `turnActive=false` 的新节点可收敛 `idle`；进程 `sleeping`/`stopped`/缺失则进入 `stalled`（不误报 idle），随后按 `lastAppliedSeq` 重放未应用行并从 DB session auto-wake/启动同一会话；已应用 seq 只结算不重发，断线期间消息恰好送达一次。
 - **Hub 重启**：启动 `reconcileAgentsOnStartup` 将 `starting`/`running` 标记为 `stalled`（session 保留）；`idle`/`stopped`/`error`/`archived` 不动；pending deliveries 由 `recoverQueuedDeliveries` 保留，待节点重连 `hello` 重放：运行中的活跃回合恢复 `running`；进程不在的 `stalled` agent 通过 replay auto-wake 同一 DB session 并送达一次，只有收到运行时 `ready`/`idle` 等确认后才收敛 `idle`。
-- **超时**：Claude/Codex/Pi 默认没有整回合 wall-clock 硬上限（未配置 `TurnTimeoutMs`/为 0 时不启动回合计时器，正常长回合不会产生 `TURN_TIMEOUT`）；显式配置 `TurnTimeoutMs` 为 opt-in 超时路径，所有 runtime 统一钳制在 30s–30m，超时仍返回可重试 `TURN_TIMEOUT`。OpenCode 保持 10m 默认 / 30m 上限的进展重置空闲超时（见 M14）。可重试的 `TURN_TIMEOUT` 按 supervisor 分类进入可恢复 `stalled`（保留 `lastError` kind=timeout，不打开终态 error episode/notice），下一轮 `turn.finished`/`idle` 后继续同一 session，pending 投递按 seq/requestId 去重只送达一次；明确分类为可恢复的终态 `error`（`TURN_TIMEOUT` 且带 recoverable 元数据）仍走 T5a `agent.error` episode/notice 与 `tryRecoverAgentFromError` 自动 `error→idle` 恢复，同样沿用原 session、pending 不丢不重复。显式 cancel/stop、崩溃/退出、启动/请求级超时和同 session 恢复不依赖整回合超时。
+- **超时**：Claude/Codex/Pi 默认没有整回合 wall-clock 硬上限（未配置 `TurnTimeoutMs`/为 0 时不启动回合计时器，正常长回合不会产生 `TURN_TIMEOUT`）；显式配置 `TurnTimeoutMs` 为 opt-in 超时路径，所有 runtime 统一钳制在 30s–30m，超时仍返回可重试 `TURN_TIMEOUT`。OpenCode 保持 10m 默认 / 30m 上限的进展重置空闲超时。可重试的 `TURN_TIMEOUT` 按 supervisor 分类进入可恢复 `stalled`（保留 `lastError` kind=timeout，不打开终态 error episode/notice），下一轮 `turn.finished`/`idle` 后继续同一 session，pending 投递按 seq/requestId 去重只送达一次；明确分类为可恢复的终态 `error`（`TURN_TIMEOUT` 且带 recoverable 元数据）仍走 `agent.error` episode/notice 与 `tryRecoverAgentFromError` 自动 `error→idle` 恢复，同样沿用原 session、pending 不丢不重复。显式 cancel/stop、崩溃/退出、启动/请求级超时和同 session 恢复不依赖整回合超时。
 - **连续超时计数与 `timedOut` 标记（RT-14）**：adapter 因自身 turn 超时中断而结束的 `turn.end` 带结构化 `timedOut: true`（Codex 对 `turn/interrupt` 回 `turn/completed status=interrupted` 时 `reason` 仍是 `interrupted`，`timerForceEnd` 的 `timeout` 结束也带该标记）；supervisor 在 `turn.finished` 时只在非超时结束（无 `timedOut: true` 且 `reason!=timeout`，如正常完成或用户 cancel/stop）才清零连续超时计数，连续 3 次可重试 `TURN_TIMEOUT` 第三次升级为不可恢复 `TURN_TIMEOUT_ESCALATED` `error`（仅由真实/显式配置超时触发；Claude/Codex/Pi 默认关闭整回合超时后正常长回合不再触发）。Codex 超时被强制结束后的迟到 `turn/completed` 被忽略，不产生重复 `turn.finished`；超时后成功回合清零计数，重启/新 supervisor 从 0 开始。
 - **可重试错误（Codex `willRetry` / Pi `agent_end`）**：Codex app-server 的 `error` 通知带 `willRetry:true` 时表示 runtime 会在当前 turn 内自行重试；adapter 不发终态 `error` 事件，而是发非终态进度 `status`（`phase=agent_retry`，保留 `code`/`message`/`threadId`/`turnId`，supervisor 不产生 `status=error`），重试成功的 turn 照常 `running→idle`；只有 `willRetry:false` 才发不可恢复 `error`（supervisor 判 `error`）。Pi 同类路径已核对：`agent_end willRetry:true` 只发 `status phase=agent_retry`，Pi 自动重试还通过 `auto_retry_start/end` 事件表达，`error` record 不携带 `willRetry`，无同类钉死问题。
 - **不误报空闲**：任何断线、重启、超时恢复或尚未确认状态都不会把运行的 agent 写成 `idle`；前端 working/SSE 投影在断连时清除“在工作”指示但 DB/agent 状态保持原状态，恢复确认后展示真实状态。
@@ -111,14 +111,14 @@ AG_RUN_REAL_DRIVER_INTEGRATION=1 go test ./internal/runtime/ -run 'TestRealDrive
 - **ready 终态守卫与 Spawn 运行代（RT-11）**：`handleReady` 检查 `stopping` 与终态（stopping/stopped/crashed）并与 `stop` 串行化：迟到 ready 不改变状态、不覆盖 session、不关闭 readyCh、不发 ready/idle 事件，DSH 握手也不会把连接挂到停止/终态 supervisor；正常首次 ready 与非首次 ready（RT-05 的 ready+idle 收敛）语义不变。`Manager.Spawn` 只复用 alive 且仍有活跃运行代的 supervisor（未 stopping、run loop 未结束），`waitReady` 返回后会再次校验，失效的 supervisor 先 stop 再新建。
 - **Spawn 单飞与 spec 复用/冲突（RT-12）**：`Manager.Spawn` 用 per-agent 单飞锁串行化检查-登记-启动（并发相同 spec 只建一个 supervisor/driver；不同 spec 会先 stop 旧 supervisor 再启新的，不泄漏孤儿）；显式 `Stop`/`Close` 不取该锁，并通过 per-agent stop 代次让并发 Stop 胜出，竞态中的 Spawn 返回 `STOPPED` 而不是复活 agent。alive supervisor 仅在 spec 关键字段一致时幂等复用（runtime/model/provider/cwd/worktree/env/权限/MCP/角色/提示词/skills/guidance/超时与队列上限等；`InstructionDigest` 不参与；未提供 token 视为沿用）；session 兼容规则：新 `SessionID` 等于原请求值或当前运行 session 时复用，非空请求变空（reset）或换成其他值时重启。Node `handleStart` 在 active 且 spec（含 session）变化时显式 `Stop` 后 `Spawn`，stop 失败不启动重复进程；相同 spec 的重复 start 保持幂等复用。
 - **Pi 会话 hint 与 reset-session（RT-17）**：Hub 未下发 `SessionID`（首次启动或 reset-session 后）时，Pi adapter 清掉旧 hint 并生成随机 UUID 作为 `--session-id`（不再退化为 `<agentId>` 常量）；下发非空 `SessionID` 时，仅当 `pi-session-hint.json`（0600，`{"sessionId","sessionFile"}`）记录的 `sessionId` 与请求一致且会话文件仍为存在普通文件才用 `--session <file>` 恢复，否则清理/忽略 hint 并回退 `--session-id <SessionID>`；旧版无校验的 `pi-session-file.txt` 不再读取并在启动时删除。`ResetAgentSession` 清 DB session 与 broker 缓存后以空 `SessionID` 启动、或停用 agent 下次启动时由 adapter 生成新会话，不恢复旧会话文件。fake Pi 的 `--session`/会话文件与单测覆盖上述路径；真实 Pi CLI 的 `--session-id` 复用语义与 reset-session 两轮 smoke 尚未实测。
-- **复核修复（2026-12-26，简化设计）**：删除 accepted-followup Cancel 重试/持久化/replay 特判/预算豁免，已接受 followup 立即按 `followup` 已交付；reject→cancel 改由 `Manager.CancelTurn` → adapter 串行条件取消（`expectedTurnId`），不匹配 no-op 不杀新 turn，取消失败行 pending 从头重试不重复，无法条件取消则直接 followup 降级；Node 投影加入 `bootId`/`turnRev`（boot 变化重置、停止/休眠清 turn 状态、同 boot 按 turnRev 单调）；hello reconcile 支持 `idle + turnActive=true → running`、旧节点显式 `Status=idle` 收敛 `idle` 并复用清 `lastError`/working 副作用。；补充：Node snapshot 带真实 `lastAppliedMode`/degraded，ack 丢失后 replay 结算优先按 snapshot 实际 applied mode、旧节点缺省按 `followup`（不把已接受 followup 记成 steer）；stale snapshot 整体丢弃（不写字段/不强制清 turn/不抬 TurnRev），legacy 无 TurnRev 帧可 stop→active 收敛，旧投影 `BootID=""` 升级新 BootID 时重置接管；OpenCode cancel 与 interrupt HTTP 绑定，HTTP 完成前不 `finishTurn`/`dispatchNextQueued` 起下一轮，T1 自然结束的迟到 interrupt 不影响 T2。；再修：live `Executor.Snapshot()` 同样带 `lastAppliedMode/degraded`；same-`TurnRev` 但旧 `EventSeq`/`LastAppliedSeq` snapshot 整体丢弃；新 BootID→空 BootID（降级旧节点）重置投影后按 legacy 规则收敛；OpenCode `interruptDeferred` 期间 grace timer 不杀 server/不中断下一轮，按失败收尾 deferred 等待。
+- **复核修复（简化设计）**：删除 accepted-followup Cancel 重试/持久化/replay 特判/预算豁免，已接受 followup 立即按 `followup` 已交付；reject→cancel 改由 `Manager.CancelTurn` → adapter 串行条件取消（`expectedTurnId`），不匹配 no-op 不杀新 turn，取消失败行 pending 从头重试不重复，无法条件取消则直接 followup 降级；Node 投影加入 `bootId`/`turnRev`（boot 变化重置、停止/休眠清 turn 状态、同 boot 按 turnRev 单调）；hello reconcile 支持 `idle + turnActive=true → running`、旧节点显式 `Status=idle` 收敛 `idle` 并复用清 `lastError`/working 副作用。补充：Node snapshot 带真实 `lastAppliedMode`/degraded，ack 丢失后 replay 结算优先按 snapshot 实际 applied mode、旧节点缺省按 `followup`（不把已接受 followup 记成 steer）；stale snapshot 整体丢弃（不写字段/不强制清 turn/不抬 TurnRev），legacy 无 TurnRev 帧可 stop→active 收敛，旧投影 `BootID=""` 升级新 BootID 时重置接管；OpenCode cancel 与 interrupt HTTP 绑定，HTTP 完成前不 `finishTurn`/`dispatchNextQueued` 起下一轮，自然结束的迟到 interrupt 不影响下一轮；再修：live `Executor.Snapshot()` 同样带 `lastAppliedMode/degraded`；same-`TurnRev` 但旧 `EventSeq`/`LastAppliedSeq` snapshot 整体丢弃；新 BootID→空 BootID（降级旧节点）重置投影后按 legacy 规则收敛；OpenCode `interruptDeferred` 期间 grace timer 不杀 server/不中断下一轮，按失败收尾 deferred 等待。
 
 ## 每 Agent 的 Git 提交身份
 
 - Hub 为每个 Agent 组装独立的提交身份，通过 runtime 子进程环境变量注入 `GIT_AUTHOR_NAME`、`GIT_AUTHOR_EMAIL`、`GIT_COMMITTER_NAME`、`GIT_COMMITTER_EMAIL`。名字取 Agent 显示名（空时回退 Agent ID），邮箱为 `<agentId>@agents.local`（基于不可变 ID 的稳定 ASCII 地址，不随改名变化）。
 - 身份只走 env、覆盖宿主/全局 git 身份，**不写入任何 gitconfig**（系统/全局/仓库级均不写）。本机 in-process runtime 与 Node 模式一致：Hub 在 `AgentSpec` 中组装，Node 模式经附加线协议字段 `gitAuthorName`/`gitAuthorEmail`/`gitCommitterName`/`gitCommitterEmail` 下发，Node 再写入 runtime 子进程环境（committer 为空时回退 author）。
 - **改名需重启**：`PATCH /agents/{id}/config` 改 `name` 只更新 Hub 数据；保存后前端提示需要重启，重启后新进程使用新名字，正在运行的进程在重启前仍沿用旧身份。
-- **配置变更后的“现在重启 / 等它空下来”（PRD-03，2026-12-28）**：`model`/`runtime`/`provider` 等只在 Spawn 时进入 `AgentSpec`，保存配置本身不重启运行中的 driver；Boss 通过 `POST /api/v1/agents/{id}/restart` 选择立即（无 body/`{"when":"now"}`）或等空下来（`{"when":"idle"}`）。`when=idle` 在 `starting`/`running`/`stalled` 持久化 pending（`agents.restart_pending=1`、`restartPending:true`，幂等、不打断当前回合），无在途回合（`idle`/`stopped`/`error`/`created`）时立即 stop→start；进入 `idle`（`turn.finished`/`ready`/`status=idle`、error 恢复、node hello 收敛或进行中的 start 完成）时后台消费 pending 并执行 stop→start（最新配置/模型；runtime 改变用新 session）。手动 `stop`/归档/节点 revoke、`restart`/`reset_session`、显式 start 进入 Spawn 前清除 pending；失败先消费即清并记 `agent.restart` result=failed 与 lastError，不循环。pending 随 Hub 重启保留：已 idle 的在启动（node 模式等该节点 hello 收敛）后执行，运行中的待下次 idle 触发。Boss 前端（Leader 配置页与 Niuma 配置弹窗）保存需要重启的字段（runtime/model/provider/name）后统一弹“现在重启 / 等它空下来”：现在重启调无 body 的立即重启，等它空下来调 `{"when":"idle"}`；返回 `agent.restartPending=true` 显示“已安排：等 Agent 空下来后自动重启生效”，无在途回合被立即重启时按已重启提示，失败显示“配置已保存，但安排重启失败”并可重试；关闭弹窗不调用重启接口。agent 带 `restartPending=true` 时配置页运行状态与团队列表显示“等待空下来后重启”（手动停止/重启会清除 pending）。
+- **配置变更后的“现在重启 / 等它空下来”**：`model`/`runtime`/`provider` 等只在 Spawn 时进入 `AgentSpec`，保存配置本身不重启运行中的 driver；Boss 通过 `POST /api/v1/agents/{id}/restart` 选择立即（无 body/`{"when":"now"}`）或等空下来（`{"when":"idle"}`）。`when=idle` 在 `starting`/`running`/`stalled` 持久化 pending（`agents.restart_pending=1`、`restartPending:true`，幂等、不打断当前回合），无在途回合（`idle`/`stopped`/`error`/`created`）时立即 stop→start；进入 `idle`（`turn.finished`/`ready`/`status=idle`、error 恢复、node hello 收敛或进行中的 start 完成）时后台消费 pending 并执行 stop→start（最新配置/模型；runtime 改变用新 session）。手动 `stop`/归档/节点 revoke、`restart`/`reset_session`、显式 start 进入 Spawn 前清除 pending；失败先消费即清并记 `agent.restart` result=failed 与 lastError，不循环。pending 随 Hub 重启保留：已 idle 的在启动（node 模式等该节点 hello 收敛）后执行，运行中的待下次 idle 触发。Boss 前端（Leader 配置页与 Niuma 配置弹窗）保存需要重启的字段（runtime/model/provider/name）后统一弹“现在重启 / 等它空下来”：现在重启调无 body 的立即重启，等它空下来调 `{"when":"idle"}`；返回 `agent.restartPending=true` 显示“已安排：等 Agent 空下来后自动重启生效”，无在途回合被立即重启时按已重启提示，失败显示“配置已保存，但安排重启失败”并可重试；关闭弹窗不调用重启接口。agent 带 `restartPending=true` 时配置页运行状态与团队列表显示“等待空下来后重启”（手动停止/重启会清除 pending）。
 - **混用版本边界**：旧 Node 忽略这些附加字段；**新 Hub + 旧 Node** 会丢失身份字段，子进程回退宿主/全局 git 身份（旧 Hub + 新 Node 无字段，同样回退宿主身份）。
 
 ## macOS 上 agent 的 git 认证（GitHub.com HTTPS）
@@ -128,7 +128,7 @@ AG_RUN_REAL_DRIVER_INTEGRATION=1 go test ./internal/runtime/ -run 'TestRealDrive
 - 重置只作用于 GitHub.com HTTPS：**不设置、不修改 `GIT_CONFIG_NOSYSTEM`**，也不修改系统/全局 gitconfig；其他 host 的凭据助手（系统/全局/本地配置）保持原样，SSH remote 认证不受影响。无 token、或非 macOS 时不注入（行为不变）。
 - 范围仅 **GitHub.com HTTPS**；GitHub Enterprise（GHE）、其他非 GitHub host、GitHub plain HTTP 与 SSH 不在本修复范围，保留原行为（其他 host 若系统配置了 osxkeychain 仍可能使用它）。`GIT_TERMINAL_PROMPT=0` 对所有子进程 git 命令生效。
 
-## 权限模式（permissionMode，2026-12-18）
+## 权限模式（permissionMode）
 
 - **角色默认（产品决策）**：所有角色（CoS、Leader、Niuma）在 runtime 启动时默认 `danger-full-access`——他们需要直接使用 shell、git 与测试，不依赖用户手动配置。`permissionMode` 可显式配置为 `workspace-write` / `danger-full-access` / `read-only`；显式配置的 `workspace-write` 与 `read-only` 始终保持受限，不得因缺省或降级被提升为全权。
 - **Claude Code**：`danger-full-access` → `--permission-mode bypassPermissions` 加 `--allow-dangerously-skip-permissions`（新版 Claude Code 要求二者同时传入）；`workspace-write` → `acceptEdits`，`read-only` → `plan`，后两者均不传 `--allow-dangerously-skip-permissions`；缺省/`default`/未知值按 runtime 默认映射为 `bypassPermissions`。
@@ -136,15 +136,15 @@ AG_RUN_REAL_DRIVER_INTEGRATION=1 go test ./internal/runtime/ -run 'TestRealDrive
 - **风险取舍**：在 Claude 上 `danger-full-access` 是 CLI 级权限 bypass，在 Codex 上是无沙箱的主机访问（可读写主机文件、执行 shell）；这是为让所有 agent 完成真实工作而**有意接受的主机级 bypass 风险**（见 [SECURITY.md](../SECURITY.md)）。OpenCode 的 `danger-full-access` 仍由 session ruleset 拒绝敏感读取（见下）；显式降级为 `workspace-write`/`read-only` 的 agent 不得被提升到该模式。
 - **证据边界**：上述 Claude 映射由 fake Claude CLI 的 argv dump 断言（`TestClaudePermissionModeArgs`），Codex 由 fake `thread/start` 参数断言（`TestCodexSandboxMapping`、`TestCodexSandboxFollowsPermissionMode`），角色默认由 `TestPermissionModeDefaults` 固定；均为 fake/参数级证据，未在真实 Claude/Codex CLI 上真机验收。
 
-## OpenCode 现状（M10 常驻整改完成）
+## OpenCode 现状
 
-- OpenCode 是第 5 个 runtime，M8 以 one-shot `opencode run` 接入；2026-12-17 M10 已完成常驻整改（commit `c8fbab9`）：per-agent 常驻 `opencode serve --stdio --port 0 --hostname 127.0.0.1` 的 v2 HTTP+SSE driver，**`opencode run` one-shot 路径已删除、不保留 fallback**。
-- 真实 2-turn smoke 通过（OpenCode v2.6.0）：同一常驻 server / 同一 session `ses_d7c27cd40ffe5u13F0qdWGsfBw` 跨两轮与 stop→start 复用；`whoami` / `room_say` MCP 工具 ok、system prompt / instructions marker 生效；单常驻 server 进程、stop 后无残留、无 `opencode run` 进程；turn1 12574ms / turn2 7778ms。证据与收口判定见 [history.md](history.md)（历史 M10 记录）。
+- OpenCode 是第 5 个 runtime，早期以 one-shot `opencode run` 接入，现已改为常驻 driver：per-agent 常驻 `opencode serve --stdio --port 0 --hostname 127.0.0.1` 的 v2 HTTP+SSE driver，**`opencode run` one-shot 路径已删除、不保留 fallback**。
+- 真实 2-turn smoke 通过（OpenCode v2.6.0）：同一常驻 server / 同一 session `ses_d7c27cd40ffe5u13F0qdWGsfBw` 跨两轮与 stop→start 复用；`whoami` / `room_say` MCP 工具 ok、system prompt / instructions marker 生效；单常驻 server 进程、stop 后无残留、无 `opencode run` 进程；turn1 12574ms / turn2 7778ms。
 - 权限：不再使用 `--auto`；每个 session 下发显式 permission ruleset，`permission.asked` 由 driver 自动应答——默认 `danger-full-access`（空/缺省值也归入此模式）允许平台 MCP 与 shell/读写，敏感读取（hub.log / hub-data / 凭据等）仍由 ruleset 拒绝；显式 `workspace-write` 允许平台 MCP 与 workspace 内读写、拒绝敏感读取与 workspace 外读/写，并**拒绝 bash/shell**（OpenCode v2 bash 无 OS sandbox）；`read-only` 拒绝变更操作。**Node 本地工具 tmp 读取**：OpenCode v2.6.0 规则匹配是字面路径、最后匹配生效（workspace 内文件由 `FileAccess.resolve` 转成相对 resource，如 `.agent-groups/tmp/<run>/output.txt`）。因此本 agent 自己 `<cwd>/.agent-groups/tmp/**` 的读取规则是 **`ask`（不是 allow）**：强制进入 driver 的 `permissionDecision`，先解析 symlink/真实路径，只有仍落在该 agent 自己的 tmp 根内才放行；symlink 逃逸、tmp 根被 symlink 替换或目标缺失一律 reject（**含 `danger-full-access`**）。其他 `.agent-groups`（绝对路径与相对路径）在规则层 `deny`（修复相对 `.agent-groups` 落入基线 allow 的问题）；tmp 内写入/编辑在 `workspace-write` 下仍拒绝。说明：OpenCode 规则层不跟随 symlink，其他普通 workspace 路径的既有 symlink 行为不在本改动范围。
-- turn 超时（M14，2026-12-18）：OpenCode 基于活跃 turn 所属 session 的**进展事件重置的空闲计时**（text delta、tool input/called/success/failed、usage.updated、execution.started、permission.asked）；其他 session、超时/取消后的迟到事件与未知事件不续命（取消/超时后启动的下一轮须先收到自己的 `execution.started` 才接受进展重置）。OpenCode 默认空闲预算 **10 分钟**，显式配置上限 **30 分钟**；Claude/Codex/Pi 默认**不设整回合 wall-clock 硬上限**（`TurnTimeoutMs=0` 时无回合计时器），显式 opt-in 超时对所有 runtime 统一钳制在 30s–30m（manager 对 OpenCode 也保证 ≥30s；显式 >175s 的覆盖不再被截断）。真正静默/显式超时 → interrupt → `TURN_TIMEOUT`（`code`/`message`/`retryable` 形状不变，可恢复）；可重试 `TURN_TIMEOUT` 由 supervisor 分类为可恢复 `stalled`（保留 `lastError`/kind=timeout），下一轮 `turn.finished`/`idle` 后沿用原 session 继续；若分类为终态 `error`，`lastError` 在 agent 保持 `error`（如 `turn.finished` 映射 idle 被拒绝）时保留，只有成功转换到 running/idle 才清除。
+- turn 超时：OpenCode 基于活跃 turn 所属 session 的**进展事件重置的空闲计时**（text delta、tool input/called/success/failed、usage.updated、execution.started、permission.asked）；其他 session、超时/取消后的迟到事件与未知事件不续命（取消/超时后启动的下一轮须先收到自己的 `execution.started` 才接受进展重置）。OpenCode 默认空闲预算 **10 分钟**，显式配置上限 **30 分钟**；Claude/Codex/Pi 默认**不设整回合 wall-clock 硬上限**（`TurnTimeoutMs=0` 时无回合计时器），显式 opt-in 超时对所有 runtime 统一钳制在 30s–30m（manager 对 OpenCode 也保证 ≥30s；显式 >175s 的覆盖不再被截断）。真正静默/显式超时 → interrupt → `TURN_TIMEOUT`（`code`/`message`/`retryable` 形状不变，可恢复）；可重试 `TURN_TIMEOUT` 由 supervisor 分类为可恢复 `stalled`（保留 `lastError`/kind=timeout），下一轮 `turn.finished`/`idle` 后沿用原 session 继续；若分类为终态 `error`，`lastError` 在 agent 保持 `error`（如 `turn.finished` 映射 idle 被拒绝）时保留，只有成功转换到 running/idle 才清除。
 - **异步 prompt / 取消 / 超时 / 幂等（RT-13）**：`POST /api/session/{id}/prompt`（新 turn 与 steer）在独立 goroutine 执行并经 `promptResults` 回投事件循环，prompt 在途时事件循环仍处理 SSE/cancel/timeout/stop；prompt 请求 ctx 派生自 adapter 生命周期 ctx（stop/Close 或取消单次请求都会中止 HTTP），超时 `defaultPromptTimeout = 10s`，低于上游 Manager `RequestTimeout` 与 Node `nodeDeliverAckTimeout` 20s，慢/挂起 prompt 先得到确定的 `SPAWN_FAILED`/`PROMPT_FAILED`/`STEER_FAILED` 而不是让上游 `DELIVER_TIMEOUT`。取消在途的新 turn prompt 立即返回 `cancel_result(cancelled=true)` 与 `send_result(CANCELLED)`，迟到结果按 generation 丢弃，不会开启或覆盖新 turn；turn 结束/取消/超时时在途 steer 一律取消并回 `STEER_FAILED`，不会落到后续 turn；prompt 在途期间该 session 的 SSE 事件先有界缓存（2048 条），接受后回放、失败丢弃；stop/Close 取消并等待所有后台 HTTP goroutine（prompt/permission/interrupt）退出不泄漏。**prompt 幂等键**：使用 OpenCode v2 `session.prompt` 的 `id` 字段（同 id 重复提交返回原 item、不新增第二条消息/turn；跨 session 复用返回 409）；driver 协议 send 帧新增加法字段 `idempotencyKey`（supervisor 填 `SendWithRequestID` 的 delivery requestId），OpenCode adapter 以 `msg_ag_<sha256(sessionID + idempotencyKey||requestId)[:16]>` 作为 prompt `id`，同一 delivery 的重试（含 adapter 重启）复用同一 id，不同 delivery/会话得到不同 id。已知边界：若首次 prompt 已被 OpenCode 接受但 ack 在预算内未返回，adapter 报失败并由上层重试；重试按同一 id 去重不会重复 turn，但首次执行的迟到或已结束 SSE 事件可能已错过，重试建立的本地 turn 可能只能等空闲超时或取消收尾。
-- 已知边界：真实 Mac 的 mid-turn steer/cancel 已真机验收（2026-12-28，见「真实 runtime 矩阵验证」；早期取消窗口见该节时序说明）；`permission.asked→reply→ReadTool` 端到端与 own-tmp 读取/symlink 拒绝尚未做真机验收（fake server 单测 + 真实 v2.6.0 规则层 permission 测试覆盖）；SSE 断线重连不重放已错过事件；空 model 默认免费 `opencode/deepseek-v4.1-flash-free`；OpenCode v2 的 `GET /api/config` 会回显 env 明文，因此本地 API URL / password 只在 driver 内使用、不对外泄露。
-- 接入历史（M8 one-shot 接入与当时限制）与常驻 spike 已移出工作树，见 [history.md](history.md)（历史 M8/M10 记录）；当前实现以本节为准。
+- 已知边界：真实 Mac 的 mid-turn steer/cancel 已真机验收（见「真实 runtime 矩阵验证」；早期取消窗口见该节时序说明）；`permission.asked→reply→ReadTool` 端到端与 own-tmp 读取/symlink 拒绝尚未做真机验收（fake server 单测 + 真实 v2.6.0 规则层 permission 测试覆盖）；SSE 断线重连不重放已错过事件；空 model 默认免费 `opencode/deepseek-v4.1-flash-free`；OpenCode v2 的 `GET /api/config` 会回显 env 明文，因此本地 API URL / password 只在 driver 内使用、不对外泄露。
+- 当前实现以本节为准。
 
 ## Token 用量：Pi 与 DSH（RT-03）
 
@@ -157,18 +157,18 @@ AG_RUN_REAL_DRIVER_INTEGRATION=1 go test ./internal/runtime/ -run 'TestRealDrive
 
 - [runtime-integration-standard.md](runtime-integration-standard.md)（10 条准入标准、当前状态表、教训）
 
-## H3 工作状态（`agent.working`，2026-12-19）
+## H3 工作状态（`agent.working`）
 
-issue `req_20261217T140447_29e2b3b9`：Leader / niuma 开始干活时，其**当前 site 房间**立即显示临时的“干活中…”指示；不写入 `messages`/DB、不新建房间、不生成假聊天消息，不做逐 token 流式输出。提示层的“先回复/ack”规则由对应改动负责；本层只提供 Hub 自动状态 + 可见指示。
+Leader / niuma 开始干活时，其**当前 site 房间**立即显示临时的“干活中…”指示；不写入 `messages`/DB、不新建房间、不生成假聊天消息，不做逐 token 流式输出。提示层的“先回复/ack”规则由对应改动负责；本层只提供 Hub 自动状态 + 可见指示。
 
 ### 后端语义
 
 - **开始**：runtime 归一化事件 `turn.started`（或 `status: running|active`）到达 Hub 后，发布 SSE `agent.working`，`roomId` 取该 agent 的当前 site（`resolveSiteRoomID`）。同一 `(agentId, roomId)` 的重复 start/status 去重，不重复发事件。
 - **清理**：`turn.finished`、非 running 的 `status`（`idle`/`error`/`stalled`/`offline`/`disconnected`/`restarting`/`ready` 等）、`fatal`、`ready`、`stop`/`archive`/`delete`、节点 WebSocket 断连（`UnregisterNodeConnection` 仅清 live 状态，DB 状态仍由既有 node hello/reconcile 负责）。清理事件仍带原 `agentId`/`roomId`/`since`，`working:false`。
-- **只对 boss 可见房间发布**：`BossEventVisible` 对 `agent.working` 沿用消息的 `RoomVisibleToBoss` 规则（3-T6 起 `office` 团队房间对 boss 可见，office 内 agent 的 working 同样发布到 boss SSE 并进入 `GET /agents` 投影）；未知/不可见房间不发布。
+- **只对 boss 可见房间发布**：`BossEventVisible` 对 `agent.working` 沿用消息的 `RoomVisibleToBoss` 规则（`office` 团队房间对 boss 可见，office 内 agent 的 working 同样发布到 boss SSE 并进入 `GET /agents` 投影）；未知/不可见房间不发布。
 - **当前 site 变更**：回合进行中 agent 移动 site（`room_enter` / 被召回等）时发布一条 `working:true` + 新 `roomId`（`reason:"site.changed"`，保留 `since`），旧房间不残留；移到不可见房间或不再 running 时发 `working:false`。office 不再是例外：移入/移出 office 按可见房间正常发布迁移事件。
 - **终态/迟到事件与站点竞态**：`agentWorkingStarted` 在 `workingMu` 内重读持久行，只有 `status=running` 才可开始/移动指示；`stop`/`archive`/`delete`/`error` 之后的迟到 `turn.started` / `status:running` 一律拒绝并清理 stale（不产生 `agent.working`），`applyWorkingSiteChanges` 也走同一校验，不会因旧 tracked 状态跳过检查而重启终态 agent 的指示。`turn.finished`/stop/archive/delete 的清理路径保持不变。
-- **中途回执不隐藏（active-turn 语义，2026-12-19 确认）**：回合内 Agent 的 `room_say`（先回执/ack）不清除指示；回合结束（通常紧接最终回复）、出错、stop/archive/delete、断连才清。因此“先回复再长干活”（prompt-v8 ack-first）期间仍显示“干活中…”，回执本身不会让指示消失；不做 token 级流式。
+- **中途回执不隐藏（active-turn 语义）**：回合内 Agent 的 `room_say`（先回执/ack）不清除指示；回合结束（通常紧接最终回复）、出错、stop/archive/delete、断连才清。因此“先回复再长干活”（prompt-v8 ack-first）期间仍显示“干活中…”，回执本身不会让指示消失；不做 token 级流式。
 - **只读投影（重载/API）**：`GET /api/v1/agents`、`GET /api/v1/agents/{id}`（以及 `/api/v1/cos` 的 `agent`）带 `working: true`、`workingRoomId`、`workingSince`；只在 live boss-visible 回合出现（无新表/列/迁移）。前端重载与 SSE 重连时从该投影 + `currentRoomId` 恢复：**当前 site（`currentRoomId`）优先于 `workingRoomId`**（后者仅在快照缺当前 site 时作回退，避免 site 变更瞬态把指示放回旧房间）；**不**根据持久 `status=running` 推断——清理/断连/终态后即使旧状态行仍为 running，也不会复活旧指示；真实运行中的 live 回合会恢复，已清空/终态/无 live 回合不显示。
 - **Hub 重启的边界**：Hub 重启会清空其内存 working 状态与 SSE 指示（本机 local node 随 Hub 停止，通常已无 live 回合）；**远端执行节点上仍在跑的活动回合**不会在重启后自动重建指示，直到该节点重新连接并有后续 runtime 事件（如新的 `turn.started` / `status:running`）到达；既有启动 reconcile / node hello 仍负责 DB 状态，不新增 working 持久化。
 - **不影响**既有 `agent.status`、`message.created`、`site.changed`、投递/游标/消息表逻辑。

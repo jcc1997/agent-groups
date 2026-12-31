@@ -55,32 +55,14 @@ func readRepoFileForPromptTest(t *testing.T, rel string) string {
 	return string(raw)
 }
 
-// assertRepoPlaybookIsPointerPage pins that docs/project/playbook.md is only a
-// short pointer page: the Hub project Playbook is the single authoritative
-// source (see docs/information-architecture.md §3), so the repo page must not
-// carry the full Playbook body again.
-func assertRepoPlaybookIsPointerPage(t *testing.T, playbook string) {
-	t.Helper()
-	for _, want := range []string{"Hub 项目 Playbook", "唯一权威源"} {
-		if !strings.Contains(playbook, want) {
-			t.Fatalf("docs/project/playbook.md pointer page missing %q", want)
-		}
-	}
-	for _, heading := range []string{"## Track\n", "## Frame\n", "## Brief\n", "## Handback\n", "## Rollup\n", "## Proposal\n"} {
-		if strings.Contains(playbook, heading) {
-			t.Fatalf("docs/project/playbook.md must be a pointer page, but still carries Playbook body heading %q", strings.TrimSpace(heading))
-		}
-	}
-}
-
-// TestPromptV10RollupConsistentAcrossCommonGlossaryPlaybook pins that the
-// fixed CommonPrompt and docs/glossary.md agree on the Rollup vocabulary:
+// TestPromptV10RollupConsistentAcrossCommonGlossary pins that the fixed
+// CommonPrompt and docs/glossary.md agree on the Rollup vocabulary:
 // default Rollup = task-by-task status; an acceptance Rollup for a frozen
 // snapshot is a separate artifact. The old conclusion/options-first wording
-// must stay gone. docs/project/playbook.md is now only a pointer to the Hub
-// project Playbook (the single authoritative source), so it is asserted to be
-// a pointer page instead of carrying the Rollup anchors itself.
-func TestPromptV10RollupConsistentAcrossCommonGlossaryPlaybook(t *testing.T) {
+// must stay gone. (The repo no longer carries a project Playbook page; the Hub
+// project Playbook is the single authoritative source per
+// docs/information-architecture.md.)
+func TestPromptV10RollupConsistentAcrossCommonGlossary(t *testing.T) {
 	common := CommonPrompt()
 	if !strings.Contains(common, "task-by-task status") || !strings.Contains(common, "acceptance Rollup") {
 		t.Fatalf("CommonPrompt must name task-by-task status and the separate acceptance Rollup")
@@ -101,30 +83,14 @@ func TestPromptV10RollupConsistentAcrossCommonGlossaryPlaybook(t *testing.T) {
 	if !strings.Contains(glossary, "默认是任务逐项状态") {
 		t.Fatalf("glossary does not define the task-by-task default Rollup")
 	}
-
-	playbook := readRepoFileForPromptTest(t, "docs/project/playbook.md")
-	assertRepoPlaybookIsPointerPage(t, playbook)
-	if strings.Contains(playbook, "结论式汇报") {
-		t.Fatalf("docs/project/playbook.md pointer page still carries the old conclusion-style Rollup wording")
-	}
 }
 
-// TestRepoPlaybookSixSectionsAndRepoPractices pins that docs/project/playbook.md
-// is a short pointer page to the Hub project Playbook (single authoritative
-// source), and that the repository's actual practices still live on repository
-// authoritative pages (AGENTS.md, docs/README.md, docs/engineering/*,
-// docs/information-architecture.md). The six-section Playbook body and the
-// Handback/Rollup wording now live in the Hub project Playbook, not here.
-func TestRepoPlaybookSixSectionsAndRepoPractices(t *testing.T) {
-	playbook := readRepoFileForPromptTest(t, "docs/project/playbook.md")
-	assertRepoPlaybookIsPointerPage(t, playbook)
-	if !strings.Contains(playbook, "information-architecture.md") {
-		t.Fatalf("docs/project/playbook.md pointer page should point to docs/information-architecture.md")
-	}
-	if strings.Contains(playbook, "列出项目的工作轨道") || strings.Contains(playbook, "接任务时如何框定") {
-		t.Fatalf("docs/project/playbook.md still has generic starter placeholder text")
-	}
-
+// TestRepoPracticesAnchoredInRepoDocs pins that the repository's actual
+// practices still live on repository authoritative pages (AGENTS.md,
+// docs/README.md, docs/engineering/*, docs/information-architecture.md). The
+// project Playbook body lives in the Hub project Playbook (single authoritative
+// source), not in the repo.
+func TestRepoPracticesAnchoredInRepoDocs(t *testing.T) {
 	var repoDocs strings.Builder
 	for _, rel := range []string{
 		"AGENTS.md",
