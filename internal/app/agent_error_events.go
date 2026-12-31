@@ -379,7 +379,22 @@ func (a *App) addAgentErrorRecoveryContext(ctx context.Context, agent shared.Age
 //   - niuma error -> its leader + CoS;
 //   - leader error -> CoS only;
 //   - CoS error -> none (its page reads the agent view/SSE directly).
+//
+// #97 W2: upstream_unavailable episodes go through the cross-agent incident
+// path instead: one aggregated upstream incident notice per recipient (window
+// rate-limited), or a briefly held per-agent notice while the episode is
+// still a lone failure.
 func (a *App) sendAgentErrorNotices(ctx context.Context, agent shared.Agent, ev shared.AgentErrorEvent) {
+	if ev.Kind == "upstream_unavailable" {
+		a.handleUpstreamIncidentNotice(ctx, agent, ev)
+		return
+	}
+	a.sendAgentErrorPerEpisodeNotices(ctx, agent, ev)
+}
+
+// sendAgentErrorPerEpisodeNotices is the per-agent agent.error notice fan-out
+// shared by every kind (and by the deferred upstream flush).
+func (a *App) sendAgentErrorPerEpisodeNotices(ctx context.Context, agent shared.Agent, ev shared.AgentErrorEvent) {
 	recipients := make([]string, 0, 2)
 	switch agent.Role {
 	case shared.RoleNiuma:
