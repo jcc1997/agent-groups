@@ -100,7 +100,7 @@ func registerWorkTools() {
 			"branch":{"type":"string"},
 			"description":{"type":"string","description":"兼容旧字段"}
 		},"required":["issueId","title"],"additionalProperties":false}`, toolTaskCreate)
-	registerTool("task_read", "读取任务详情（任意角色可读）：顶层保持任务字段（含 brief、completionCriteria、dependsOnIds），并附带 project、playbookInfo（Playbook 元信息：projectId/available/bytes/lines/included 与读取提示）与所属 issue 摘要。默认不内联 Playbook（playbook 为空串），整篇用 playbook_read 读取；显式传 includePlaybook=true 时在 playbook 字段返回完整 Playbook（空回退起步稿）。", `{
+	registerTool("task_read", "读取任务详情（任意角色可读）：顶层保持任务字段（含 brief、completionCriteria、dependsOnIds 与派工锚点 threadRootId/dispatchMessageId/dispatchRoomId），并附带 project、playbookInfo（Playbook 元信息：projectId/available/bytes/lines/included 与读取提示）与所属 issue 摘要。有锚点时 handbackReplyHint = \"room_say reply_to=<threadRootId>\"，anchorNote 标明这是本 task 的回复入口；无锚点旧 task 的锚点字段与 handbackReplyHint 为空、anchorNote 写明「无派工锚点」且不阻塞（照常可读、照常交 Handback 请求卡）。默认不内联 Playbook（playbook 为空串），整篇用 playbook_read 读取；显式传 includePlaybook=true 时在 playbook 字段返回完整 Playbook（空回退起步稿）。", `{
 		"type":"object","properties":{
 			"taskId":{"type":"string"},
 			"includePlaybook":{"type":"boolean","description":"可选，默认 false：true 时在 playbook 字段内联完整 Playbook（空回退起步稿）；默认只返回 playbookInfo，整篇用 playbook_read 读取"}
@@ -118,7 +118,7 @@ func registerWorkTools() {
 			"branch":{"type":"string"},
 			"mrUrl":{"type":"string"}
 		},"required":["taskId"],"additionalProperties":false}`, toolTaskUpdate)
-	registerTool("task_list", "列出某个 issue 下的任务（任意角色可读；含 number、completionCriteria、brief、dependsOnIds）。", `{
+	registerTool("task_list", "列出某个 issue 下的任务（任意角色可读；含 number、completionCriteria、brief、dependsOnIds、派工锚点 threadRootId/dispatchMessageId/dispatchRoomId 与 handbackReplyHint）。有锚点时 handbackReplyHint = \"room_say reply_to=<threadRootId>\"；无锚点旧 task 这些字段为空（不阻塞，照常可读可交 Handback）。", `{
 		"type":"object","properties":{"issueId":{"type":"string"}},"required":["issueId"],"additionalProperties":false}`, toolTaskList)
 	registerTool("task_assign", "把任务指派给可运行的 niuma（只能 CoS 或负责该 issue 的 Leader；leader 仅自己的 niuma，cos 可指派任意 niuma）或自己/置空；目标 owner 必须是自己或 Niuma（不能指派给 runnable 的 Leader/CoS），且必须可运行（starting/idle/running/stalled），stopped/error/archived/created/missing 显式拒绝并写 task.assign.rejected 审计（不自动启动/改派）；成功指派到可运行目标时任务自动置 in_progress（task.assign 审计记录 fromStatus/toStatus），置空时 in_progress 回 backlog。D3 §2.1 任务组。", `{
 		"type":"object","properties":{

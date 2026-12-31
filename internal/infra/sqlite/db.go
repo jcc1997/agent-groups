@@ -135,7 +135,8 @@ const BaseVersion = 100
 
 // migrations is append-only for versions after BaseVersion: never edit or
 // remove a released entry. v101 is the knowledge-doc-images migration (#60);
-// v102 is the platform-skill override marker (#58).
+// v102 is the platform-skill override marker (#58); v103 is the task dispatch
+// anchors migration (#85).
 var migrations = []migration{
 	{
 		version: 101,
@@ -154,6 +155,13 @@ CREATE INDEX idx_knowledge_doc_images_image ON knowledge_doc_images(image_id);
 `,
 	},
 	{version: 102, name: "skills platform override marker", sql: "ALTER TABLE skills ADD COLUMN platform_overridden INTEGER NOT NULL DEFAULT 0;"},
+	{
+		version: 103,
+		name:    "task dispatch anchors",
+		sql: `ALTER TABLE tasks ADD COLUMN thread_root_id TEXT;
+ALTER TABLE tasks ADD COLUMN dispatch_message_id TEXT;
+ALTER TABLE tasks ADD COLUMN dispatch_room_id TEXT;`,
+	},
 }
 
 func latestVersion(migs []migration) int {

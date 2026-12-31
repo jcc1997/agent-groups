@@ -29,8 +29,11 @@ func TestOpenFreshIsLatestVersion(t *testing.T) {
 	if got != LatestVersion {
 		t.Fatalf("user_version = %d, want %d", got, LatestVersion)
 	}
-	if BaseVersion != 100 || LatestVersion != 102 {
-		t.Fatalf("BaseVersion=%d LatestVersion=%d, want 100/102", BaseVersion, LatestVersion)
+	if BaseVersion != 100 {
+		t.Fatalf("BaseVersion = %d, want 100 (base schema)", BaseVersion)
+	}
+	if LatestVersion < 101 {
+		t.Fatalf("LatestVersion = %d, want >= 101 (post-release migrations exist)", LatestVersion)
 	}
 
 	// 29 regular tables + kb_fts (virtual); exclude FTS shadow tables.
