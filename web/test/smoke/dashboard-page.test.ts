@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   getDashboardLeaders: vi.fn(),
   getDashboardSeries: vi.fn(),
   getDashboardPending: vi.fn(),
+  fetchLeadTime: vi.fn(),
 }))
 
 vi.mock('../../src/api/dashboard', async (importOriginal) => {
@@ -19,6 +20,7 @@ vi.mock('../../src/api/dashboard', async (importOriginal) => {
     getDashboardLeaders: mocks.getDashboardLeaders,
     getDashboardSeries: mocks.getDashboardSeries,
     getDashboardPending: mocks.getDashboardPending,
+    fetchLeadTime: mocks.fetchLeadTime,
   }
 })
 
@@ -114,6 +116,53 @@ const PENDING = [
   },
 ]
 
+const LEAD_TIME = {
+  range: '30d' as const,
+  bucket: 'day',
+  from: '2026-12-01T12:00:00Z',
+  to: '2026-12-31T12:00:00Z',
+  generatedAt: '2026-12-31T12:00:00Z',
+  leadTime: {
+    count: 4,
+    p50Seconds: 3600,
+    p90Seconds: 7200,
+    meanSeconds: 4200,
+    maxSeconds: 7200,
+    buckets: [
+      { at: '2026-12-30T00:00:00Z', count: 2, p50Seconds: 1800, p90Seconds: 3600, meanSeconds: 2000 },
+      { at: '2026-12-31T00:00:00Z', count: 2, p50Seconds: 5400, p90Seconds: 7200, meanSeconds: 6400 },
+    ],
+  },
+  stages: {
+    queue: { count: 3, p50Seconds: 600, p90Seconds: 1200, meanSeconds: 900, missing: 1 },
+    deliver: { count: 3, p50Seconds: 3000, p90Seconds: 6000, meanSeconds: 4500, missing: 1 },
+  },
+  approvals: {
+    handback: { count: 2, p50Seconds: 120, p90Seconds: 240, meanSeconds: 180 },
+    finalRollup: { count: 1, p50Seconds: 300, p90Seconds: 300, meanSeconds: 300 },
+    proposal: { count: 0, p50Seconds: null, p90Seconds: null, meanSeconds: null },
+    pendingTop: [
+      {
+        kind: 'handback',
+        requestMessageId: 'm-hb',
+        roomId: 'r1',
+        issueId: 'i1',
+        issueNumber: 7,
+        issueTitle: '等待项',
+        taskId: 't1',
+        createdAt: '2026-12-30T00:00:00Z',
+        waitSeconds: 129600,
+      },
+    ],
+  },
+  taskCycle: { count: 2, p50Seconds: 1800, p90Seconds: 3600, meanSeconds: 2700, missing: 1 },
+  slowest: [
+    { kind: 'taskCycle', issueId: 'i1', issueNumber: 7, issueTitle: '等待项', taskId: 't1', seconds: 7200, at: '2026-12-30T00:00:00Z' },
+    { kind: 'approval', approvalKind: 'final_rollup', issueId: 'i1', issueNumber: 7, issueTitle: '等待项', seconds: 4800, at: '2026-12-29T00:00:00Z' },
+  ],
+  basis: { issuesTotal: 5, acceptedWithClosedAt: 4, missingStages: 2, requestsDecided: 3, tasksTotal: 4, tasksWithDoneAt: 2, notes: ['note'] },
+}
+
 function mountPage(onNavigate = vi.fn()) {
   return mount(DashboardPage, {
     props: { route: { name: 'dashboard' }, onNavigate },
@@ -136,6 +185,7 @@ beforeEach(() => {
   mocks.getDashboardLeaders.mockResolvedValue(LEADERS)
   mocks.getDashboardSeries.mockResolvedValue(SERIES)
   mocks.getDashboardPending.mockResolvedValue({ items: PENDING, total: PENDING.length })
+  mocks.fetchLeadTime.mockResolvedValue(LEAD_TIME)
 })
 
 describe('DashboardPage', () => {
@@ -687,5 +737,111 @@ describe('DashboardPage UI language polish (#112 T112-5)', () => {
 
     const tokens = readFileSync(resolve(process.cwd(), 'src/styles/tokens.css'), 'utf8')
     expect(tokens).toMatch(/--line-height-1-1:\s*1\.1;/)
+  })
+})
+
+describe('DashboardPage lead time summary (#128 T3)', () => {
+  it('renders p50/p90/mean, stages, trend, approval breakdown, pendingTop and slowest', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expect(mocks.fetchLeadTime).toHaveBeenCalledWith({ projectId: undefined, range: '30d' })
+    expect(wrapper.get('[data-testid="dash-leadtime-p50"]').text()).toContain('1 小时')
+    expect(wrapper.get('[data-testid="dash-leadtime-p50"]').text()).toContain('样本 4')
+    expect(wrapper.get('[data-testid="dash-leadtime-p90"]').text()).toContain('2 小时')
+    expect(wrapper.get('[data-testid="dash-leadtime-mean"]').text()).toContain('1 小时 10 分')
+    expect(wrapper.get('[data-testid="dash-leadtime-queue"]').text()).toContain('P50 10 分钟')
+    expect(wrapper.get('[data-testid="dash-leadtime-queue"]').text()).toContain('1 条缺审计')
+    expect(wrapper.get('[data-testid="dash-leadtime-deliver"]').text()).toContain('P50 50 分钟')
+    expect(wrapper.get('[data-testid="dash-leadtime-task-cycle"]').text()).toContain('1 条缺 done_at')
+
+    // Trend chart renders the buckets (not the empty state).
+    expect(wrapper.find('[data-testid="dash-leadtime-trend"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="dash-leadtime-trend-empty"]').exists()).toBe(false)
+
+    // Approval breakdown: handback / final_rollup / proposal with counts.
+    expect(wrapper.get('[data-testid="dash-leadtime-approval-handback"]').text()).toContain('P50 2 分钟')
+    expect(wrapper.get('[data-testid="dash-leadtime-approval-handback"]').text()).toContain('n=2')
+    expect(wrapper.get('[data-testid="dash-leadtime-approval-final_rollup"]').text()).toContain('P50 5 分钟')
+    expect(wrapper.get('[data-testid="dash-leadtime-approval-proposal"]').text()).toContain('n=0')
+
+    // pendingTop + slowest rows.
+    const pendingRows = wrapper.findAll('[data-testid="dash-leadtime-pending-row"]')
+    expect(pendingRows).toHaveLength(1)
+    expect(pendingRows[0]!.text()).toContain('Handback')
+    expect(pendingRows[0]!.text()).toContain('#7 等待项')
+    expect(pendingRows[0]!.text()).toContain('等待 1 天 12 小时')
+
+    const slowRows = wrapper.findAll('[data-testid="dash-leadtime-slowest-row"]')
+    expect(slowRows).toHaveLength(2)
+    expect(slowRows[0]!.text()).toContain('Task 周期')
+    expect(slowRows[0]!.text()).toContain('2 小时')
+    expect(slowRows[1]!.text()).toContain('审批等待 · Final Rollup')
+    expect(slowRows[1]!.text()).toContain('1 小时 20 分')
+
+    expect(wrapper.get('[data-testid="dash-leadtime-basis"]').text()).toContain('accepted 样本 4/5')
+    expect(wrapper.get('[data-testid="dash-leadtime-basis"]').text()).toContain('缺审计 2')
+  })
+
+  it('has its own 7d|30d|all range that only refetches lead time', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+    mocks.getDashboardSeries.mockClear()
+    mocks.fetchLeadTime.mockClear()
+
+    await wrapper.get('[data-testid="dash-leadtime-range-7d"]').trigger('click')
+    await flushPromises()
+    expect(mocks.fetchLeadTime).toHaveBeenLastCalledWith({ projectId: undefined, range: '7d' })
+    expect(mocks.getDashboardSeries).not.toHaveBeenCalled()
+
+    await wrapper.get('[data-testid="dash-leadtime-range-all"]').trigger('click')
+    await flushPromises()
+    expect(mocks.fetchLeadTime).toHaveBeenLastCalledWith({ projectId: undefined, range: 'all' })
+    expect(wrapper.get('[data-testid="dash-leadtime-range-all"]').classes()).toContain('is-active')
+  })
+
+  it('follows the project filter', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+    await wrapper.get('[data-testid="dash-project-select"]').trigger('click')
+    const option = wrapper
+      .findAll('[role="option"]')
+      .find((node) => node.attributes('data-value') === 'proj-1')
+    expect(option).toBeTruthy()
+    await option!.trigger('click')
+    await flushPromises()
+    expect(mocks.fetchLeadTime).toHaveBeenLastCalledWith({ projectId: 'proj-1', range: '30d' })
+  })
+
+  it('shows a muted empty state when the range has no accepted samples', async () => {
+    mocks.fetchLeadTime.mockResolvedValue({
+      ...LEAD_TIME,
+      leadTime: {
+        ...LEAD_TIME.leadTime,
+        count: 0,
+        p50Seconds: null,
+        p90Seconds: null,
+        meanSeconds: null,
+        maxSeconds: null,
+        buckets: [],
+      },
+    })
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(wrapper.get('[data-testid="dash-leadtime-empty"]').text()).toContain('样本 0')
+    expect(wrapper.get('[data-testid="dash-leadtime-p50"]').text()).toContain('—')
+    expect(wrapper.find('[data-testid="dash-leadtime-trend-empty"]').exists()).toBe(true)
+  })
+
+  it('isolates a lead time error to its own section', async () => {
+    mocks.fetchLeadTime.mockRejectedValueOnce(new Error('lead time 500'))
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(wrapper.get('[data-testid="dash-error-leadtime"]').text()).toContain('lead time 500')
+    expect(wrapper.find('[data-testid="dash-leadtime-p50"]').exists()).toBe(false)
+    // Other sections still render.
+    expect(wrapper.get('[data-testid="dash-status-working"]').text()).toContain('2')
+    expect(wrapper.find('[data-testid="dash-chart-issue"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="dash-pending-row"]').exists()).toBe(true)
   })
 })

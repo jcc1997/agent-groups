@@ -4,6 +4,7 @@ import type {
   DashboardPendingTarget,
   DashboardRange,
   DashboardSeriesPoint,
+  LeadTimeBasis,
 } from '../api/dashboard'
 import { formatMeetingTime } from './format'
 import { pendingRequestKindLabel, pendingRequestTarget } from './issueDetail'
@@ -348,4 +349,44 @@ export function maskBeforeDataStart(
 export function taskDoneMissingNote(count: number | undefined): string {
   if (count === undefined || !Number.isFinite(count) || count <= 0) return ''
   return `${count} 个 task 缺完成时间，未计入曲线`
+}
+
+/** Lead time / wait seconds -> compact human duration. null/undefined = '—' (no sample). */
+export function formatLeadSeconds(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds)) return '—'
+  const value = Math.max(0, Math.round(seconds))
+  if (value < 60) return `${value} 秒`
+  const minutes = Math.floor(value / 60)
+  if (minutes < 60) return `${minutes} 分钟`
+  const hours = Math.floor(minutes / 60)
+  const restMinutes = minutes % 60
+  if (hours < 24) return restMinutes ? `${hours} 小时 ${restMinutes} 分` : `${hours} 小时`
+  const days = Math.floor(hours / 24)
+  const restHours = hours % 24
+  return restHours ? `${days} 天 ${restHours} 小时` : `${days} 天`
+}
+
+const LEAD_TIME_SLOW_KIND_LABELS: Record<string, string> = {
+  leadtime: 'Lead time',
+  lead_time: 'Lead time',
+  approval: '审批等待',
+  taskcycle: 'Task 周期',
+  task_cycle: 'Task 周期',
+}
+
+export function leadTimeSlowKindLabel(kind: string | undefined): string {
+  const raw = (kind ?? '').trim()
+  if (!raw) return '等待项'
+  return LEAD_TIME_SLOW_KIND_LABELS[raw.toLowerCase()] ?? raw
+}
+
+/** Small muted coverage line for the lead time basis counts. */
+export function leadTimeBasisNote(basis: LeadTimeBasis): string {
+  const parts = [
+    `accepted 样本 ${basis.acceptedWithClosedAt}/${basis.issuesTotal}`,
+    `已裁决审批 ${basis.requestsDecided}`,
+    `task 周期 ${basis.tasksWithDoneAt}/${basis.tasksTotal}`,
+  ]
+  if (basis.missingStages > 0) parts.push(`缺审计 ${basis.missingStages}`)
+  return parts.join(' · ')
 }

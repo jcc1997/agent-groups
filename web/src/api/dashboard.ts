@@ -496,3 +496,289 @@ export async function getDashboardPending(projectId?: string): Promise<Dashboard
   const data = await api.get<unknown>('/dashboard/pending', { query: projectQuery(projectId) })
   return normalizeDashboardPendingPage(data)
 }
+
+// ---- Lead time aggregate (#128 T3) ----------------------------------------
+
+/** Time ranges supported by the lead time aggregate (no 24h; backend default is 30d). */
+export type LeadTimeRange = '7d' | '30d' | 'all'
+export const LEAD_TIME_RANGES: readonly LeadTimeRange[] = ['7d', '30d', 'all']
+export const DEFAULT_LEAD_TIME_RANGE: LeadTimeRange = '30d'
+
+export interface LeadTimeBucketPoint {
+  at: string
+  count: number
+  p50Seconds: number | null
+  p90Seconds: number | null
+  meanSeconds: number | null
+}
+
+export interface LeadTimeStat {
+  count: number
+  p50Seconds: number | null
+  p90Seconds: number | null
+  meanSeconds: number | null
+  maxSeconds: number | null
+  buckets: LeadTimeBucketPoint[]
+}
+
+export interface LeadTimeStageStat {
+  count: number
+  p50Seconds: number | null
+  p90Seconds: number | null
+  meanSeconds: number | null
+  missing: number
+}
+
+export interface LeadTimeApprovalStat {
+  count: number
+  p50Seconds: number | null
+  p90Seconds: number | null
+  meanSeconds: number | null
+}
+
+export interface LeadTimePendingApproval {
+  kind: string
+  requestMessageId: string
+  roomId: string
+  issueId?: string
+  issueNumber?: number
+  issueTitle?: string
+  taskId?: string
+  createdAt: string
+  waitSeconds: number
+}
+
+export interface LeadTimeSlowItem {
+  kind: string
+  approvalKind?: string
+  issueId?: string
+  issueNumber?: number
+  issueTitle?: string
+  taskId?: string
+  seconds: number
+  at?: string
+}
+
+export interface LeadTimeTaskCycle {
+  count: number
+  p50Seconds: number | null
+  p90Seconds: number | null
+  meanSeconds: number | null
+  missing: number
+}
+
+export interface LeadTimeBasis {
+  issuesTotal: number
+  acceptedWithClosedAt: number
+  missingStages: number
+  requestsDecided: number
+  tasksTotal: number
+  tasksWithDoneAt: number
+  notes: string[]
+}
+
+export interface LeadTimeMetrics {
+  projectId?: string
+  range: LeadTimeRange
+  bucket: string
+  from: string
+  to: string
+  generatedAt: string
+  leadTime: LeadTimeStat
+  stages: { queue: LeadTimeStageStat; deliver: LeadTimeStageStat }
+  approvals: {
+    handback: LeadTimeApprovalStat
+    finalRollup: LeadTimeApprovalStat
+    proposal: LeadTimeApprovalStat
+    pendingTop: LeadTimePendingApproval[]
+  }
+  taskCycle: LeadTimeTaskCycle
+  slowest: LeadTimeSlowItem[]
+  basis: LeadTimeBasis
+}
+
+export interface LeadTimeQuery {
+  projectId?: string
+  range?: LeadTimeRange
+  bucket?: 'day' | 'week'
+  top?: number
+}
+
+export function normalizeLeadTimeRange(value: unknown): LeadTimeRange {
+  const raw = typeof value === 'string' ? value.trim().toLowerCase() : ''
+  if (raw === '7d' || raw === '30d' || raw === 'all') return raw
+  if (raw === '7days' || raw === 'week') return '7d'
+  if (raw === '30days' || raw === 'month') return '30d'
+  if (raw === '全部' || raw === '全部时间') return 'all'
+  return DEFAULT_LEAD_TIME_RANGE
+}
+
+function nullableNumber(source: unknown, ...keys: string[]): number | null {
+  const value = pickNumber(source, ...keys)
+  return value === undefined ? null : value
+}
+
+function normalizeLeadTimeBucketPoint(raw: unknown): LeadTimeBucketPoint | undefined {
+  const record = asRecord(raw)
+  const at = pickString(record, 'at', 'bucket', 'bucketStart', 'bucket_start', 'start', 'time', 't')
+  if (!at) return undefined
+  return {
+    at,
+    count: countOf(record, ['count', 'n']),
+    p50Seconds: nullableNumber(record, 'p50Seconds', 'p50_seconds', 'p50'),
+    p90Seconds: nullableNumber(record, 'p90Seconds', 'p90_seconds', 'p90'),
+    meanSeconds: nullableNumber(record, 'meanSeconds', 'mean_seconds', 'mean'),
+  }
+}
+
+export function normalizeLeadTimeStat(raw: unknown): LeadTimeStat {
+  const record = asRecord(raw)
+  const bucketsRaw = pick(record, 'buckets', 'points', 'items')
+  const buckets = Array.isArray(bucketsRaw)
+    ? bucketsRaw
+        .map(normalizeLeadTimeBucketPoint)
+        .filter((point): point is LeadTimeBucketPoint => Boolean(point))
+    : []
+  buckets.sort((a, b) => a.at.localeCompare(b.at))
+  return {
+    count: countOf(record, ['count', 'n']),
+    p50Seconds: nullableNumber(record, 'p50Seconds', 'p50_seconds', 'p50'),
+    p90Seconds: nullableNumber(record, 'p90Seconds', 'p90_seconds', 'p90'),
+    meanSeconds: nullableNumber(record, 'meanSeconds', 'mean_seconds', 'mean'),
+    maxSeconds: nullableNumber(record, 'maxSeconds', 'max_seconds', 'max'),
+    buckets,
+  }
+}
+
+export function normalizeLeadTimeStageStat(raw: unknown): LeadTimeStageStat {
+  const record = asRecord(raw)
+  return {
+    count: countOf(record, ['count', 'n']),
+    p50Seconds: nullableNumber(record, 'p50Seconds', 'p50_seconds', 'p50'),
+    p90Seconds: nullableNumber(record, 'p90Seconds', 'p90_seconds', 'p90'),
+    meanSeconds: nullableNumber(record, 'meanSeconds', 'mean_seconds', 'mean'),
+    missing: countOf(record, ['missing', 'missingCount', 'missing_count']),
+  }
+}
+
+export function normalizeLeadTimeApprovalStat(raw: unknown): LeadTimeApprovalStat {
+  const record = asRecord(raw)
+  return {
+    count: countOf(record, ['count', 'n']),
+    p50Seconds: nullableNumber(record, 'p50Seconds', 'p50_seconds', 'p50'),
+    p90Seconds: nullableNumber(record, 'p90Seconds', 'p90_seconds', 'p90'),
+    meanSeconds: nullableNumber(record, 'meanSeconds', 'mean_seconds', 'mean'),
+  }
+}
+
+export function normalizeLeadTimePendingApproval(raw: unknown): LeadTimePendingApproval | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const record = raw as Record<string, unknown>
+  const kind = (pickString(record, 'kind', 'requestKind', 'request_kind') ?? '').trim() || 'request'
+  return {
+    kind,
+    requestMessageId:
+      pickString(record, 'requestMessageId', 'request_message_id', 'messageId', 'message_id') ?? '',
+    roomId: pickString(record, 'roomId', 'room_id') ?? '',
+    issueId: pickString(record, 'issueId', 'issue_id'),
+    issueNumber: pickNumber(record, 'issueNumber', 'issue_number'),
+    issueTitle: pickString(record, 'issueTitle', 'issue_title'),
+    taskId: pickString(record, 'taskId', 'task_id'),
+    createdAt: pickString(record, 'createdAt', 'created_at') ?? '',
+    waitSeconds: countOf(record, ['waitSeconds', 'wait_seconds', 'wait']),
+  }
+}
+
+export function normalizeLeadTimeSlowItem(raw: unknown): LeadTimeSlowItem | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
+  const record = raw as Record<string, unknown>
+  const kind = (pickString(record, 'kind', 'type') ?? '').trim()
+  if (!kind) return undefined
+  return {
+    kind,
+    approvalKind: pickString(record, 'approvalKind', 'approval_kind'),
+    issueId: pickString(record, 'issueId', 'issue_id'),
+    issueNumber: pickNumber(record, 'issueNumber', 'issue_number'),
+    issueTitle: pickString(record, 'issueTitle', 'issue_title'),
+    taskId: pickString(record, 'taskId', 'task_id'),
+    seconds: countOf(record, ['seconds', 'durationSeconds', 'duration_seconds']),
+    at: pickString(record, 'at', 'time'),
+  }
+}
+
+export function normalizeLeadTimeBasis(raw: unknown): LeadTimeBasis {
+  const record = asRecord(raw)
+  const notesRaw = pick(record, 'notes')
+  const notes = Array.isArray(notesRaw) ? notesRaw.map((note) => String(note)).filter(Boolean) : []
+  return {
+    issuesTotal: countOf(record, ['issuesTotal', 'issues_total']),
+    acceptedWithClosedAt: countOf(record, ['acceptedWithClosedAt', 'accepted_with_closed_at']),
+    missingStages: countOf(record, ['missingStages', 'missing_stages']),
+    requestsDecided: countOf(record, ['requestsDecided', 'requests_decided']),
+    tasksTotal: countOf(record, ['tasksTotal', 'tasks_total']),
+    tasksWithDoneAt: countOf(record, ['tasksWithDoneAt', 'tasks_with_done_at']),
+    notes,
+  }
+}
+
+export function normalizeLeadTimeMetrics(
+  raw: unknown,
+  fallbackRange: LeadTimeRange = DEFAULT_LEAD_TIME_RANGE,
+): LeadTimeMetrics {
+  const record = asRecord(raw)
+  const stagesRec = asRecord(pick(record, 'stages'))
+  const approvalsRec = asRecord(pick(record, 'approvals'))
+  const pendingRaw = pick(approvalsRec, 'pendingTop', 'pending_top', 'pending')
+  const pendingTop = Array.isArray(pendingRaw)
+    ? pendingRaw
+        .map(normalizeLeadTimePendingApproval)
+        .filter((item): item is LeadTimePendingApproval => Boolean(item))
+    : []
+  const slowestRaw = pick(record, 'slowest', 'slowestItems', 'slowest_items')
+  const slowest = Array.isArray(slowestRaw)
+    ? slowestRaw
+        .map(normalizeLeadTimeSlowItem)
+        .filter((item): item is LeadTimeSlowItem => Boolean(item))
+    : []
+  const taskRec = asRecord(pick(record, 'taskCycle', 'task_cycle'))
+  return {
+    projectId: pickString(record, 'projectId', 'project_id'),
+    range: normalizeLeadTimeRange(pickString(record, 'range') ?? fallbackRange),
+    bucket: (pickString(record, 'bucket', 'granularity') ?? 'day').toLowerCase(),
+    from: pickString(record, 'from', 'fromAt', 'from_at') ?? '',
+    to: pickString(record, 'to', 'toAt', 'to_at') ?? '',
+    generatedAt: pickString(record, 'generatedAt', 'generated_at') ?? '',
+    leadTime: normalizeLeadTimeStat(pick(record, 'leadTime', 'lead_time')),
+    stages: {
+      queue: normalizeLeadTimeStageStat(pick(stagesRec, 'queue')),
+      deliver: normalizeLeadTimeStageStat(pick(stagesRec, 'deliver')),
+    },
+    approvals: {
+      handback: normalizeLeadTimeApprovalStat(pick(approvalsRec, 'handback')),
+      finalRollup: normalizeLeadTimeApprovalStat(pick(approvalsRec, 'finalRollup', 'final_rollup')),
+      proposal: normalizeLeadTimeApprovalStat(pick(approvalsRec, 'proposal')),
+      pendingTop,
+    },
+    taskCycle: {
+      count: countOf(taskRec, ['count', 'n']),
+      p50Seconds: nullableNumber(taskRec, 'p50Seconds', 'p50_seconds', 'p50'),
+      p90Seconds: nullableNumber(taskRec, 'p90Seconds', 'p90_seconds', 'p90'),
+      meanSeconds: nullableNumber(taskRec, 'meanSeconds', 'mean_seconds', 'mean'),
+      missing: countOf(taskRec, ['missing', 'missingCount', 'missing_count']),
+    },
+    slowest,
+    basis: normalizeLeadTimeBasis(pick(record, 'basis')),
+  }
+}
+
+/** GET /api/v1/metrics/lead-time (read-only; backend defaults range=30d, bucket=day, top=5). */
+export async function fetchLeadTime(query: LeadTimeQuery = {}): Promise<LeadTimeMetrics> {
+  const range = query.range ?? DEFAULT_LEAD_TIME_RANGE
+  const params: Record<string, string | number> = { range }
+  const project = (query.projectId ?? '').trim()
+  if (project) params.projectId = project
+  if (query.bucket) params.bucket = query.bucket
+  if (query.top !== undefined) params.top = query.top
+  const data = await api.get<unknown>('/metrics/lead-time', { query: params })
+  return normalizeLeadTimeMetrics(data, range)
+}

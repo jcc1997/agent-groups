@@ -4,6 +4,9 @@ import type { PageProps } from '../../types'
 import {
   DASHBOARD_RANGES,
   DEFAULT_DASHBOARD_RANGE,
+  DEFAULT_LEAD_TIME_RANGE,
+  LEAD_TIME_RANGES,
+  fetchLeadTime,
   getDashboardLeaders,
   getDashboardPending,
   getDashboardSeries,
@@ -14,13 +17,21 @@ import {
   type DashboardRange,
   type DashboardSeries,
   type DashboardSummary,
+  type LeadTimeApprovalStat,
+  type LeadTimeMetrics,
+  type LeadTimePendingApproval,
+  type LeadTimeRange,
+  type LeadTimeSlowItem,
 } from '../../api/dashboard'
 import { errorMessage } from '../../api/client'
 import {
   UPTIME_UNKNOWN_HINT,
   chartRangeLabel,
   dashboardPendingPath,
+  formatLeadSeconds,
   formatTokenTotal,
+  leadTimeBasisNote,
+  leadTimeSlowKindLabel,
   leaderStatusDot,
   leaderStatusLabel,
   leaderUptimeHint,
@@ -43,6 +54,7 @@ import { useEventsStore } from '../../stores/events'
 import { useProjectsStore } from '../../stores/projects'
 import Button from '../ui/Button.vue'
 import DashboardLineChart from './DashboardLineChart.vue'
+import LeadTimeTrendChart from './LeadTimeTrendChart.vue'
 import EmptyState from '../ui/EmptyState.vue'
 import ErrorBanner from '../ui/ErrorBanner.vue'
 import Icon from '../ui/Icon.vue'
@@ -58,11 +70,12 @@ const props = defineProps<PageProps>()
 const projects = useProjectsStore()
 const events = useEventsStore()
 
-type DashboardField = 'summary' | 'leaders' | 'series' | 'pending'
+type DashboardField = 'summary' | 'leaders' | 'series' | 'pending' | 'leadTime'
 type DashboardActivityKind = 'agents' | 'approvals'
 
 const projectId = ref('')
 const range = ref<DashboardRange>(DEFAULT_DASHBOARD_RANGE)
+const leadTimeRange = ref<LeadTimeRange>(DEFAULT_LEAD_TIME_RANGE)
 const summary = ref<DashboardSummary>({ working: 0, idle: 0, error: 0, stalled: 0, byRole: {} })
 const leaders = ref<DashboardLeader[]>([])
 const series = ref<DashboardSeries>({
@@ -72,6 +85,7 @@ const series = ref<DashboardSeries>({
 })
 const pending = ref<DashboardPendingRequest[]>([])
 const pendingTotal = ref(0)
+const leadTime = ref<LeadTimeMetrics | null>(null)
 const loading = ref(false)
 const nowTick = ref(Date.now())
 
@@ -82,6 +96,7 @@ const loaded = reactive<Record<DashboardField, boolean>>({
   leaders: false,
   series: false,
   pending: false,
+  leadTime: false,
 })
 
 // Errors are per field: a field's error clears only when that field loads again.
@@ -90,6 +105,7 @@ const fieldErrors = reactive<Record<DashboardField, string>>({
   leaders: '',
   series: '',
   pending: '',
+  leadTime: '',
 })
 const retry = (): void => {
   void refresh()
@@ -157,6 +173,40 @@ const taskNote = computed(() => taskDoneMissingNote(series.value.taskDoneMissing
 const hasUnknownUptime = computed(() => leaders.value.some(leaderUptimeUnknown))
 const pendingTotalText = computed(() => pendingTotalNote(pending.value.length, pendingTotal.value))
 
+const EMPTY_APPROVAL: LeadTimeApprovalStat = {
+  count: 0,
+  p50Seconds: null,
+  p90Seconds: null,
+  meanSeconds: null,
+}
+const leadTimeApprovals = computed(() => {
+  const approvals = leadTime.value?.approvals
+  return [
+    { key: 'handback', label: 'Handback', stat: approvals?.handback ?? EMPTY_APPROVAL },
+    { key: 'final_rollup', label: 'Final Rollup', stat: approvals?.finalRollup ?? EMPTY_APPROVAL },
+    { key: 'proposal', label: 'Proposal', stat: approvals?.proposal ?? EMPTY_APPROVAL },
+  ]
+})
+const leadTimeBasisText = computed(() => (leadTime.value ? leadTimeBasisNote(leadTime.value.basis) : ''))
+
+function leadTimePendingKey(item: LeadTimePendingApproval): string {
+  return item.requestMessageId || `${item.kind}:${item.issueId ?? item.taskId ?? item.createdAt}`
+}
+
+function leadTimeTarget(issueNumber?: number, issueTitle?: string, taskId?: string): string {
+  const parts: string[] = []
+  if (issueNumber !== undefined || issueTitle) {
+    parts.push(`#${issueNumber ?? '?'}${issueTitle ? ` ${issueTitle}` : ''}`)
+  }
+  if (taskId) parts.push(`task ${taskId}`)
+  return parts.join(' · ') || '—'
+}
+
+function slowItemLabel(item: LeadTimeSlowItem): string {
+  const base = leadTimeSlowKindLabel(item.kind)
+  return item.approvalKind ? `${base} · ${pendingKindLabel(item.approvalKind)}` : base
+}
+
 function leaderResource(leader: DashboardLeader): string {
   const parts = [leader.nodeName, leader.runtime, leader.model].filter(Boolean)
   return parts.length ? parts.join(' · ') : '—'
@@ -202,7 +252,13 @@ function openPending(item: DashboardPendingRequest): void {
  * response only lands if no newer fetch has claimed that field since. So an
  * older slow response can never overwrite newer data, whichever path it came from.
  */
-const fieldSeq: Record<DashboardField, number> = { summary: 0, leaders: 0, series: 0, pending: 0 }
+const fieldSeq: Record<DashboardField, number> = {
+  summary: 0,
+  leaders: 0,
+  series: 0,
+  pending: 0,
+  leadTime: 0,
+}
 
 function claim(...fields: DashboardField[]): Record<DashboardField, number> {
   for (const field of fields) fieldSeq[field] += 1
@@ -244,7 +300,7 @@ async function refresh(): Promise<void> {
   const seq = ++loadSeq
   loading.value = true
   const pid = projectId.value || undefined
-  const token = claim('summary', 'leaders', 'series', 'pending')
+  const token = claim('summary', 'leaders', 'series', 'pending', 'leadTime')
   await Promise.all([
     settle('summary', token.summary, getDashboardSummary(), (value) => {
       summary.value = value
@@ -256,6 +312,14 @@ async function refresh(): Promise<void> {
       series.value = value
     }),
     settle('pending', token.pending, getDashboardPending(pid), applyPending),
+    settle(
+      'leadTime',
+      token.leadTime,
+      fetchLeadTime({ projectId: pid, range: leadTimeRange.value }),
+      (value) => {
+        leadTime.value = value
+      },
+    ),
   ])
   if (seq === loadSeq) loading.value = false
 }
@@ -263,7 +327,7 @@ async function refresh(): Promise<void> {
 /** Re-fetch only project-dimensional sections (summary stays global). */
 async function reloadScoped(): Promise<void> {
   const pid = projectId.value || undefined
-  const token = claim('leaders', 'series', 'pending')
+  const token = claim('leaders', 'series', 'pending', 'leadTime')
   await Promise.all([
     settle('leaders', token.leaders, getDashboardLeaders(pid), (value) => {
       leaders.value = value
@@ -272,7 +336,29 @@ async function reloadScoped(): Promise<void> {
       series.value = value
     }),
     settle('pending', token.pending, getDashboardPending(pid), applyPending),
+    settle(
+      'leadTime',
+      token.leadTime,
+      fetchLeadTime({ projectId: pid, range: leadTimeRange.value }),
+      (value) => {
+        leadTime.value = value
+      },
+    ),
   ])
+}
+
+/** The Lead time section has its own 7d|30d|all range, independent of the charts range. */
+async function reloadLeadTime(): Promise<void> {
+  const pid = projectId.value || undefined
+  const token = claim('leadTime')
+  await settle(
+    'leadTime',
+    token.leadTime,
+    fetchLeadTime({ projectId: pid, range: leadTimeRange.value }),
+    (value) => {
+      leadTime.value = value
+    },
+  )
 }
 
 /**
@@ -340,6 +426,10 @@ watch(projectId, () => {
 
 watch(range, () => {
   void reloadScoped()
+})
+
+watch(leadTimeRange, () => {
+  void reloadLeadTime()
 })
 
 watch(
@@ -569,6 +659,169 @@ onBeforeUnmount(() => {
           :note="tokenNote"
         />
       </div>
+    </section>
+
+    <!-- C2. Lead time summary (read-only; own 7d/30d/all range) -->
+    <section class="dash-section" data-testid="dash-leadtime">
+      <div class="dash-section-head">
+        <SectionHeader title="Lead time" />
+        <div class="dash-range" role="group" aria-label="Lead time 时间范围">
+          <button
+            v-for="option in LEAD_TIME_RANGES"
+            :key="option"
+            type="button"
+            class="dash-range__btn"
+            :class="{ 'is-active': leadTimeRange === option }"
+            :aria-pressed="leadTimeRange === option ? 'true' : 'false'"
+            :data-testid="`dash-leadtime-range-${option}`"
+            @click="leadTimeRange = option"
+          >
+            {{ chartRangeLabel(option) }}
+          </button>
+        </div>
+      </div>
+      <ErrorBanner
+        v-if="fieldErrors.leadTime"
+        :message="fieldErrors.leadTime"
+        test-id="dash-error-leadtime"
+        :on-retry="retry"
+        :retrying="loading"
+      />
+      <div v-if="!loaded.leadTime && !fieldErrors.leadTime">
+        <Skeleton variant="card" :count="1" />
+      </div>
+      <template v-else-if="loaded.leadTime && leadTime">
+        <div class="dash-leadtime-stats">
+          <div class="dash-leadtime-card" data-testid="dash-leadtime-p50">
+            <span class="dash-leadtime-card__label">Lead time P50</span>
+            <span class="dash-leadtime-card__value">
+              {{ formatLeadSeconds(leadTime.leadTime.p50Seconds) }}
+            </span>
+            <span class="dash-leadtime-card__sub">样本 {{ leadTime.leadTime.count }}</span>
+          </div>
+          <div class="dash-leadtime-card" data-testid="dash-leadtime-p90">
+            <span class="dash-leadtime-card__label">Lead time P90</span>
+            <span class="dash-leadtime-card__value">
+              {{ formatLeadSeconds(leadTime.leadTime.p90Seconds) }}
+            </span>
+            <span class="dash-leadtime-card__sub">
+              最长 {{ formatLeadSeconds(leadTime.leadTime.maxSeconds) }}
+            </span>
+          </div>
+          <div class="dash-leadtime-card" data-testid="dash-leadtime-mean">
+            <span class="dash-leadtime-card__label">Lead time Mean</span>
+            <span class="dash-leadtime-card__value">
+              {{ formatLeadSeconds(leadTime.leadTime.meanSeconds) }}
+            </span>
+            <span class="dash-leadtime-card__sub">
+              Task 周期 P50 {{ formatLeadSeconds(leadTime.taskCycle.p50Seconds) }}
+            </span>
+          </div>
+        </div>
+        <p
+          v-if="leadTime.leadTime.count === 0"
+          class="dash-note"
+          data-testid="dash-leadtime-empty"
+        >
+          所选范围内暂无可统计的 accepted issue（样本 0）；等待分解与最久等待仍按当前数据展示。
+        </p>
+        <div class="dash-leadtime-stages" data-testid="dash-leadtime-stages">
+          <span data-testid="dash-leadtime-queue">
+            <span class="dash-leadtime-stage__label">排队</span>
+            P50 {{ formatLeadSeconds(leadTime.stages.queue.p50Seconds) }} · P90
+            {{ formatLeadSeconds(leadTime.stages.queue.p90Seconds) }}
+            <template v-if="leadTime.stages.queue.missing > 0">
+              · {{ leadTime.stages.queue.missing }} 条缺审计
+            </template>
+          </span>
+          <span data-testid="dash-leadtime-deliver">
+            <span class="dash-leadtime-stage__label">交付</span>
+            P50 {{ formatLeadSeconds(leadTime.stages.deliver.p50Seconds) }} · P90
+            {{ formatLeadSeconds(leadTime.stages.deliver.p90Seconds) }}
+            <template v-if="leadTime.stages.deliver.missing > 0">
+              · {{ leadTime.stages.deliver.missing }} 条缺审计
+            </template>
+          </span>
+          <span data-testid="dash-leadtime-task-cycle">
+            <span class="dash-leadtime-stage__label">Task 周期</span>
+            P50 {{ formatLeadSeconds(leadTime.taskCycle.p50Seconds) }} · P90
+            {{ formatLeadSeconds(leadTime.taskCycle.p90Seconds) }}
+            <template v-if="leadTime.taskCycle.missing > 0">
+              · {{ leadTime.taskCycle.missing }} 条缺 done_at
+            </template>
+          </span>
+        </div>
+        <div class="dash-leadtime-grid">
+          <LeadTimeTrendChart
+            :buckets="leadTime.leadTime.buckets"
+            :range="leadTime.range"
+            test-id="dash-leadtime-trend"
+          />
+          <div class="dash-leadtime-split">
+            <div class="dash-leadtime-sub" data-testid="dash-leadtime-approvals">
+              <h3 class="dash-leadtime-sub__title">等待分解</h3>
+              <div
+                v-for="row in leadTimeApprovals"
+                :key="row.key"
+                class="dash-leadtime-approval"
+                :data-testid="`dash-leadtime-approval-${row.key}`"
+              >
+                <span class="dash-leadtime-approval__label">{{ row.label }}</span>
+                <span class="dash-leadtime-approval__value">
+                  P50 {{ formatLeadSeconds(row.stat.p50Seconds) }} · P90
+                  {{ formatLeadSeconds(row.stat.p90Seconds) }}
+                </span>
+                <span class="dash-leadtime-approval__count">n={{ row.stat.count }}</span>
+              </div>
+            </div>
+            <div class="dash-leadtime-sub" data-testid="dash-leadtime-pending">
+              <h3 class="dash-leadtime-sub__title">当前最久等待</h3>
+              <p v-if="!leadTime.approvals.pendingTop.length" class="dash-note">
+                当前没有待处理审批。
+              </p>
+              <ul v-else class="dash-leadtime-list">
+                <li
+                  v-for="item in leadTime.approvals.pendingTop"
+                  :key="leadTimePendingKey(item)"
+                  class="dash-leadtime-list__item"
+                  data-testid="dash-leadtime-pending-row"
+                >
+                  <span class="dash-leadtime-list__kind">{{ pendingKindLabel(item.kind) }}</span>
+                  <span class="dash-leadtime-list__target">
+                    {{ leadTimeTarget(item.issueNumber, item.issueTitle, item.taskId) }}
+                  </span>
+                  <span class="dash-leadtime-list__seconds">
+                    等待 {{ formatLeadSeconds(item.waitSeconds) }}
+                  </span>
+                </li>
+              </ul>
+            </div>
+            <div class="dash-leadtime-sub" data-testid="dash-leadtime-slowest">
+              <h3 class="dash-leadtime-sub__title">最久项</h3>
+              <p v-if="!leadTime.slowest.length" class="dash-note">暂无最久项。</p>
+              <ul v-else class="dash-leadtime-list">
+                <li
+                  v-for="(item, index) in leadTime.slowest"
+                  :key="`${item.kind}-${item.issueId ?? ''}-${item.taskId ?? ''}-${index}`"
+                  class="dash-leadtime-list__item"
+                  data-testid="dash-leadtime-slowest-row"
+                >
+                  <span class="dash-leadtime-list__kind">{{ slowItemLabel(item) }}</span>
+                  <span class="dash-leadtime-list__target">
+                    {{ leadTimeTarget(item.issueNumber, item.issueTitle, item.taskId) }}
+                  </span>
+                  <span class="dash-leadtime-list__seconds">
+                    {{ formatLeadSeconds(item.seconds) }}
+                  </span>
+                </li>
+              </ul>
+            </div>
+          </div>
+        </div>
+        <p v-if="leadTimeBasisText" class="dash-note" data-testid="dash-leadtime-basis">
+          {{ leadTimeBasisText }}
+        </p>
+      </template>
     </section>
 
     <!-- D. Current pending approvals (read-only; click jumps to the target) -->
@@ -912,9 +1165,141 @@ onBeforeUnmount(() => {
   font-size: var(--font-size-2xs);
   color: var(--ink-2);
 }
+.dash-leadtime-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+.dash-leadtime-card {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3-5) var(--space-4);
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-lg);
+  background: var(--sheet);
+  min-width: 0;
+}
+.dash-leadtime-card__label {
+  font-family: var(--mono);
+  font-size: var(--font-size-2xs);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.dash-leadtime-card__value {
+  font-family: var(--serif);
+  font-size: var(--font-size-3xl);
+  line-height: var(--line-height-1-1);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.dash-leadtime-card__sub {
+  font-family: var(--mono);
+  font-size: var(--font-size-9-5);
+  color: var(--muted);
+}
+.dash-leadtime-stages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  font-family: var(--mono);
+  font-size: var(--font-size-10-5);
+  color: var(--ink-2);
+}
+.dash-leadtime-stage__label {
+  color: var(--muted);
+  margin-right: var(--space-1);
+}
+.dash-leadtime-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: start;
+}
+.dash-leadtime-split {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.dash-leadtime-sub {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3-5) var(--space-4);
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-lg);
+  background: var(--sheet);
+  min-width: 0;
+}
+.dash-leadtime-sub__title {
+  margin: 0;
+  font-size: var(--font-size-12-5);
+  font-weight: var(--font-weight-medium);
+  color: var(--ink);
+}
+.dash-leadtime-approval {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-family: var(--mono);
+  font-size: var(--font-size-10-5);
+  color: var(--ink-2);
+  min-width: 0;
+}
+.dash-leadtime-approval__label {
+  color: var(--ink);
+  min-width: 0;
+}
+.dash-leadtime-approval__value {
+  flex: 1;
+  text-align: right;
+  min-width: 0;
+}
+.dash-leadtime-approval__count {
+  flex: 0 0 auto;
+  color: var(--muted);
+}
+.dash-leadtime-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-1-5);
+}
+.dash-leadtime-list__item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: var(--space-2);
+  font-size: var(--font-size-10-5);
+  color: var(--ink-2);
+  min-width: 0;
+}
+.dash-leadtime-list__kind {
+  font-family: var(--mono);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.dash-leadtime-list__target {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dash-leadtime-list__seconds {
+  font-family: var(--mono);
+  color: var(--ink);
+  white-space: nowrap;
+}
 @media (max-width: 720px) {
   .dash-stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dash-leadtime-stats {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dash-leadtime-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>
