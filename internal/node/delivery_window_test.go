@@ -208,15 +208,16 @@ func TestDeliveryWindow1ExitBeforeRuntimeReceives(t *testing.T) {
 	exec2 := newExecutor(stub2, root, dataDir, "test-version", testLogger())
 	t.Cleanup(func() { _ = exec2.Close() })
 
-	restarted, ok := snapshotFor(exec2, agentID)
-	if !ok || restarted.ProcessState != nodewire.ProcessStateStopped ||
-		restarted.SessionID != "sess-"+agentID || restarted.LastAppliedSeq != 0 {
-		t.Fatalf("restart snapshot = %+v (found=%v), want stopped / session / lastAppliedSeq 0", restarted, ok)
+	// #83 V2: an entry restored only from state.json is not reported in the
+	// snapshot until this Node run starts it; the persisted session/checkpoint
+	// still live on disk.
+	if snap, ok := snapshotFor(exec2, agentID); ok {
+		t.Fatalf("restart snapshot = %+v, want absent (persisted-only entry)", snap)
 	}
 
 	// Reconnect: the Hub wakes the stopped entry with the persisted session and
 	// replays the delivery that was never acknowledged.
-	startAck := deliveryWindowStart(t, exec2, "cmd-win1-start-reconnect", agentID, token, restarted.SessionID)
+	startAck := deliveryWindowStart(t, exec2, "cmd-win1-start-reconnect", agentID, token, afterCrash.SessionID)
 	if startAck.SessionID != "sess-"+agentID || startAck.ProcessState != nodewire.ProcessStateActive {
 		t.Fatalf("reconnect start ack = %+v, want same session and active", startAck)
 	}
@@ -323,12 +324,11 @@ func TestDeliveryWindow2ExitAfterRuntimeReceivesBeforeCheckpoint(t *testing.T) {
 	exec2 := newExecutor(stub2, root, dataDir, "test-version", testLogger())
 	t.Cleanup(func() { _ = exec2.Close() })
 
-	restarted, ok := snapshotFor(exec2, agentID)
-	if !ok || restarted.ProcessState != nodewire.ProcessStateStopped ||
-		restarted.SessionID != "sess-"+agentID || restarted.LastAppliedSeq != 0 {
-		t.Fatalf("restart snapshot = %+v (found=%v), want stopped / session / lastAppliedSeq 0", restarted, ok)
+	// #83 V2: persisted-only entry is not reported until this run starts it.
+	if snap, ok := snapshotFor(exec2, agentID); ok {
+		t.Fatalf("restart snapshot = %+v, want absent (persisted-only entry)", snap)
 	}
-	startAck := deliveryWindowStart(t, exec2, "cmd-win2-start-reconnect", agentID, token, restarted.SessionID)
+	startAck := deliveryWindowStart(t, exec2, "cmd-win2-start-reconnect", agentID, token, afterCrash.SessionID)
 	if startAck.ErrorCode != "" || startAck.SessionID != "sess-"+agentID {
 		t.Fatalf("reconnect start ack = %+v", startAck)
 	}
@@ -483,10 +483,10 @@ func TestDeliveryWindow3ExitAfterCheckpointBeforeAck(t *testing.T) {
 	exec2 := newExecutor(stub2, root, dataDir, "test-version", testLogger())
 	t.Cleanup(func() { _ = exec2.Close() })
 
-	restarted, ok := snapshotFor(exec2, agentID)
-	if !ok || restarted.ProcessState != nodewire.ProcessStateStopped ||
-		restarted.SessionID != "sess-"+agentID || restarted.LastAppliedSeq != seq {
-		t.Fatalf("restart snapshot = %+v (found=%v), want stopped / session / lastAppliedSeq %d", restarted, ok, seq)
+	// #83 V2: the persisted-only entry is not reported in the snapshot, but its
+	// checkpoint is still on disk and drives the replay answer below.
+	if snap, ok := snapshotFor(exec2, agentID); ok {
+		t.Fatalf("restart snapshot = %+v, want absent (persisted-only entry)", snap)
 	}
 
 	// A replay of seq 1 arriving after the restart must be answered from the
