@@ -107,6 +107,7 @@ func TestMakefileGatesCoverContractsHelpersFormattingAndRace(t *testing.T) {
 			"scripts/test-dev-task-scripts.sh",
 			"test/trials/run-tests.sh",
 			"scripts/test-install-node.sh",
+			"scripts/test-uninstall-node.sh",
 			"scripts/test-deploy-backup.sh",
 			"scripts/test-release-record.sh",
 		} {
