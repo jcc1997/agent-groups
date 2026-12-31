@@ -1205,11 +1205,11 @@ onBeforeUnmount(() => {
   margin: 0 0 var(--space-3);
   padding: var(--space-2-5) var(--space-3);
   border: 1px solid var(--amber);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--amber) 10%, transparent);
   color: var(--ink);
   text-decoration: none;
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
   overflow-wrap: anywhere;
 }
 .issue-pending-banner:hover {
@@ -1221,7 +1221,7 @@ onBeforeUnmount(() => {
 .issue-pending-dot {
   width: 7px;
   height: 7px;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   background: var(--amber);
   flex: 0 0 auto;
 }
@@ -1232,9 +1232,9 @@ onBeforeUnmount(() => {
 .issue-pending-go {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--space-0-5);
   color: var(--copper-ink);
-  font-size: 12px;
+  font-size: var(--font-size-md);
   white-space: nowrap;
 }
 .issue-tag-list {
@@ -1392,7 +1392,7 @@ onBeforeUnmount(() => {
 }
 .issue-direct-edit {
   cursor: text;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   outline: none;
   transition: background-color 0.15s var(--ease);
 }
@@ -1426,7 +1426,7 @@ onBeforeUnmount(() => {
 .issue-edit-icons {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--space-0-5);
   margin-left: auto;
 }
 .issue-edit-hint {
@@ -1436,7 +1436,7 @@ onBeforeUnmount(() => {
 .issue-edit-error {
   margin: var(--space-2) 0 0;
   color: var(--red);
-  font-size: 12px;
+  font-size: var(--font-size-md);
   overflow-wrap: anywhere;
 }
 .issue-frame-empty {
@@ -1449,7 +1449,7 @@ onBeforeUnmount(() => {
 }
 .issue-skeleton-row {
   height: 28px;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: var(--sheet-2);
   animation: issue-pulse 1.3s ease-in-out infinite;
 }
@@ -1476,7 +1476,7 @@ onBeforeUnmount(() => {
 }
 /* 184: highlight uses a rounded tinted fill, no inset left bar. */
 .task-highlight {
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--amber) 14%, transparent);
 }
 .task-summary {
@@ -1487,7 +1487,7 @@ onBeforeUnmount(() => {
   flex: 0 0 auto;
   color: var(--muted);
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--font-size-md);
 }
 .task-title {
   min-width: 0;
@@ -1536,7 +1536,7 @@ onBeforeUnmount(() => {
 }
 .task-brief-heading {
   margin: 0;
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--muted);
@@ -1563,11 +1563,11 @@ onBeforeUnmount(() => {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   min-width: 0;
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
 }
 .task-dependency {
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--font-size-md);
   overflow-wrap: anywhere;
 }
 .task-link {
@@ -1591,13 +1591,13 @@ onBeforeUnmount(() => {
 }
 .issue-archived-badge {
   flex: 0 0 auto;
-  margin-top: 8px;
-  padding: 2px 8px;
+  margin-top: var(--space-2);
+  padding: var(--space-0-5) var(--space-2);
   border: 1px solid var(--hair-strong);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--sheet-2);
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   white-space: nowrap;
 }
 .issue-more {
@@ -1608,7 +1608,7 @@ onBeforeUnmount(() => {
   width: 30px;
   height: 30px;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--muted);
   font-size: 18px;
@@ -1629,17 +1629,17 @@ onBeforeUnmount(() => {
   min-width: 148px;
   padding: var(--space-1);
   border: 1px solid var(--hair-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--sheet);
   box-shadow: 0 16px 40px -20px rgba(0, 0, 0, 0.45);
   display: grid;
-  gap: 2px;
+  gap: var(--space-0-5);
 }
 .issue-more-item {
   width: 100%;
   padding: var(--space-1-5) var(--space-2);
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--ink);
   font-size: 12.5px;
@@ -1663,7 +1663,7 @@ onBeforeUnmount(() => {
   overscroll-behavior: contain;
   padding: var(--space-1) var(--space-3);
   border: 1px solid var(--hair);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--sheet);
 }
 .issue-change-list {
@@ -1700,17 +1700,17 @@ onBeforeUnmount(() => {
   margin: 0;
 }
 .issue-change-actor {
-  font-size: 11px;
-  font-weight: 500;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
   color: var(--ink-2);
 }
 .issue-change-role {
   font-size: 9.5px;
   color: var(--muted);
   border: 1px solid var(--hair);
-  border-radius: 999px;
-  padding: 0 4px;
-  line-height: 1.5;
+  border-radius: var(--radius-pill);
+  padding: 0 var(--space-1);
+  line-height: var(--line-height-base);
 }
 .issue-change-time {
   font-family: var(--mono);
@@ -1720,7 +1720,7 @@ onBeforeUnmount(() => {
 .issue-change-summary {
   margin: 0;
   font-size: 11.5px;
-  line-height: 1.5;
+  line-height: var(--line-height-base);
   color: var(--muted);
   overflow-wrap: anywhere;
 }
@@ -1749,7 +1749,7 @@ onBeforeUnmount(() => {
   }
   .task-field {
     grid-template-columns: 1fr;
-    gap: 2px;
+    gap: var(--space-0-5);
   }
 }
 </style>
