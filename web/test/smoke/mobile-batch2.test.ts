@@ -24,7 +24,10 @@ describe('mobile batch 2c residuals (issue #125)', () => {
     const css = read('src/styles/app.css')
     const tail = css.slice(css.lastIndexOf('@media (max-width: 720px)'))
     expect(tail).toMatch(/\.page-title \{ font-size: 28px; \}/)
-    expect(tail).toMatch(/\.topbar \{ height: 48px; flex: 0 0 48px; \}/)
+    // Phone topbar stays 48px; T125-3d adds the notch safe-top inset on top.
+    expect(tail).toMatch(
+      /\.topbar \{\s*height: calc\(48px \+ var\(--safe-top, 0px\)\);\s*flex: 0 0 calc\(48px \+ var\(--safe-top, 0px\)\);/,
+    )
     expect(tail).toMatch(/\.md-table > table \{ min-width: 520px; \}/)
     expect(tail).toMatch(/\.md-table th \{ white-space: nowrap; \}/)
     expect(tail).toMatch(

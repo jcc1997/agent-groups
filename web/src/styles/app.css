@@ -289,13 +289,7 @@ h1, h2, h3, p { margin: 0; }
   .discussion { max-height: 360px; }
 }
 @media (max-width: 720px) {
-  /* PWA safe area: the notch/status-bar inset pads the topbar instead of
-     letting its content sit under it (48px phone bar + inset, issue #125 A-10). */
-  .topbar {
-    height: calc(48px + var(--safe-top, 0px));
-    flex: 0 0 calc(48px + var(--safe-top, 0px));
-    padding: var(--safe-top, 0px) var(--space-3) 0;
-  }
+  .topbar { height: 48px; padding: 0 var(--space-3); }
   .brand span:last-child { display: none; }
   .global-nav { display: none; }
   .main { padding: var(--space-4-5) var(--space-3-5) var(--space-16); }
@@ -2149,7 +2143,12 @@ pre.md-mermaid-fallback { border-color: var(--hair-strong); }
    and the code-block toolbar reserves a top row so it never covers the code. */
 @media (max-width: 720px) {
   .page-title { font-size: 28px; }
-  /* Phone topbar height lives with the safe-top padding above (48px + inset). */
+  /* Phone topbar: 48px (A-10) + the notch safe-top inset (T125-3d A-06/M11). */
+  .topbar {
+    height: calc(48px + var(--safe-top, 0px));
+    flex: 0 0 calc(48px + var(--safe-top, 0px));
+    padding: var(--safe-top, 0px) var(--space-3) 0;
+  }
   .md-table > table { min-width: 520px; }
   .md-table th { white-space: nowrap; }
   pre.md-code-block[data-md-copy-ready] { padding-top: calc(var(--space-2) + 20px); }
