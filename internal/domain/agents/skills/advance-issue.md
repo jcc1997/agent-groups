@@ -16,3 +16,4 @@ order: 7
 - **Final Rollup**：对着 Frame 每条写结果和证据。没做到、没验证的写在最前面。发之前核对文档里的自检表、交付范围、字节数/sha 与最终交付状态一致。用 `room_say` 发请求卡：`{"type":"request","kind":"final_rollup","issueIds":["iss_…"],"body":"…","url":"可选"}`；只发文字不会让 issue 变 accepted。
 - **Proposal**：背景、几个方案和代价、推荐哪个。发之前先查有没有重复的（`issue_list` / `hub_search`），手上的活不停。用请求卡：`{"type":"request","kind":"proposal","title":"…","background":"…","desiredResult":"…","body":"…","projectId":"可选"}`。
 - **关联文档**：用 `issue_docs_add` 把方案/验收证据文档挂到 issue（只能选本项目知识库已有文档，相对路径）；Niuma 用 `issue_docs_list` 只读；`issue_docs_remove` 移除。
+- **提醒**：用 `watchdog_create` 给自己注册每日巡检/周期提醒（cron）；外部完成/失败可用 callback watch 唤醒自己。
