@@ -380,13 +380,13 @@ function updateSkills(ids: string[]): void {
 .niuma-name-row .input { flex: 1; min-width: 0; }
 .niuma-name-row :deep(.icon-btn) { width: 38px; height: 38px; flex: 0 0 auto; }
 .niuma-runtime-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2-5); }
-.niuma-inherit-row { display: flex; align-items: center; gap: var(--space-2); font-size: 11px; color: var(--ink-2); line-height: 1.5; }
-.niuma-inherit-hint { margin: 0; font-size: 10px; color: var(--muted); }
+.niuma-inherit-row { display: flex; align-items: center; gap: var(--space-2); font-size: var(--font-size-sm); color: var(--ink-2); line-height: var(--line-height-base); }
+.niuma-inherit-hint { margin: 0; font-size: var(--font-size-xs); color: var(--muted); }
 .worker-skills { display: grid; gap: var(--space-1-5); border-top: 1px dashed var(--hair); padding-top: var(--space-2); }
 .worker-skills-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; }
 .niuma-skill-hint { font-family: var(--mono); font-size: 8.5px; color: var(--muted); }
-.dialog-error { margin: 0; font-size: 11px; color: var(--red); line-height: 1.6; }
-.dialog-hint { margin: 0; font-size: 10.5px; color: var(--muted); line-height: 1.6; }
+.dialog-error { margin: 0; font-size: var(--font-size-sm); color: var(--red); line-height: var(--line-height-relaxed); }
+.dialog-hint { margin: 0; font-size: 10.5px; color: var(--muted); line-height: var(--line-height-relaxed); }
 .worker-model-retry { justify-self: start; }
 @media (max-width: 720px) {
   .niuma-runtime-grid { grid-template-columns: 1fr; }
