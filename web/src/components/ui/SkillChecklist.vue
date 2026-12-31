@@ -358,7 +358,7 @@ function ownerLabel(skill: Skill): string {
   white-space: nowrap;
   min-width: 0;
 }
-.skill-flag { font-size: 8px; }
+.skill-flag { font-size: var(--font-size-8); }
 .skill-flag--off { color: var(--amber); }
 .skill-flag--owner { color: var(--muted); }
 .skill-checklist-empty {

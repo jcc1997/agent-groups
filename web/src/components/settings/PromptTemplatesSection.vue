@@ -317,7 +317,7 @@ watch(
 .prompts-block { display: grid; gap: var(--space-2-5); align-content: start; }
 .prompts-block-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
 .prompts-block-head h3 { font-family: var(--serif); font-size: var(--font-size-2xl); font-weight: var(--font-weight-medium); line-height: var(--line-height-1-3); margin: 0; color: var(--ink); }
-.kicker { font-family: var(--mono); font-size: 8px; letter-spacing: .1em; color: var(--muted); }
+.kicker { font-family: var(--mono); font-size: var(--font-size-8); letter-spacing: .1em; color: var(--muted); }
 .prompt-note { margin: 0; font-size: var(--font-size-sm); line-height: var(--line-height-1-65); color: var(--muted); }
 .prompt-layer p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .prompt-role-segment { display: grid; gap: var(--space-1); margin-top: var(--space-2); }

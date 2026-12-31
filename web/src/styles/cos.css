@@ -40,7 +40,7 @@
   overflow: auto;
   background: var(--sheet);
   border: 1px solid var(--hair-strong);
-  border-radius: 14px;
+  border-radius: var(--radius-14);
   box-shadow: var(--shadow);
   padding: var(--space-5) var(--space-5) var(--space-3-5);
   animation: sitePanelIn .18s var(--ease);
@@ -77,13 +77,13 @@
 .site-main { min-width: 0; display: grid; gap: var(--space-0-5); }
 .site-name-line { display: flex; align-items: baseline; gap: var(--space-1-5); flex-wrap: wrap; }
 .site-name-line b { font-size: var(--font-size-md); font-weight: var(--font-weight-medium); }
-.site-role { font-family: var(--mono); font-size: 8px; color: var(--muted); letter-spacing: .03em; }
+.site-role { font-family: var(--mono); font-size: var(--font-size-8); color: var(--muted); letter-spacing: .03em; }
 .site-value { font-size: var(--font-size-9-5); color: var(--muted); overflow-wrap: anywhere; }
-.site-state { font-family: var(--mono); font-size: 8px; padding: var(--space-0-5) var(--space-1-25); border: 1px solid var(--hair-strong); border-radius: var(--radius-xs); color: var(--copper-ink); }
+.site-state { font-family: var(--mono); font-size: var(--font-size-8); padding: var(--space-0-5) var(--space-1-25); border: 1px solid var(--hair-strong); border-radius: var(--radius-xs); color: var(--copper-ink); }
 
 /* cos row in leader list */
 .cos-pin { margin-bottom: var(--space-2-5); padding-bottom: var(--space-1); border-bottom: 1px solid var(--hair); }
-.cos-pin .leader-row { border-bottom: 0; border-radius: 9px; margin-bottom: var(--space-1); }
+.cos-pin .leader-row { border-bottom: 0; border-radius: var(--radius-9); margin-bottom: var(--space-1); }
 .cos-pin .leader-presence .dot.idle { background: var(--green); }
 
 /* boss room */
@@ -98,12 +98,12 @@
   border-bottom: 1px solid var(--hair);
 }
 .boss-room-title { display: flex; align-items: center; gap: var(--space-1-5); flex-wrap: wrap; min-width: 0; }
-.boss-room-title h2 { font-family: var(--serif); font-size: 24px; font-weight: var(--font-weight-medium); line-height: 1.1; margin: 0; }
+.boss-room-title h2 { font-family: var(--serif); font-size: var(--font-size-24); font-weight: var(--font-weight-medium); line-height: 1.1; margin: 0; }
 .boss-room-site { display: inline-flex; align-items: center; gap: var(--space-1-25); font-size: var(--font-size-2xs); color: var(--muted); border: 1px solid var(--hair); border-radius: var(--radius-pill); padding: var(--space-1) var(--space-2-25); background: var(--sheet-2); white-space: nowrap; }
 .boss-room-body { flex: 1; min-height: 0; overflow: auto; padding: var(--space-5) var(--space-7); }
 .boss-room-inner { width: 100%; max-width: 900px; margin: 0 auto; }
 .boss-timeline { max-width: none; }
-.boss-timeline .msg.cos .msg-text { background: var(--sheet-2); border: 1px solid var(--hair); padding: var(--space-1-75) var(--space-2-5); border-radius: 2px var(--radius-lg) var(--radius-lg) var(--radius-lg); }
+.boss-timeline .msg.cos .msg-text { background: var(--sheet-2); border: 1px solid var(--hair); padding: var(--space-1-75) var(--space-2-5); border-radius: var(--radius-2) var(--radius-lg) var(--radius-lg) var(--radius-lg); }
 .boss-timeline .msg.cos .msg-meta { color: var(--copper-ink); }
 .cos-typing { display: flex; align-items: center; gap: var(--space-2-5); font-size: var(--font-size-sm); color: var(--muted); }
 .cos-typing b { color: var(--ink-2); font-weight: var(--font-weight-medium); }
@@ -113,7 +113,7 @@
 /* cos message tone (leader rooms / meetings) */
 .msg.cos .msg-meta { color: var(--copper-ink); }
 /* Other-side bubbles sharpen the top-left corner (feedback 075). */
-.msg.cos .msg-text { background: var(--sheet-2); border-radius: 2px 7px 7px 7px; padding: var(--space-1-75) var(--space-2-5); }
+.msg.cos .msg-text { background: var(--sheet-2); border-radius: var(--radius-2) var(--radius-7) var(--radius-7) var(--radius-7); padding: var(--space-1-75) var(--space-2-5); }
 
 /* onboarding cos */
 .ob-cos-name-field { margin-bottom: var(--space-2-5); }
@@ -127,7 +127,7 @@
 .ob-cos-plate .ob-preview-prompt p { max-height: 60px; overflow: hidden; }
 
 /* settings cos */
-.cos-identity { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-3); border: 1px solid var(--hair); border-radius: 9px; padding: var(--space-2-75) var(--space-3); background: var(--sheet); margin-bottom: var(--space-3); }
+.cos-identity { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-3); border: 1px solid var(--hair); border-radius: var(--radius-9); padding: var(--space-2-75) var(--space-3); background: var(--sheet); margin-bottom: var(--space-3); }
 .cos-identity-avatar { flex: 0 0 auto; }
 .cos-identity-meta { display: flex; align-items: center; gap: var(--space-1-5); flex-wrap: wrap; min-width: 0; flex: 1; }
 .cos-identity-name { min-width: 0; font-size: var(--font-size-12-5); font-weight: var(--font-weight-semibold); color: var(--ink); line-height: var(--line-height-1-45); overflow-wrap: anywhere; }

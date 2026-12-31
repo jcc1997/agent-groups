@@ -170,15 +170,15 @@ async function open(): Promise<void> {
   place-items: center;
   width: 26px;
   height: 26px;
-  border-radius: 7px;
+  border-radius: var(--radius-7);
   background: var(--copper-soft);
   color: var(--copper-ink);
 }
 .reference-card-copy { display: grid; gap: var(--space-0-25); min-width: 0; flex: 1 1 auto; }
 .reference-card-title {
   font-family: var(--serif);
-  font-size: 13.5px;
-  line-height: 1.35;
+  font-size: var(--font-size-13-5);
+  line-height: var(--line-height-1-35);
   overflow-wrap: anywhere;
 }
 .reference-card-meta {

@@ -107,9 +107,9 @@ watch(
 }
 .confirm-title {
   font-family: var(--serif);
-  font-size: 22px;
+  font-size: var(--font-size-22);
   font-weight: var(--font-weight-medium);
-  line-height: 1.25;
+  line-height: var(--line-height-1-25);
 }
 .confirm-body {
   font-size: var(--font-size-md);

@@ -725,7 +725,7 @@ function onCardClick(): void {
   text-align: left;
   cursor: pointer;
 }
-.request-verdict { flex: 0 0 auto; font-weight: 700; }
+.request-verdict { flex: 0 0 auto; font-weight: var(--font-weight-bold); }
 .request-card--approved .request-verdict { color: var(--green); }
 .request-card--rejected .request-verdict { color: var(--red); }
 .request-decided-line .request-title {

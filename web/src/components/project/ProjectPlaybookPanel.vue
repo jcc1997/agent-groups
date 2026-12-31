@@ -425,7 +425,7 @@ onBeforeUnmount(() => {
 }
 .playbook-title {
   font-family: var(--serif);
-  font-size: 22px;
+  font-size: var(--font-size-22);
   font-weight: var(--font-weight-medium);
   line-height: var(--line-height-1-2);
 }
@@ -493,7 +493,7 @@ onBeforeUnmount(() => {
 .playbook-body {
   min-width: 0;
   font-size: var(--font-size-lg);
-  line-height: 1.75;
+  line-height: var(--line-height-1-75);
   color: var(--ink-2);
 }
 .playbook-section {
@@ -525,15 +525,15 @@ onBeforeUnmount(() => {
 }
 .playbook-md :deep(h1) {
   font-family: var(--serif);
-  font-size: 22px;
+  font-size: var(--font-size-22);
   font-weight: var(--font-weight-medium);
-  line-height: 1.25;
+  line-height: var(--line-height-1-25);
   color: var(--ink);
   margin: 0 0 var(--space-3);
 }
 .playbook-md :deep(h2) {
   font-family: var(--serif);
-  font-size: 17px;
+  font-size: var(--font-size-17);
   font-weight: var(--font-weight-medium);
   line-height: var(--line-height-1-3);
   color: var(--ink);
@@ -543,7 +543,7 @@ onBeforeUnmount(() => {
 .playbook-md :deep(h4),
 .playbook-md :deep(h5),
 .playbook-md :deep(h6) {
-  font-size: 13.5px;
+  font-size: var(--font-size-13-5);
   font-weight: var(--font-weight-semibold);
   color: var(--ink);
   margin: var(--space-4) 0 var(--space-1-5);
@@ -641,7 +641,7 @@ onBeforeUnmount(() => {
 }
 .playbook-edit-label {
   font-family: var(--serif);
-  font-size: 17px;
+  font-size: var(--font-size-17);
   font-weight: var(--font-weight-medium);
   line-height: var(--line-height-1-3);
   color: var(--ink);

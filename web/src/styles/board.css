@@ -45,16 +45,16 @@
 
 .board-h2 {
   font-family: var(--serif);
-  font-size: 26px;
+  font-size: var(--font-size-26);
   font-weight: var(--font-weight-medium);
-  line-height: 1.25;
+  line-height: var(--line-height-1-25);
   margin: var(--space-0-5) 0 var(--space-2);
 }
 
 .board-p,
 .board-li {
   font-size: var(--font-size-lg);
-  line-height: 1.75;
+  line-height: var(--line-height-1-75);
 }
 
 .board-p {

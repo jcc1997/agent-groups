@@ -328,7 +328,7 @@ onBeforeUnmount(() => {
   border: 1px solid rgba(255, 255, 255, 0.35);
   background: rgba(0, 0, 0, 0.35);
   color: #fff;
-  font-size: 22px;
+  font-size: var(--font-size-22);
   line-height: var(--line-height-1);
   cursor: pointer;
 }
@@ -358,7 +358,7 @@ onBeforeUnmount(() => {
   border: 1px solid rgba(255, 255, 255, 0.35);
   background: rgba(0, 0, 0, 0.35);
   color: #fff;
-  font-size: 20px;
+  font-size: var(--font-size-20);
   line-height: var(--line-height-1);
   cursor: pointer;
 }

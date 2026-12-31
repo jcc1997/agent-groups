@@ -1791,7 +1791,7 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--muted);
-  font-size: 18px;
+  font-size: var(--font-size-18);
   line-height: var(--line-height-1);
   cursor: pointer;
 }
@@ -1874,7 +1874,7 @@ onBeforeUnmount(() => {
   flex: 1 1 auto;
 }
 .issue-related-doc-link {
-  font-size: 13.5px;
+  font-size: var(--font-size-13-5);
   font-weight: var(--font-weight-medium);
   overflow-wrap: anywhere;
 }
@@ -1986,7 +1986,7 @@ onBeforeUnmount(() => {
 }
 @media (max-width: 720px) {
   .issue-detail-title {
-    font-size: 26px;
+    font-size: var(--font-size-26);
   }
   .issue-detail-head {
     padding-bottom: var(--space-3-5);

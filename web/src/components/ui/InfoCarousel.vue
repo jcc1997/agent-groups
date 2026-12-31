@@ -137,16 +137,16 @@ watch(
 .info-carousel-title {
   margin: 0;
   font-family: var(--serif);
-  font-size: 17px;
+  font-size: var(--font-size-17);
   font-weight: var(--font-weight-medium);
-  line-height: 1.35;
+  line-height: var(--line-height-1-35);
   color: var(--ink);
 }
 
 .info-carousel-body {
   margin: 0;
   font-size: var(--font-size-md);
-  line-height: 1.75;
+  line-height: var(--line-height-1-75);
   color: var(--ink-2);
   overflow-wrap: anywhere;
 }
@@ -215,7 +215,7 @@ watch(
   }
 
   .info-carousel-title {
-    font-size: 15px;
+    font-size: var(--font-size-15);
   }
 }
 </style>

@@ -532,7 +532,7 @@ function showEditor(): void {
 }
 .md-mode {
   font-family: var(--mono);
-  font-size: 8px;
+  font-size: var(--font-size-8);
   letter-spacing: 0.14em;
   color: var(--muted);
 }
@@ -547,7 +547,7 @@ function showEditor(): void {
   color: var(--ink-2);
   font-family: var(--mono);
   font-size: var(--font-size-12-5);
-  line-height: 1.8;
+  line-height: var(--line-height-1-8);
   padding: var(--space-1) 0 var(--space-3);
   outline: none;
   resize: none;
@@ -561,7 +561,7 @@ function showEditor(): void {
   overflow: auto;
   padding: var(--space-1) 0 var(--space-3);
   font-size: var(--font-size-xl);
-  line-height: 1.8;
+  line-height: var(--line-height-1-8);
   color: var(--ink-2);
 }
 .md-preview :deep(h1),
@@ -574,16 +574,16 @@ function showEditor(): void {
   margin: var(--space-3) 0 var(--space-1-5);
 }
 .md-preview :deep(h1) {
-  font-size: 24px;
+  font-size: var(--font-size-24);
 }
 .md-preview :deep(h2) {
-  font-size: 20px;
+  font-size: var(--font-size-20);
 }
 .md-preview :deep(h3) {
-  font-size: 17px;
+  font-size: var(--font-size-17);
 }
 .md-preview :deep(h4) {
-  font-size: 15px;
+  font-size: var(--font-size-15);
 }
 .md-preview :deep(p) {
   margin: 0 0 var(--space-2-5);
@@ -689,7 +689,7 @@ function showEditor(): void {
     width: 100%;
     height: calc(100vh - var(--space-2));
     max-height: calc(100vh - var(--space-2));
-    border-radius: 14px 14px 0 0;
+    border-radius: var(--radius-14) var(--radius-14) 0 0;
   }
   .doc-page {
     padding: var(--space-5) var(--space-4);

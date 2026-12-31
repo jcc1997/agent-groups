@@ -47,7 +47,7 @@
   min-width: 76px;
   padding: var(--space-0-75);
   border: 1px solid var(--hair-strong);
-  border-radius: 7px;
+  border-radius: var(--radius-7);
   background: var(--sheet);
   box-shadow: var(--shadow);
 }
