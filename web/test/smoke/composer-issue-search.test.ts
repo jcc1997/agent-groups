@@ -199,6 +199,25 @@ describe('Composer # issue search (#108)', () => {
     expect(options[0]!.getAttribute('data-candidate-type')).toBe('person-ref')
     expect(options[0]!.getAttribute('data-candidate-token')).toBe('leader-1')
   })
+
+  it('keeps a typed # silent when the composer has no # source (regular rooms)', async () => {
+    const peopleOnly = [
+      buildPersonRefSource([{ id: 'leader-1', name: '小周', role: 'leader', statusRaw: 'idle' }]),
+    ]
+    const wrapper = mount(UiComposer, {
+      props: { modelValue: '#123', tokenSources: peopleOnly, onUpdate: vi.fn(), onSend: vi.fn() },
+      attachTo: document.body,
+    })
+    const editor = wrapper.get('[data-testid="chat-composer"]').element as HTMLElement
+    setEditorValue(editor, '#123', '#123')
+    await wrapper.get('[data-testid="chat-composer"]').trigger('input')
+    await flushPromises()
+    expect(document.body.querySelector('[data-testid="composer-candidates"]')).toBeNull()
+    // Even a loading flag must not open an empty issue panel without a # source.
+    await wrapper.setProps({ issueCandidatesLoading: true })
+    await flushPromises()
+    expect(document.body.querySelector('[data-testid="composer-candidates-loading"]')).toBeNull()
+  })
 })
 
 describe('cross-project #issue links (#108)', () => {

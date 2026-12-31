@@ -178,6 +178,9 @@ const issueRefCandidates = computed<ComposerCandidate[]>(() => {
     (props.tokenSources || []).filter((source) => source.trigger === '#'),
   )
 })
+const hasIssueSource = computed(() =>
+  (props.tokenSources || []).some((source) => source.trigger === '#'),
+)
 
 const candidates = computed<ComposerCandidate[]>(() => {
   const kind = trigger.value?.kind
@@ -188,8 +191,10 @@ const candidates = computed<ComposerCandidate[]>(() => {
 })
 const popoverOpen = computed(() => {
   if (trigger.value === null || dismissed.value) return false
-  // Issue search keeps the popover open to show loading / no-result states.
-  if (trigger.value.kind === 'issue-ref') return true
+  // Issue search keeps the popover open to show loading / no-result states, but
+  // only when the composer actually provides a '#' source (regular rooms have no
+  // issue picker and should leave a typed `#` silent).
+  if (trigger.value.kind === 'issue-ref' && hasIssueSource.value) return true
   return candidates.value.length > 0
 })
 const activeOptionId = computed(() => (popoverOpen.value ? `${listboxId}-option-${activeIndex.value}` : undefined))
@@ -986,8 +991,8 @@ watch(
       :items="candidates"
       :active-index="activeIndex"
       :anchor="composerBox"
-      :loading="trigger?.kind === 'issue-ref' && props.issueCandidatesLoading === true"
-      :empty-text="trigger?.kind === 'issue-ref' ? '没有匹配的 issue' : ''"
+      :loading="trigger?.kind === 'issue-ref' && hasIssueSource && props.issueCandidatesLoading === true"
+      :empty-text="trigger?.kind === 'issue-ref' && hasIssueSource ? '没有匹配的 issue' : ''"
       :on-hover="setActive"
       :on-select="selectCandidate"
     />
