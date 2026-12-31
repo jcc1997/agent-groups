@@ -798,7 +798,10 @@
   --settings-control-radius: 8px;
 }
 
-.settings-shell.settings-page { max-width: 1000px; }
+/* Feedback 233: the settings page mirrors the shared page measure
+   (--layout-content-max, same as Projects/Rooms) so its title and directory
+   start on the same far-left line instead of being re-centred by a 1000px cap. */
+.settings-shell.settings-page { max-width: var(--layout-content-max); }
 
 /* --- shell layout --- */
 .settings-shell .ui-split,

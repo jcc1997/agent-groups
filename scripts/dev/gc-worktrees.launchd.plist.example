@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  launchd example for scripts/dev/gc-worktrees.sh (#81 T81a).
+
+  Install:
+    1. replace __REPO_ROOT__ with the absolute repo path
+    2. cp this file to ~/Library/LaunchAgents/com.agent-groups.gc-worktrees.plist
+    3. launchctl load -w ~/Library/LaunchAgents/com.agent-groups.gc-worktrees.plist
+
+  This job runs weekly (Sunday 03:17): merged+clean worktree + merged local
+  branches + merged origin branches. For the low-disk trigger, copy this file
+  to a second label (e.g. com.agent-groups.gc-worktrees-lowdisk) and replace
+  the arguments with:
+      <string>--apply</string>
+      <string>--min-free-gb</string>
+      <string>10</string>
+      <string>--prune-caches</string>
+  with a StartInterval of 3600 (hourly).
+
+  See docs/engineering/worktree-gc.md for the safety rules and options.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.agent-groups.gc-worktrees</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>__REPO_ROOT__/scripts/dev/gc-worktrees.sh</string>
+    <string>--apply</string>
+    <string>--delete-remote</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>__REPO_ROOT__</string>
+  <key>StartCalendarInterval</key>
+  <array>
+    <dict>
+      <key>Weekday</key>
+      <integer>0</integer>
+      <key>Hour</key>
+      <integer>3</integer>
+      <key>Minute</key>
+      <integer>17</integer>
+    </dict>
+  </array>
+  <key>StandardOutPath</key>
+  <string>__REPO_ROOT__/.dev/gc-worktrees.log</string>
+  <key>StandardErrorPath</key>
+  <string>__REPO_ROOT__/.dev/gc-worktrees.err.log</string>
+</dict>
+</plist>

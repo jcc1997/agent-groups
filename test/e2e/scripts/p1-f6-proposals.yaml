@@ -29,7 +29,7 @@ CoS:
     - issue_update:
         issueId: $议题1.id
         ownerAgentId: $小周.agent.id
-        status: open
+        status: in_progress
     - room_say:
         roomId: $小周.roomId
         messages:
@@ -56,19 +56,19 @@ CoS:
                 approve: false
       save: 决策消息
     - issue_list: { projectId: $项目.id, status: draft }
-      save: 待处理
+      save: 草稿
     - issue_update:
-        issueId: $待处理.issues.0.id
+        issueId: $草稿.issues.0.id
         ownerAgentId: $小周.agent.id
-        status: open
+        status: in_progress
     - room_say:
         roomId: $小周.roomId
         messages:
           - kind: text
             content:
-              - 批准的新 issue「新增月度报表导出」（编号 #$待处理.issues.0.number）已经建好，我派给你了，等「断网也能记账」做完再排。
+              - 批准的新 issue「新增月度报表导出」（编号 #$草稿.issues.0.number）已经建好，我派给你了，等「断网也能记账」做完再排。
               - type: link
-                url: "/projects/$项目.id/issues/$待处理.issues.0.id"
+                url: "/projects/$项目.id/issues/$草稿.issues.0.id"
 
   # 第 3 段：小周收到了两个结果并回了话。CoS 不需要再回复。
   - - no_reply: { reason: 小周已收到两个 Proposal 的结果，不需要再回复 }
