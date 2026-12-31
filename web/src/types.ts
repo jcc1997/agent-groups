@@ -90,6 +90,15 @@ export interface ComposerToken {
   description?: string
 }
 
+/** Explicit issue refs chosen via `#` search, stored on message data for cross-project links. */
+export interface ComposerIssueRef {
+  number: number
+  projectId: string
+  issueId: string
+  title?: string
+  status?: string
+}
+
 export interface ComposerPayload {
   html: string
   text: string
@@ -100,6 +109,8 @@ export interface ComposerPayload {
   tokens?: ComposerToken[]
   /** Derived from mention tokens: agent ids for `POST /rooms/{id}/messages`. */
   mentions?: string[]
+  /** Explicit issue refs chosen from `#` search (kept in message `data.issueRefs`). */
+  issueRefs?: ComposerIssueRef[]
   /** Quoted-reference card sent as message `data.ref`. */
   reference?: ReferenceCard
 }
