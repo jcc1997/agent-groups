@@ -135,6 +135,33 @@ function apiPathOf(image: ChatImage): string | null {
 
 const objectUrlCache = new Map<string, Promise<string>>()
 
+const POOL_IMAGE_PATH = /^\/api\/v1\/images\/([^/?#]+)(?:[?#].*)?$/
+
+/**
+ * Extract the image-pool id from a Hub image URL.
+ *
+ * Only root-relative `/api/v1/images/<id>` and same-origin absolute forms
+ * qualify; cross-origin URLs belong to someone else and must not receive the
+ * Hub bearer token.
+ */
+export function poolImageIdFromUrl(url: string): string | null {
+  const raw = (url ?? '').trim()
+  if (!raw) return null
+  let path: string | null = raw
+  if (isAbsoluteHttpUrl(raw)) {
+    path = sameOriginPath(raw)
+  } else if (!raw.startsWith('/') || raw.startsWith('//')) {
+    path = null
+  }
+  if (!path) return null
+  const match = POOL_IMAGE_PATH.exec(path)
+  return match?.[1] ? match[1] : null
+}
+
+export function isPoolImageUrl(url: string): boolean {
+  return poolImageIdFromUrl(url) !== null
+}
+
 async function resolveUncached(image: ChatImage): Promise<string> {
   if (image.url && isInlineImageUrl(image.url)) return image.url
   // A cross-origin URL is served by someone else (signed link, CDN); the Hub
@@ -166,6 +193,16 @@ export function resolveChatImageSrc(image: ChatImage): Promise<string> {
   objectUrlCache.set(key, pending)
   pending.catch(() => objectUrlCache.delete(key))
   return pending
+}
+
+/**
+ * Resolve a Hub image-pool URL (for example one written in Markdown) to a
+ * displayable object URL, sharing the chat image cache.
+ */
+export function resolvePoolImageSrc(url: string): Promise<string> {
+  const id = poolImageIdFromUrl(url)
+  if (!id) return Promise.reject(new Error('not a Hub image pool URL'))
+  return resolveChatImageSrc({ id, url: `/api/v1/images/${id}` })
 }
 
 /** Test hook: forget resolved object URLs (keeps the module cache isolated per test). */
