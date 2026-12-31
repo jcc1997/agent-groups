@@ -56,18 +56,12 @@ function knownProjectOf(issueId: string): string | undefined {
 
 async function openFile(id: string): Promise<void> {
   // An <a href> cannot attach the bearer token, so resolve the bytes first.
-  // Open the tab synchronously (user gesture) and point it at the object URL.
-  const popup = typeof window !== 'undefined' ? window.open('', '_blank') : null
+  // Stay in the current window: window.open('', '_blank') opens a second app
+  // window in PWA standalone mode (#119).
   try {
     const src = await resolveChatImageSrc({ id, url: `/api/v1/images/${encodeURIComponent(id)}` })
-    if (popup) {
-      popup.opener = null
-      popup.location.href = src
-    } else {
-      window.location.assign(src)
-    }
+    window.location.assign(src)
   } catch (cause) {
-    popup?.close()
     ui.toast(`文件打开失败：${errorMessage(cause)}`, 'error')
   }
 }
