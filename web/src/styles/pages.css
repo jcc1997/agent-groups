@@ -70,7 +70,7 @@
   grid-row: 1;
   justify-self: start;
   align-self: baseline;
-  line-height: 1.2;
+  line-height: var(--line-height-1-2);
   margin-left: -var(--space-1);
 }
 .settings-page .proto-section .ui-section-head > .set-desc {
@@ -130,7 +130,7 @@
   gap: var(--space-3);
 }
 .project-page .task-list .ui-row__main {
-  font-size: 12px;
+  font-size: var(--font-size-md);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -161,11 +161,11 @@
 }
 .leader-config .switch-copy b {
   display: block;
-  font-size: 12.5px;
-  font-weight: 500;
+  font-size: var(--font-size-12-5);
+  font-weight: var(--font-weight-medium);
 }
 .leader-config .switch-copy span {
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   color: var(--muted);
 }
 .leader-config .config-field {

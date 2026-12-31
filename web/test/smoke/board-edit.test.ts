@@ -1620,13 +1620,13 @@ describe('board polish: toolbar hover, TOC, edit parity, compact rows, width and
     expect(richEditorRule).not.toMatch(/min-height:\s*[1-9]/)
     // The WYSIWYG editor shares the read render's exact typography.
     expect(style).toMatch(
-      /\.board-markdown :deep\(h1\),\s*\.docs-board-rich-editor :deep\(\.docs-board-prosemirror h1\)\s*\{[^}]*font-size:\s*28px[^}]*line-height:\s*1\.55/s,
+      /\.board-markdown :deep\(h1\),\s*\.docs-board-rich-editor :deep\(\.docs-board-prosemirror h1\)\s*\{[^}]*font-size:\s*var\(--font-size-4xl\)[^}]*line-height:\s*var\(--line-height-1-55\)/s,
     )
     expect(style).toMatch(
-      /\.board-markdown :deep\(h2\),\s*\.docs-board-rich-editor :deep\(\.docs-board-prosemirror h2\)\s*\{[^}]*font-size:\s*21px[^}]*line-height:\s*1\.55/s,
+      /\.board-markdown :deep\(h2\),\s*\.docs-board-rich-editor :deep\(\.docs-board-prosemirror h2\)\s*\{[^}]*font-size:\s*var\(--font-size-3xl\)[^}]*line-height:\s*var\(--line-height-1-55\)/s,
     )
     expect(style).toMatch(
-      /\.board-markdown :deep\(p\),\s*\.docs-board-rich-editor :deep\(\.docs-board-prosemirror p\)\s*\{[^}]*font-size:\s*14px[^}]*line-height:\s*1\.55/s,
+      /\.board-markdown :deep\(p\),\s*\.docs-board-rich-editor :deep\(\.docs-board-prosemirror p\)\s*\{[^}]*font-size:\s*var\(--font-size-xl\)[^}]*line-height:\s*var\(--line-height-1-55\)/s,
     )
 
     // Entering edit only toggles the state class; the block keeps no inline box styles.
@@ -1692,13 +1692,13 @@ describe('board polish: toolbar hover, TOC, edit parity, compact rows, width and
   it('styles the TOC as a card with a round ghost toggle and a collapsed 目录 pill (feedback 200)', async () => {
     const style = boardViewStyle()
     const tocRule = cssRule(style, /\.board-toc\s*\{([^}]*)\}/)
-    expect(tocRule).toMatch(/border-radius:\s*12px/)
-    expect(tocRule).toMatch(/padding:\s*8px 8px 10px/)
+    expect(tocRule).toMatch(/border-radius:\s*var\(--radius-2xl\)/)
+    expect(tocRule).toMatch(/padding:\s*var\(--space-2\) var\(--space-2\) var\(--space-2-5\)/)
     expect(tocRule).toMatch(/box-shadow:/)
     const toggleRule = cssRule(style, /\.board-toc-toggle\s*\{([^}]*)\}/)
     expect(toggleRule).toMatch(/width:\s*36px/)
     expect(toggleRule).toMatch(/height:\s*36px/)
-    expect(toggleRule).toMatch(/border-radius:\s*999px/)
+    expect(toggleRule).toMatch(/border-radius:\s*var\(--radius-pill\)/)
     expect(toggleRule).toMatch(/border:\s*1px solid transparent/)
     expect(toggleRule).toMatch(/background:\s*transparent/)
     expect(style).toMatch(/\.board-toc-toggle:hover\s*\{[^}]*background:\s*var\(--sheet-2\)/s)
@@ -1764,19 +1764,19 @@ describe('whiteboard visual pack (feedback 212-216: #27/#28/#29/#30)', () => {
     expect(style).toMatch(/--board-toc-width:\s*172px/)
     const navRule = cssRule(style, /\.board-toc-nav\s*\{([^}]*)\}/)
     expect(navRule).toMatch(/gap:\s*0/)
-    expect(navRule).toMatch(/padding-top:\s*4px/)
+    expect(navRule).toMatch(/padding-top:\s*var\(--space-1\)/)
     const itemRule = cssRule(style, /\.board-toc-item\s*\{([^}]*)\}/)
-    expect(itemRule).toMatch(/padding:\s*4px 8px/)
+    expect(itemRule).toMatch(/padding:\s*var\(--space-1\) var\(--space-2\)/)
   })
 
   it('#29 aligns append/inline-field typography with the reading body and keeps five block types in parity', () => {
     const style = boardViewStyle()
     const appendRule = cssRule(style, /\.docs-board-append-input\s*\{([^}]*)\}/)
-    expect(appendRule).toMatch(/font-size:\s*14px/)
-    expect(appendRule).toMatch(/line-height:\s*1\.55/)
+    expect(appendRule).toMatch(/font-size:\s*var\(--font-size-xl\)/)
+    expect(appendRule).toMatch(/line-height:\s*var\(--line-height-1-55\)/)
     const editorRule = cssRule(style, /\.docs-board-inline-editor\s*\{([^}]*)\}/)
-    expect(editorRule).toMatch(/font-size:\s*14px/)
-    expect(editorRule).toMatch(/line-height:\s*1\.55/)
+    expect(editorRule).toMatch(/font-size:\s*var\(--font-size-xl\)/)
+    expect(editorRule).toMatch(/line-height:\s*var\(--line-height-1-55\)/)
     // heading / paragraph / list / quote / code share one rule for read + edit.
     for (const selector of ['h1', 'p', 'ul', 'li', 'blockquote', 'pre', 'code']) {
       const readSel = new RegExp(`\\.board-markdown :deep\\(${selector}\\)`)
@@ -1784,7 +1784,7 @@ describe('whiteboard visual pack (feedback 212-216: #27/#28/#29/#30)', () => {
       expect(style, selector).toMatch(readSel)
       expect(style, selector).toMatch(editSel)
     }
-    expect(style).toMatch(/\.board-markdown :deep\(pre\),\s*\.docs-board-rich-editor :deep\(\.docs-board-prosemirror pre\)\s*\{[^}]*font-size:\s*12px/s)
+    expect(style).toMatch(/\.board-markdown :deep\(pre\),\s*\.docs-board-rich-editor :deep\(\.docs-board-prosemirror pre\)\s*\{[^}]*font-size:\s*var\(--font-size-md\)/s)
   })
 
   it('#30 keeps highlight for explicit TOC jumps while blur does not leave one behind', async () => {

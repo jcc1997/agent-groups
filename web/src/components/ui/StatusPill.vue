@@ -28,7 +28,7 @@ const props = withDefaults(
   align-items: center;
   border: 1px solid var(--hair);
   font-family: var(--list-pill-font);
-  line-height: 1.5;
+  line-height: var(--line-height-base);
   color: var(--muted);
   white-space: nowrap;
 }

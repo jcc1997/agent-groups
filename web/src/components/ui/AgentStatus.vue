@@ -73,13 +73,13 @@ const tone = computed(() => {
 .agent-status-retry {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--space-0-5);
   border: 1px solid currentColor;
   background: none;
   color: inherit;
   border-radius: var(--radius-xs);
-  padding: 0 4px;
-  font-size: 8.5px;
+  padding: 0 var(--space-1);
+  font-size: var(--font-size-8-5);
   line-height: var(--line-height-base);
 }
 </style>

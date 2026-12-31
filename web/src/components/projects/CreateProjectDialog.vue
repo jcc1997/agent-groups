@@ -378,7 +378,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--hair-strong);
   border-radius: var(--radius-md);
   background: var(--sheet);
-  font-size: 11.5px;
+  font-size: var(--font-size-11-5);
   cursor: pointer;
 }
 .project-location-option.active {

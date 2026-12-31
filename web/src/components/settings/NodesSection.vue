@@ -696,7 +696,7 @@ onBeforeUnmount(() => {
 .nodes-note {
   margin: 0;
   font-size: var(--font-size-sm);
-  line-height: 1.65;
+  line-height: var(--line-height-1-65);
   color: var(--muted);
 }
 .nodes-text-btn {
@@ -736,7 +736,7 @@ onBeforeUnmount(() => {
 }
 .nodes-revoked-head {
   font-family: var(--mono);
-  font-size: 8.5px;
+  font-size: var(--font-size-8-5);
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--muted);
@@ -754,7 +754,7 @@ onBeforeUnmount(() => {
   text-decoration: line-through;
 }
 .nodes-revoked-meta {
-  font-size: 9.5px;
+  font-size: var(--font-size-9-5);
   color: var(--muted);
 }
 .node-runtime-block {
@@ -795,14 +795,14 @@ onBeforeUnmount(() => {
 }
 .node-runtime-error {
   margin: 0;
-  font-size: 10.5px;
+  font-size: var(--font-size-10-5);
   line-height: var(--line-height-base);
   color: var(--red);
   overflow-wrap: anywhere;
 }
 .node-runtime-empty {
   margin: 0;
-  font-size: 10.5px;
+  font-size: var(--font-size-10-5);
   line-height: var(--line-height-base);
   color: var(--muted);
 }
@@ -815,23 +815,23 @@ onBeforeUnmount(() => {
 .node-model-chip {
   display: inline-block;
   max-width: 100%;
-  padding: 1px var(--space-1-5);
+  padding: var(--space-0-25) var(--space-1-5);
   border: 1px solid var(--hair);
   border-radius: var(--radius-xs);
   background: var(--sheet);
-  font-size: 9.5px;
+  font-size: var(--font-size-9-5);
   line-height: var(--line-height-base);
   color: var(--ink-2);
   overflow-wrap: anywhere;
   word-break: break-word;
 }
 .node-model-more {
-  font-size: 9.5px;
+  font-size: var(--font-size-9-5);
   line-height: var(--line-height-base);
   color: var(--muted);
 }
 .node-runtime-source {
-  font-size: 9.5px;
+  font-size: var(--font-size-9-5);
   color: var(--muted);
 }
 .node-compat-badge {
@@ -844,7 +844,7 @@ onBeforeUnmount(() => {
   color: var(--red);
   font-family: var(--mono);
   font-size: var(--font-size-2xs);
-  line-height: 1.2;
+  line-height: var(--line-height-1-2);
   letter-spacing: 0.02em;
   white-space: nowrap;
 }
