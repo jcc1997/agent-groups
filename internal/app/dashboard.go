@@ -242,6 +242,7 @@ func (a *App) DashboardLeaders(ctx context.Context, projectID string) (shared.Da
 			ID:           ag.ID,
 			Name:         ag.Name,
 			Status:       ag.Status,
+			StatusRaw:    ag.Status,
 			NodeID:       ag.NodeID,
 			NodeName:     nodeNames[ag.NodeID],
 			Runtime:      ag.Runtime,
@@ -251,6 +252,7 @@ func (a *App) DashboardLeaders(ctx context.Context, projectID string) (shared.Da
 		if knownProject {
 			row.CurrentIssueCount = issueCounts[ag.ID]
 		}
+		row.IssueCount = row.CurrentIssueCount
 		for _, w := range agentList {
 			if w.Role != shared.RoleNiuma || w.LeaderID != ag.ID || dashboardAgentArchived(w) {
 				continue
@@ -273,6 +275,7 @@ func (a *App) DashboardLeaders(ctx context.Context, projectID string) (shared.Da
 		} else {
 			return out, internal(uerr)
 		}
+		row.TokenTotal = row.Token.Total
 		// Uptime counts from the recorded runtime start; with no record it stays
 		// null rather than guessing from updated_at.
 		if since, ok := dashboardParseTime(ag.RuntimeStartedAt); ok {
@@ -552,12 +555,14 @@ func (a *App) loadDashboardSeriesData(ctx context.Context) (dashboardSeriesData,
 func (a *App) DashboardSeries(ctx context.Context, rangeRaw, projectID string) (shared.DashboardSeries, error) {
 	rangeKey, rerr := dashboardNormalizeRange(rangeRaw)
 	out := shared.DashboardSeries{
-		Range:           rangeKey,
-		Granularity:     dashboardGranularity,
-		ProjectID:       strings.TrimSpace(projectID),
-		IssueThroughput: []shared.DashboardSeriesPoint{},
-		TaskThroughput:  []shared.DashboardSeriesPoint{},
-		Token:           []shared.DashboardSeriesPoint{},
+		Range:              rangeKey,
+		Granularity:        dashboardGranularity,
+		GranularitySeconds: dashboardBucketSecs,
+		ProjectID:          strings.TrimSpace(projectID),
+		IssueThroughput:    []shared.DashboardSeriesPoint{},
+		TaskThroughput:     []shared.DashboardSeriesPoint{},
+		Token:              []shared.DashboardSeriesPoint{},
+		Points:             []shared.DashboardSeriesCombinedPoint{},
 	}
 	if rerr != nil {
 		return out, rerr
@@ -577,10 +582,33 @@ func (a *App) DashboardSeries(ctx context.Context, rangeRaw, projectID string) (
 	out.IssueThroughput = dashboardWindowPoints(window, dashboardMergeGroups(issueGroups))
 	out.TaskThroughput = dashboardWindowPoints(window, dashboardMergeGroups(taskGroups))
 	out.Token = dashboardWindowPoints(window, dashboardMergeGroups(tokenGroups))
+	out.Points = dashboardCombinedPoints(out.IssueThroughput, out.TaskThroughput, out.Token)
 	out.TaskDoneMissing = dashboardTaskDoneMissing(data.tasks, dashboardIssueProjects(data.issues), projectID)
 	out.TokenDataStart = data.tokenStart
 	out.BackfillNote = dashboardTokenBackfillNote
 	return out, nil
+}
+
+// dashboardCombinedPoints zips the three same-timeline series into the merged
+// per-bucket view the dashboard frontend reads.
+func dashboardCombinedPoints(issue, task, token []shared.DashboardSeriesPoint) []shared.DashboardSeriesCombinedPoint {
+	n := len(issue)
+	if len(task) < n {
+		n = len(task)
+	}
+	if len(token) < n {
+		n = len(token)
+	}
+	out := make([]shared.DashboardSeriesCombinedPoint, n)
+	for i := 0; i < n; i++ {
+		out[i] = shared.DashboardSeriesCombinedPoint{
+			At:              issue[i].At,
+			IssueThroughput: issue[i].Value,
+			TaskThroughput:  task[i].Value,
+			Token:           token[i].Value,
+		}
+	}
+	return out
 }
 
 // ---- pending requests (same source/shape as #92 P2b unified read model) ----
