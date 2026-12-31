@@ -77,7 +77,9 @@ test('登录后 / 直接进入 Dashboard，并出现在导航里', async ({ page
 });
 
 test('各区块数据与 dashboard 接口一致，Leader 面板只列 Leader', async ({ page }) => {
-  const hub = await openDashboard(page);
+  const hub = hubState();
+  await createLeaderApi(hub, { name: uid('E-dash 数据 Leader') });
+  await openDashboard(page);
   await waitForFirstLoad(page);
 
   const summary = await apiOK(hub, '/api/v1/dashboard/summary');
@@ -88,6 +90,7 @@ test('各区块数据与 dashboard 接口一致，Leader 面板只列 Leader', a
   }
 
   const leaders = await dashboardLeaders(hub);
+  expect(leaders.length, 'seeded Leaders are listed').toBeGreaterThan(0);
   const leaderIds = new Set((await listAgentsApi(hub, '?role=leader')).map((agent) => agent.id));
   const rows = page.getByTestId('dash-leader-row');
   await expect(rows).toHaveCount(leaders.length);
@@ -127,8 +130,73 @@ test('项目筛选：选中项目后，项目维度的接口带 projectId，全�
   await leadersReq;
   await seriesReq;
   await expect(page.getByTestId('dash-project-select')).toContainText(project.name);
+  const scoped = await dashboardLeaders(hub, `?projectId=${project.id}`);
+  await expect(page.getByTestId('dash-leader-row')).toHaveCount(scoped.length);
   // Agent status is global: picking a project must not re-request the summary with a project filter.
   expect(summaryAfter.filter((url) => url.includes('projectId='))).toEqual([]);
+});
+
+test('自动更新不闪骨架，也不清掉项目筛选', async ({ page }) => {
+  const hub = hubState();
+  const project = await createProjectApi(hub, uid('E-dash 筛选保持'));
+  await openDashboard(page);
+  await waitForFirstLoad(page);
+  await hideCosChat(page);
+  await page.getByTestId('dash-project-select').click();
+  await page.locator(`[role="option"][data-value="${project.id}"]`).click();
+  await expect(page.getByTestId('dash-project-select')).toContainText(project.name);
+
+  // Count skeleton placeholders that appear from now on (the status skeleton is aria-hidden).
+  await page.evaluate(() => {
+    window.__dashSkeletonSeen = 0;
+    new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (node instanceof HTMLElement && node.matches?.('.dash-stats[aria-hidden="true"]')) window.__dashSkeletonSeen += 1;
+        }
+      }
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  const before = await dashboardLeaders(hub);
+  await createLeaderApi(hub, { name: uid('E-dash 自动 Leader') });
+  await expect.poll(async () => (await dashboardLeaders(hub)).length).toBe(before.length + 1);
+  await expect(page.getByTestId('dash-leader-row')).toHaveCount(before.length + 1, { timeout: 30_000 });
+  expect(await page.evaluate(() => window.__dashSkeletonSeen)).toBe(0);
+  await expect(page.getByTestId('dash-project-select')).toContainText(project.name);
+});
+
+test('待审批：多张 Final Rollup 合成一行，Proposal 按项目筛选出现，点击跳到消息', async ({ page }) => {
+  const hub = hubState();
+  const leader = await createLeaderApi(hub, { name: uid('E-dash 待审批 Leader') });
+  const project = await createProjectApi(hub, uid('E-dash 待审批项目'));
+  const first = await createIssueApi(hub, project.id, { title: uid('E-dash 待审批 A'), goal: 'g', frame: 'f', ownerAgentId: leader.agentId });
+  const second = await createIssueApi(hub, project.id, { title: uid('E-dash 待审批 B'), goal: 'g', frame: 'f', ownerAgentId: leader.agentId });
+  const rollupBody = uid('E-dash 合并验收');
+  await mcpTool(hub, leader.token, 'room_say', {
+    roomId: leader.roomId,
+    messages: [{ kind: 'text', content: [{ type: 'request', kind: 'final_rollup', body: rollupBody, issueIds: [first.id, second.id] }] }],
+  });
+  const proposalTitle = uid('E-dash 提案');
+  await mcpTool(hub, leader.token, 'room_say', {
+    roomId: leader.roomId,
+    messages: [{ kind: 'text', content: [{ type: 'request', kind: 'proposal', title: proposalTitle, background: 'bg', desiredResult: 'dr', body: 'pb' }] }],
+  });
+
+  await openDashboard(page);
+  await waitForFirstLoad(page);
+  const rollupRows = page.getByTestId('dash-pending-row').filter({ hasText: rollupBody });
+  await expect(rollupRows).toHaveCount(1);
+  await expect(rollupRows.getByTestId('dash-pending-target')).toContainText('#1');
+  await expect(rollupRows.getByTestId('dash-pending-target')).toContainText('#2');
+
+  await hideCosChat(page);
+  await page.getByTestId('dash-project-select').click();
+  await page.locator(`[role="option"][data-value="${project.id}"]`).click();
+  await expect(page.getByTestId('dash-pending-row').filter({ hasText: proposalTitle })).toHaveCount(1);
+  await expect(page.getByTestId('dash-pending-row').filter({ hasText: rollupBody })).toHaveCount(1);
+
+  await rollupRows.click();
+  await expect(page).toHaveURL(/\/rooms\/[^#]+#msg-/, { timeout: 15_000 });
 });
 
 test('页面开着时：新 Leader 与新请求卡自己出现，不整页刷新', async ({ page }) => {
