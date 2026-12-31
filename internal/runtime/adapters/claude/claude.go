@@ -462,8 +462,8 @@ func (a *Adapter) emitMCPConfig() bool {
 // model; TestFallbackPlatformToolsMatchesRegistry keeps it in sync and guards
 // against re-adding deleted tools such as memory_capture.
 var fallbackPlatformTools = []string{
-	"agent_create", "agent_delete", "agent_get", "agent_list",
-	"agent_continue", "agent_restart", "agent_reset_session",
+	"agent_compact", "agent_create", "agent_delete", "agent_get", "agent_list",
+	"agent_continue", "agent_request_compact", "agent_restart", "agent_reset_session",
 	"agent_start", "agent_stop", "agent_update",
 	"board_edit", "board_read",
 	"delivery_requeue",
@@ -481,7 +481,7 @@ var fallbackPlatformTools = []string{
 	"task_assign", "task_create", "task_list", "task_note", "task_read",
 	"task_status", "task_update", "token_usage",
 	"whoami", "work_overview",
-	"worker_archive", "worker_config", "worker_continue", "worker_list",
+	"worker_archive", "worker_compact", "worker_config", "worker_continue", "worker_list",
 	"worker_reset_session", "worker_restart", "worker_spawn", "worker_start", "worker_stop",
 }
 
