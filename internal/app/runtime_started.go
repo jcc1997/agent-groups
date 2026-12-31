@@ -22,25 +22,24 @@ const (
 	runtimeStartClear
 )
 
-// decideRuntimeStart maps one processState observation to a runtime-start
-// action. prev is the last state the Hub saw for the agent ("" = unknown: never
-// seen, or the projection was reset by a node restart). explicitStart marks an
-// ack for an agent.start command the Hub itself sent; that is direct evidence
-// of a start, so it stamps even when the previous state is unknown.
+// decideRuntimeStart maps one processState observation from a node snapshot
+// (or a state change with no command behind it) to a runtime-start action.
+// prev is the last state the Hub saw for the agent ("" = unknown: never seen,
+// or the projection was reset by a node restart).
 //
-//   - next=active, prev already active: keep (a duplicate report is not a start).
-//   - next=active, prev known non-active: stamp (sleeping/stopped -> active is a restart).
-//   - next=active, prev unknown, not an explicit start: keep. A Hub that just
-//     restarted must not invent a start time; the stored value (if any) stays.
+//   - next=active, prev known non-active (sleeping/stopped): stamp.
+//   - next=active, prev active: keep (a duplicate report is not a start).
+//   - next=active, prev unknown: keep. A Hub that just restarted must not invent
+//     a start time; the stored value, if any, stays.
 //   - next=sleeping or stopped: clear.
 //   - next unknown: keep.
-func decideRuntimeStart(prev, next string, explicitStart bool) runtimeStartAction {
+func decideRuntimeStart(prev, next string) runtimeStartAction {
 	switch next {
 	case nodewire.ProcessStateActive:
 		if prev == nodewire.ProcessStateActive {
 			return runtimeStartKeep
 		}
-		if prev != "" || explicitStart {
+		if prev != "" {
 			return runtimeStartStamp
 		}
 		return runtimeStartKeep
@@ -49,6 +48,31 @@ func decideRuntimeStart(prev, next string, explicitStart bool) runtimeStartActio
 	default:
 		return runtimeStartKeep
 	}
+}
+
+// decideCommandRuntimeStart judges an ack against the state the Hub saw when it
+// sent the command (sent). A snapshot can reach the Hub before the ack, so the
+// state at ack time may already read active; the state at send time is what
+// tells whether the command started the process:
+//
+//   - a start command sent while the process was not active (including unknown)
+//     and acked active is a start: stamp.
+//   - a command sent to a known sleeping or stopped process and acked active is a
+//     wake: stamp.
+//   - a start sent while the process was already active is not a start: fall
+//     back to the snapshot rule (keeps the existing start).
+//
+// Unknown send-time state with a non-start command is not a start either.
+func decideCommandRuntimeStart(frame, sent, prev, next string) runtimeStartAction {
+	if next == nodewire.ProcessStateActive {
+		if sent == nodewire.ProcessStateSleeping || sent == nodewire.ProcessStateStopped {
+			return runtimeStartStamp
+		}
+		if frame == nodewire.TypeAgentStart && sent != nodewire.ProcessStateActive {
+			return runtimeStartStamp
+		}
+	}
+	return decideRuntimeStart(prev, next)
 }
 
 // runtimeStartTransition is one queued change, applied after the broker lock is

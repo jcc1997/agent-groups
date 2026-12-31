@@ -11,26 +11,53 @@ import (
 func TestDecideRuntimeStart(t *testing.T) {
 	active, sleeping, stopped := nodewire.ProcessStateActive, nodewire.ProcessStateSleeping, nodewire.ProcessStateStopped
 	cases := []struct {
-		name     string
-		prev     string
-		next     string
-		explicit bool
-		want     runtimeStartAction
+		name string
+		prev string
+		next string
+		want runtimeStartAction
 	}{
-		{"sleeping wakes: restart stamps", sleeping, active, false, runtimeStartStamp},
-		{"stopped starts: stamps", stopped, active, false, runtimeStartStamp},
-		{"explicit start from unknown stamps", "", active, true, runtimeStartStamp},
-		{"duplicate active keeps", active, active, false, runtimeStartKeep},
-		{"duplicate active start keeps", active, active, true, runtimeStartKeep},
-		{"unknown active after hub restart keeps stored start", "", active, false, runtimeStartKeep},
-		{"sleeping clears", active, sleeping, false, runtimeStartClear},
-		{"stopped clears", active, stopped, false, runtimeStartClear},
-		{"unknown to stopped clears", "", stopped, false, runtimeStartClear},
-		{"no state reported keeps", active, "", false, runtimeStartKeep},
+		{"sleeping wakes: stamps", sleeping, active, runtimeStartStamp},
+		{"stopped starts: stamps", stopped, active, runtimeStartStamp},
+		{"duplicate active keeps", active, active, runtimeStartKeep},
+		{"unknown active after hub restart keeps stored start", "", active, runtimeStartKeep},
+		{"sleeping clears", active, sleeping, runtimeStartClear},
+		{"stopped clears", active, stopped, runtimeStartClear},
+		{"unknown to stopped clears", "", stopped, runtimeStartClear},
+		{"no state reported keeps", active, "", runtimeStartKeep},
 	}
 	for _, c := range cases {
-		if got := decideRuntimeStart(c.prev, c.next, c.explicit); got != c.want {
-			t.Errorf("%s: decideRuntimeStart(%q,%q,%v) = %v, want %v", c.name, c.prev, c.next, c.explicit, got, c.want)
+		if got := decideRuntimeStart(c.prev, c.next); got != c.want {
+			t.Errorf("%s: decideRuntimeStart(%q,%q) = %v, want %v", c.name, c.prev, c.next, got, c.want)
+		}
+	}
+}
+
+// The ack is judged against the state at send time, so a snapshot that already
+// reads active does not hide a start.
+func TestDecideCommandRuntimeStart(t *testing.T) {
+	active, sleeping, stopped := nodewire.ProcessStateActive, nodewire.ProcessStateSleeping, nodewire.ProcessStateStopped
+	start, deliver := nodewire.TypeAgentStart, nodewire.TypeAgentDeliver
+	cases := []struct {
+		name       string
+		frame      string
+		sent, prev string
+		next       string
+		want       runtimeStartAction
+	}{
+		{"start sent unknown, snapshot already active: stamps", start, "", active, active, runtimeStartStamp},
+		{"start sent unknown, no snapshot yet: stamps", start, "", "", active, runtimeStartStamp},
+		{"start sent stopped: stamps", start, stopped, stopped, active, runtimeStartStamp},
+		{"start sent while active: keeps", start, active, active, active, runtimeStartKeep},
+		{"start sent while active after restart: keeps", start, active, "", active, runtimeStartKeep},
+		{"deliver wakes sleeping process: stamps", deliver, sleeping, active, active, runtimeStartStamp},
+		{"deliver to active process: keeps", deliver, active, active, active, runtimeStartKeep},
+		{"deliver sent unknown after restart: keeps", deliver, "", "", active, runtimeStartKeep},
+		{"start acked sleeping: clears", start, "", "", sleeping, runtimeStartClear},
+	}
+	for _, c := range cases {
+		if got := decideCommandRuntimeStart(c.frame, c.sent, c.prev, c.next); got != c.want {
+			t.Errorf("%s: decideCommandRuntimeStart(%s,sent=%q,prev=%q,next=%q) = %v, want %v",
+				c.name, c.frame, c.sent, c.prev, c.next, got, c.want)
 		}
 	}
 }
@@ -63,13 +90,37 @@ func snapshotProcess(env *appEnv, agentID, state string) {
 	}})
 }
 
-// ackProcess folds one node.ack for a command of the given frame type.
-func ackProcess(env *appEnv, agentID, frame, state string) {
+// registerCommand records a pending command the way sendAndWait does, capturing
+// the processState at send time. It returns the command id.
+func registerCommand(env *appEnv, agentID, cmdID, frame string) string {
 	b := env.app.broker
 	b.mu.Lock()
-	b.applyAckCommandLocked(agentID, "node_"+agentID, nodewire.Ack{ProcessState: state}, frame)
+	b.pending[cmdID] = nodePending{
+		nodeID: "node_" + agentID, agentID: agentID, frameType: frame,
+		processStateAtSend: b.snapshotProcessStateLocked("node_"+agentID, agentID),
+		ch:                 make(chan nodewire.Ack, 1),
+	}
+	b.mu.Unlock()
+	return cmdID
+}
+
+// ackCommand settles a pending command with an ack, as the node's ack handler does.
+func ackCommand(env *appEnv, cmdID, state string) {
+	b := env.app.broker
+	b.mu.Lock()
+	p, ok := b.pending[cmdID]
+	if ok {
+		delete(b.pending, cmdID)
+		b.applyAckCommandLocked(p.agentID, p.nodeID, nodewire.Ack{CommandID: cmdID, ProcessState: state}, p.frameType, p.processStateAtSend)
+	}
 	b.mu.Unlock()
 	b.flushRuntimeStarts()
+}
+
+// ackProcess settles a command sent just now (its send-time state is the current one).
+func ackProcess(env *appEnv, agentID, frame, state string) {
+	cmd := registerCommand(env, agentID, "cmd_"+agentID+"_"+frame, frame)
+	ackCommand(env, cmd, state)
 }
 
 // forgetProjections simulates a Hub restart: the in-memory processState is gone.
@@ -93,8 +144,7 @@ func TestRuntimeStartFollowsProcessState(t *testing.T) {
 
 	// An explicit start command that acks active is a start.
 	ackProcess(env, id, nodewire.TypeAgentStart, nodewire.ProcessStateActive)
-	started := runtimeStartedOf(t, env, id)
-	if started == "" {
+	if runtimeStartedOf(t, env, id) == "" {
 		t.Fatalf("explicit start ack: runtimeStartedAt empty, want stamped")
 	}
 
@@ -137,9 +187,53 @@ func TestRuntimeStartFollowsProcessState(t *testing.T) {
 	}
 }
 
+// A new agent's first start: the node sends the snapshot before the start ack,
+// so the snapshot reads active while the Hub has no earlier state. The start
+// must still be recorded when the ack lands.
+func TestRuntimeStartRecordedWhenSnapshotArrivesBeforeStartAck(t *testing.T) {
+	env := runtimeStartEnv(t)
+	const id = "ag_first"
+	dashSeedAgent(t, env, shared.Agent{ID: id, Role: shared.RoleNiuma, Name: "First", Status: shared.AgentStarting, LeaderID: "ld_rt"}, "{}")
+
+	// The Hub sends start: nothing is known about the process yet.
+	cmd := registerCommand(env, id, "cmd_first_start", nodewire.TypeAgentStart)
+	// The node's snapshot reports active before the ack: unknown -> active keeps.
+	snapshotProcess(env, id, nodewire.ProcessStateActive)
+	if v := runtimeStartedOf(t, env, id); v != "" {
+		t.Fatalf("snapshot before ack: runtimeStartedAt = %q, want empty until the ack", v)
+	}
+	// The ack lands; the send-time state was unknown, so this is the start.
+	ackCommand(env, cmd, nodewire.ProcessStateActive)
+	if v := runtimeStartedOf(t, env, id); v == "" {
+		t.Fatalf("start ack after an early snapshot: runtimeStartedAt empty, want stamped")
+	}
+}
+
+// Sending start to an agent that is already active does not move its start.
+func TestRuntimeStartDuplicateStartKeepsStart(t *testing.T) {
+	env := runtimeStartEnv(t)
+	ctx := context.Background()
+	const id = "ag_dup"
+	dashSeedAgent(t, env, shared.Agent{ID: id, Role: shared.RoleNiuma, Name: "Dup", Status: shared.AgentIdle, LeaderID: "ld_rt"}, "{}")
+	snapshotProcess(env, id, nodewire.ProcessStateStopped)
+	ackProcess(env, id, nodewire.TypeAgentStart, nodewire.ProcessStateActive)
+	const original = "2026-12-31T10:00:00Z"
+	if err := env.store.SetAgentRuntimeStartedAt(ctx, id, original); err != nil {
+		t.Fatalf("set start: %v", err)
+	}
+
+	// Start again while the process is active: send-time state is active.
+	cmd := registerCommand(env, id, "cmd_dup_start", nodewire.TypeAgentStart)
+	snapshotProcess(env, id, nodewire.ProcessStateActive)
+	ackCommand(env, cmd, nodewire.ProcessStateActive)
+	if v := runtimeStartedOf(t, env, id); v != original {
+		t.Fatalf("duplicate start moved runtimeStartedAt: %q, want %q", v, original)
+	}
+}
+
 // A status move to starting->stalled must not stamp a start while the process
 // is not confirmed up. The status path never stamps, so this holds by design;
-// the test pins it through the broker path too.
+// the test pins it through the store path too.
 func TestRuntimeStartNotStampedByStalledStatus(t *testing.T) {
 	env := runtimeStartEnv(t)
 	ctx := context.Background()
