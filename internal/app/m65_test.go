@@ -453,11 +453,23 @@ func TestM65SiteChangeCancelsOldPending(t *testing.T) {
 	}
 	// RoomEnter enqueues the new-site backlog asynchronously; wait for the
 	// fresh row (the previous pending row may still be visible briefly).
+	// A pending "system" delivery (unified idle notice push while the node is
+	// offline) is legitimate and may coexist; the new-site backlog assertion
+	// is about the original room only, so filter to that room.
+	roomPending := func() []shared.Delivery {
+		out := make([]shared.Delivery, 0, 1)
+		for _, r := range m65RowsOf(env, leaderID, "pending") {
+			if r.RoomID == roomID {
+				out = append(out, r)
+			}
+		}
+		return out
+	}
 	var newPending []shared.Delivery
 	waitUntil(t, "new-site backlog pending", func() bool {
-		rows := m65RowsOf(env, leaderID, "pending")
+		rows := roomPending()
 		for _, r := range rows {
-			if r.Seq > oldSeq && r.RoomID == roomID {
+			if r.Seq > oldSeq {
 				newPending = rows
 				return true
 			}
@@ -476,8 +488,22 @@ func TestM65SiteChangeCancelsOldPending(t *testing.T) {
 	m64WaitDeliveries(t, env, leaderID, "applied", 1)
 
 	frames := conn.framesOfType(nodewire.TypeAgentDeliver)
-	if len(frames) != 1 || m65DeliverSeqs(frames)[0] != newSeq {
-		t.Fatalf("deliver frames after site change = %v, want only new seq %d", m65DeliverSeqs(frames), newSeq)
+	gotSeqs := m65DeliverSeqs(frames)
+	// A pending "system" notice delivery (legit unified idle notice push while
+	// the node is offline) may also replay on hello. The site-change guarantee
+	// under test stays intact: the cancelled old-site seq must never be sent
+	// and the new backlog seq must be delivered exactly once.
+	newDelivers := 0
+	for _, seq := range gotSeqs {
+		if seq == oldSeq {
+			t.Fatalf("cancelled old-site seq %d delivered after site change: %v", oldSeq, gotSeqs)
+		}
+		if seq == newSeq {
+			newDelivers++
+		}
+	}
+	if newDelivers != 1 {
+		t.Fatalf("deliver frames after site change = %v, want new backlog seq %d exactly once", gotSeqs, newSeq)
 	}
 	if cur, _ := env.store.CursorGet(ctx, leaderID, "room:"+roomID); cur == 0 {
 		t.Fatalf("cursor not advanced after replay of new-site backlog")
