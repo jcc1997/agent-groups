@@ -376,6 +376,53 @@ func (c *conn) ListTasks(ctx context.Context, issueID string) ([]shared.Task, er
 	return out, rows.Err()
 }
 
+// ListAllTasks returns every task row across all issues (task_search read
+// model). Newest-updated first; task_search re-sorts with a stable tie-break.
+func (c *conn) ListAllTasks(ctx context.Context) ([]shared.Task, error) {
+	rows, err := c.query(ctx, `SELECT `+taskColumns+` FROM tasks ORDER BY updated_at DESC, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := []shared.Task{}
+	for rows.Next() {
+		t, err := scanTask(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// ListTaskNotesByTask returns the notes of the given task ids, oldest first.
+func (c *conn) ListTaskNotesByTask(ctx context.Context, taskIDs []string) ([]shared.TaskNote, error) {
+	out := []shared.TaskNote{}
+	if len(taskIDs) == 0 {
+		return out, nil
+	}
+	ph := strings.TrimSuffix(strings.Repeat("?,", len(taskIDs)), ",")
+	args := make([]any, 0, len(taskIDs))
+	for _, id := range taskIDs {
+		args = append(args, id)
+	}
+	rows, err := c.query(ctx,
+		`SELECT id, task_id, author_id, text, created_at FROM task_notes
+		  WHERE task_id IN (`+ph+`) ORDER BY created_at, id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var n shared.TaskNote
+		if err := rows.Scan(&n.ID, &n.TaskID, &n.AuthorID, &n.Text, &n.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}
+
 // ListTasksByOwner returns every task owned by an agent (current task lookup).
 func (c *conn) ListTasksByOwner(ctx context.Context, agentID string) ([]shared.Task, error) {
 	rows, err := c.query(ctx,

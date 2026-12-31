@@ -2,7 +2,7 @@
 
 合并不等于发布。发布、回退和正式数据操作都要 Boss 另行授权。部署命令与脚本见 `scripts/deploy.sh` 和 `deploy/`；可复制执行的安装、凭据注入、备份恢复、升级回滚与卸载步骤见 [运维 runbook](runbook.md)。
 
-**运行用户与权限**：官方默认部署以 root 运行 Hub、本地 Node 与所有 Agent runtime（unit `User=root`、`HOME=/root`，`scripts/deploy.sh` 默认 `DEPLOY_USER=root`）；这是 Boss 2026-12-28 已接受的部署决策，风险、爆炸半径与部署者责任见 [SECURITY.md](../../SECURITY.md#部署运行用户与-root-运行风险已接受决策2026-12-28)，非 root 与 systemd 隔离只是可选加固（见 [runbook §5](runbook.md#5-运行用户与权限root-已接受可选加固)）。
+**运行用户与权限**：官方默认部署以 root 运行 Hub、本地 Node 与所有 Agent runtime（unit `User=root`、`HOME=/root`，`scripts/deploy.sh` 默认 `DEPLOY_USER=root`）；这是官方已接受的部署决策，风险、爆炸半径与部署者责任见 [SECURITY.md](../../SECURITY.md#部署运行用户与-root-运行风险已接受决策)，非 root 与 systemd 隔离只是可选加固（见 [runbook §5](runbook.md#5-运行用户与权限root-已接受可选加固)）。
 
 ## 发布
 
@@ -20,23 +20,14 @@
 
 1. **定版本**。固定候选 SHA、目标环境、上一稳定版本和操作者。在这个 SHA 上跑 `make verify`，真实环境里测不到的逐条列出。必测的没完成，不发布。
 2. **定退路**。确认备份能恢复、旧版能不能读新数据、出现什么就停。备份与回滚决策树见 [runbook §6–7](runbook.md#6-日常升级与回滚决策树)。
-3. **拿授权**。Boss 同意版本、环境和回退边界后，才能推 `v*` 标签或手动触发发布，两者都会部署。`.github/workflows/release.yml` 已内置门禁：`ancestry`（发布提交须是 `origin/main` 的祖先）→ `verify`（同 SHA 跑完整 `make verify`）→ `build`（同 SHA 调 `make release` 产出 Linux/amd64 二进制、node-dist、checksum 与 `dist/build-info.json`）→ `deploy`（`environment: production`）。`production` 的 required reviewers、分支保护与 required checks 仍需 GitHub 管理员在仓库 Settings 中配置（仓库文件本身无法强制，未配置时不会产生审批或保护）；**当前为 private GitHub 仓库，Boss 已确认（2026-12-28）这些远端配置暂不做**，因此发布门禁依赖本地同 SHA `make verify` 证据与 Boss 授权记录；同 SHA 的 `make verify` 证据（workflow 会留存 `release-verify-log` artifact）与授权记录仍须随发布记录人工留存（见下方检查表）。
+3. **拿授权**。Boss 同意版本、环境和回退边界后，才能推 `v*` 标签或手动触发发布，两者都会部署。`.github/workflows/release.yml` 已内置门禁：`ancestry`（发布提交须是 `origin/main` 的祖先）→ `verify`（同 SHA 跑完整 `make verify`）→ `build`（同 SHA 调 `make release` 产出 Linux/amd64 二进制、node-dist、checksum 与 `dist/build-info.json`）→ `deploy`（`environment: production`）。`production` 的 required reviewers、分支保护与 required checks 仍需 GitHub 管理员在仓库 Settings 中配置（仓库文件本身无法强制，未配置时不会产生审批或保护）；**当前为 private GitHub 仓库，Boss 已确认这些远端配置暂不做**，因此发布门禁依赖本地同 SHA `make verify` 证据与 Boss 授权记录；同 SHA 的 `make verify` 证据（workflow 会留存 `release-verify-log` artifact）与授权记录仍须随发布记录人工留存（见下方检查表）。
 4. **发布后核对**。看实际版本、Hub 健康、Node 重连，再走一遍从请求到验收的最短路径。记录时间、版本、结果和脱敏证据。
 
 不能拿正式标签试验发布流程。
 
-## 历史发布记录（v0.2.0-alpha.1 起）
+## 发布记录
 
-2026-12-31（#84 T4）起，**版本历史 / 变更归 Hub 项目知识库**，本页不再维护逐版本明细（避免两套并行）：
-
-- 版本历史与变更（已发布版本的日期、tag、run 链接与主要变更）：Hub 项目知识库 `operations/releases/changelog.md`
-- 已合入 main、尚未发布的变更：Hub `operations/releases/incoming.md`
-- Release Train 规则（main 不停 / 候选→tag→自动发布 / 授权 / 文档结构 / 维护者）：Hub `operations/releases/README.md`
-- 完整验证 / 部署 / 产物证据：对应 GitHub Actions run 与 artifact（知识库不重复抄录）
-
-历史 `v0.2.0-alpha.1` / `alpha.2` / `alpha.3` 的部署记录正文保留在 git 历史（本页 2026-12-31 之前的版本：`git log --follow -- docs/engineering/release.md`）。Hub `operations/releases/changelog.md` 目前记到 v0.2.0-alpha.6（2026-12-30 09:50Z，tag → GitHub Actions 发布火车）及 v0.2.0-alpha.5（2026-12-30 00:02Z，当时为本地 make release + deploy 的历史方式）。
-
-**职责分工**：**CoS** 维护 Hub `operations/releases/**`（`README` / `incoming` / `changelog`）；**文档 Track** 维护仓库 `docs/engineering/` 下的流程页（本页、`ci.md`、`runbook.md`），与 Hub 互链、不重复正文。本页保留：发布火车 / 发布构建 / 发布检查表 / 真实 runtime 证据检查点 / 回退 / 事故。
+本页只写发布流程与检查表，不维护逐版本明细。已发布版本的日期、tag 与主要变更可从 git 标签和对应的 GitHub Actions 发布运行记录查看；旧版本文档可用 `git log --follow -- docs/engineering/release.md` 追溯。
 
 ## 发布构建
 
@@ -67,7 +58,7 @@
 - [ ] **记录**：发布时间、版本、SHA、核对结果、异常与处理；若 `node-dist` 上传/安装失败等导致「流水线红但主二进制已上线」（脚本会输出主二进制已上线与 node-dist 未上传的补偿指引），明确记录实际状态并按指引补上传。
 
 
-## 真实 runtime 证据检查点（ENG-06）
+## 真实 runtime 证据检查点
 
 真实 vendor CLI 的 smoke 默认 `t.Skip`（`AG_RUN_REAL_DRIVER_INTEGRATION=1`、`AG_RUN_DSH_INTEGRATION=1`、`OPENCODE_REAL_TEST=1` 等，见 [ci.md](ci.md)），`make verify` 的 e2e/distributed 用的是 fake runtime，**不计为真实 runtime 验证**。
 
@@ -79,7 +70,7 @@
   - 第二 turn 不冷启动的延迟（接入标准第 10 条要求记录）；
   - 脱敏日志/证据保存位置（不贴 token 或完整日志；注明是否临时目录已归档）。
 - **未做项**：逐条显式列出（例如某 runtime 缺真实 vendor CLI 凭据、某 runtime 未做 stop→start 专项，见 [runtime.md](../runtime.md) 状态表），由授权人（Boss）确认后才能发布；不得写成通过或省略。
-- 本检查点只规定发布证据要求，不改 `Makefile`/CI 门禁逻辑；`ci.yml` 与 release 门禁接线见 [ci.md](ci.md)（ENG-02）。
+- 本检查点只规定发布证据要求，不改 `Makefile`/CI 门禁逻辑；`ci.yml` 与 release 门禁接线见 [ci.md](ci.md)。
 
 ## 回退
 

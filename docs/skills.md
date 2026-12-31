@@ -41,7 +41,7 @@
 - **职责与关键工具**：
   - 已有项目先自己了解（读代码、文档、知识和已有 issue），直接提 Track 分法和 Playbook 初稿给 Boss 确认；不先问「接下来做什么」，也不只列方向选项。
   - 分 Track（通常 3–7 条，先定 Track 再写其余各节）；写 Playbook 从起步稿改，Track 和 Frame 两节和 Boss 聊清，其余自己拟好给 Boss 看。
-  - 建首批 issue：每个都能单独看到结果，写背景和想要的结果、不写怎么做，谁等谁也写上。
+  - 建首批 issue：每个都能单独看到结果，写背景和目标、不写怎么做，谁等谁也写上。
   - 复述一遍（要做成什么、先做哪几个、这次不做什么、打算用几位 Leader），然后等「开工」。
   - 开工后先用 `node_list` 看机器和模型，再创建 Leader（项目在某台机器的目录里，Leader 就建在那台机器上）。
   - 用 `project_create` / `project_update`、`playbook_update`、`issue_create`、`agent_create` 落地（Leader 创建后需 `agent_start`，Niuma 创建即启动），用 `page_router` 翻给 Boss 看刚建好的内容。
@@ -107,6 +107,7 @@
   - Rollup：CoS 需要知道的事有了变化就说（做完了什么、卡在哪、接下来做什么）；没变化不说。
   - Final Rollup：对着 Frame 每条写结果和证据，没做到/没验证的写在最前；发之前核对自检表、交付范围、字节数/sha 与最终交付状态一致；用 `room_say` 发请求卡 `{"type":"request","kind":"final_rollup","issueIds":["iss_…"],"body":"…","url":"可选"}`（只发文字不会让 issue 变 accepted）。
   - Proposal：背景、几个方案和代价、推荐哪个；发之前先查有没有重复的（`issue_list` / `hub_search`），手上的活不停；用请求卡 `{"type":"request","kind":"proposal","title":"…","background":"…","desiredResult":"…","body":"…","projectId":"可选"}`。
+  - 关联文档：用 `issue_docs_add` 把方案/验收证据文档挂到 issue（只能选本项目知识库已有文档，相对路径）；Niuma 用 `issue_docs_list` 只读；`issue_docs_remove` 移除。
 - **源文件**：`internal/domain/agents/skills/advance-issue.md`
 - **默认与生效**：Leader 默认 3 之一（`defaultSelected=true`）；改动在下一次真实投递随最新有效指令刷新生效，不 Stop/Start。
 

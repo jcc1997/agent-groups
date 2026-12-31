@@ -9,10 +9,12 @@ import type {
   IssueOwnerOverrideInput,
   IssueOwnerOverrideResult,
   IssuePatch,
+  IssueRelatedDoc,
   Project,
   ProjectPatch,
   Task,
 } from '../../api/types'
+import { issueRelatedDocHref } from '../../lib/issueRelatedDocs'
 import {
   activeLeaderOptions,
   issueTracksFromPlaybook,
@@ -210,6 +212,7 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
   const issueChangesError = computed(() =>
     issueId.value ? projectsStore.issueChangesError[issueId.value] ?? '' : '',
   )
+  const issueRelatedDocs = computed<IssueRelatedDoc[]>(() => issueDetail.value?.relatedDocs ?? [])
   const issueActionBusy = ref(false)
   const issueActionError = ref('')
   const issueActionRetry = ref<(() => Promise<void>) | null>(null)
@@ -396,6 +399,28 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
   function retryIssueChanges(): void {
     const id = issueId.value
     if (id) void projectsStore.loadIssueChanges(id, true)
+  }
+
+  /* --------------------------- related docs (#73) -------------------------- */
+
+  async function addSelectedIssueDoc(path: string): Promise<void> {
+    const issue = selectedIssue.value
+    if (!issue) throw new Error('issue 不存在或已关闭')
+    const result = await projectsStore.addIssueRelatedDoc(issue.id, path)
+    ui.toast(result.added ? '已添加关联文档' : '该文档已关联')
+  }
+
+  async function removeSelectedIssueDoc(path: string): Promise<void> {
+    const issue = selectedIssue.value
+    if (!issue) throw new Error('issue 不存在或已关闭')
+    await projectsStore.removeIssueRelatedDoc(issue.id, path)
+    ui.toast('已移除关联文档')
+  }
+
+  function openRelatedDoc(path: string): void {
+    const pid = selectedIssue.value?.projectId || projectId.value
+    if (!pid || !path) return
+    props.onNavigate(issueRelatedDocHref(pid, path))
   }
 
   /* ------------------------------- playbook ------------------------------- */
@@ -936,6 +961,10 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     issueChanges,
     issueChangesLoading,
     issueChangesError,
+    issueRelatedDocs,
+    addSelectedIssueDoc,
+    removeSelectedIssueDoc,
+    openRelatedDoc,
     pendingTaskId,
     canCancel,
     canReopen,
