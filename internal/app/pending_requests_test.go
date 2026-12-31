@@ -241,3 +241,111 @@ func TestPendingRequestsToolPermission(t *testing.T) {
 		}
 	}
 }
+
+// TestPendingRequestsProjectFilter covers the projectId filter (target issue /
+// task project; a final_rollup with several issueIds matches when any issue is
+// in the project) and the projectIds/multiProject projection.
+func TestPendingRequestsProjectFilter(t *testing.T) {
+	f, _, _, _, _, _ := seedPendingRequests(t)
+	res, err := f.e.app.PendingRequests(f.ctx, shared.PendingRequestFilter{ProjectID: f.p1})
+	if err != nil {
+		t.Fatalf("projectId filter: %v", err)
+	}
+	// handback + final_rollup target the issue in f.p1; a proposal has no
+	// issue/task target project.
+	if res.Total != 2 || len(res.Items) != 2 {
+		t.Fatalf("projectId filter total=%d items=%d, want 2", res.Total, len(res.Items))
+	}
+	for _, row := range res.Items {
+		if row.Kind == shared.RequestKindProposal {
+			t.Fatalf("proposal must not match a projectId filter: %+v", row)
+		}
+		if row.ProjectID != f.p1 || len(row.ProjectIDs) != 1 || row.ProjectIDs[0] != f.p1 || row.MultiProject {
+			t.Fatalf("project fields = %+v", row)
+		}
+	}
+	if other, err := f.e.app.PendingRequests(f.ctx, shared.PendingRequestFilter{ProjectID: "prj-other"}); err != nil || other.Total != 0 {
+		t.Fatalf("foreign projectId filter = %+v err=%v", other, err)
+	}
+}
+
+// TestPendingRequestsSkipsNonExecutable covers the "非可执行卡不返回" rule and
+// the one-time reconcile that supersedes legacy pending rows:
+//   - a Handback left undecided on a done task is not returned;
+//   - a Final Rollup whose issue is already accepted is not returned;
+//   - the startup reconcile supersedes the legacy handback (idempotent).
+func TestPendingRequestsSkipsNonExecutable(t *testing.T) {
+	f, issue, task, handbackID, rollupID, _ := seedPendingRequests(t)
+
+	before, err := f.e.app.PendingRequests(f.ctx, shared.PendingRequestFilter{})
+	if err != nil || before.Total != 3 {
+		t.Fatalf("baseline pending = %+v err=%v", before, err)
+	}
+
+	// Legacy handback on a done task: the P2a auto-supersede is undone (delete
+	// the derived decision row) to simulate the pre-cleanup stock rows.
+	if _, terr := workCallToolFull(t, f.e, f.leader, "task_status", map[string]any{
+		"taskId": task.ID, "status": shared.TaskDone,
+	}); terr != nil {
+		t.Fatalf("task_status done: %v", terr)
+	}
+	if _, derr := f.e.db.Exec(`DELETE FROM request_decisions WHERE request_message_id = ?`, handbackID); derr != nil {
+		t.Fatalf("restore legacy handback: %v", derr)
+	}
+	if got := workRequestView(t, f.e, handbackID); got["status"] != shared.RequestStatusPending {
+		t.Fatalf("legacy handback status = %v, want pending", got["status"])
+	}
+	// The unified read model must not return the non-executable handback.
+	afterHandback, err := f.e.app.PendingRequests(f.ctx, shared.PendingRequestFilter{Kind: shared.RequestKindHandback})
+	if err != nil {
+		t.Fatalf("pending after done: %v", err)
+	}
+	if afterHandback.Total != 0 {
+		t.Fatalf("done-task handback returned: %+v", afterHandback.Items)
+	}
+	// ...while the CoS tool agrees (same read source).
+	toolOut, terr := workCallToolFull(t, f.e, f.cosID, "pending_requests", map[string]any{"kind": "handback"})
+	if terr != nil {
+		t.Fatalf("pending_requests tool: %v", terr)
+	}
+	if total, _ := toolOut["total"].(float64); int(total) != 0 {
+		t.Fatalf("tool total for non-executable handback = %v, want 0", toolOut["total"])
+	}
+
+	// Final Rollup whose issue is already accepted is not executable either.
+	loaded, found, gerr := f.e.store.GetIssue(f.ctx, issue.ID)
+	if gerr != nil || !found {
+		t.Fatalf("load issue: found=%v err=%v", found, gerr)
+	}
+	loaded.Status = shared.IssueAccepted
+	loaded.ClosedAt = nowString()
+	if uerr := f.e.store.UpdateIssue(f.ctx, loaded); uerr != nil {
+		t.Fatalf("accept issue: %v", uerr)
+	}
+	afterRollup, err := f.e.app.PendingRequests(f.ctx, shared.PendingRequestFilter{Kind: shared.RequestKindFinalRollup})
+	if err != nil {
+		t.Fatalf("pending after issue accepted: %v", err)
+	}
+	if afterRollup.Total != 0 {
+		t.Fatalf("accepted-issue final_rollup returned: %+v", afterRollup.Items)
+	}
+
+	// The one-time reconcile supersedes the legacy undecided handback →
+	// message view becomes superseded and a re-run changes nothing.
+	f.e.app.reconcileStalePendingRequestsOnStartup(f.ctx)
+	assertRequestStatus(t, f.e, handbackID, shared.RequestStatusSuperseded, "reconciled legacy handback")
+	again := workRequestView(t, f.e, handbackID)
+	if again["status"] != shared.RequestStatusSuperseded {
+		t.Fatalf("reconciled handback status = %v", again["status"])
+	}
+	changed, rerr := f.e.app.requests.ReconcileStalePendingRequests(f.ctx, f.e.app.store, nowString())
+	if rerr != nil || len(changed) != 0 {
+		t.Fatalf("reconcile idempotency: changed=%v err=%v", changed, rerr)
+	}
+	// The proposal stays pending and executable through all of this.
+	left, err := f.e.app.PendingRequests(f.ctx, shared.PendingRequestFilter{})
+	if err != nil || left.Total != 1 || left.Items[0].Kind != shared.RequestKindProposal {
+		t.Fatalf("pending after reconcile = %+v err=%v", left, err)
+	}
+	_ = rollupID
+}

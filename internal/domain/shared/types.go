@@ -1109,6 +1109,8 @@ type PendingRequest struct {
 	AuthorID         string                 `json:"authorId,omitempty"`
 	AuthorName       string                 `json:"authorName,omitempty"`
 	ProjectID        string                 `json:"projectId,omitempty"`
+	ProjectIDs       []string               `json:"projectIds,omitempty"`
+	MultiProject     bool                   `json:"multiProject,omitempty"`
 	Targets          []PendingRequestTarget `json:"targets"`
 	IssueID          string                 `json:"issueId,omitempty"`
 	IssueNumber      int                    `json:"issueNumber,omitempty"`
@@ -1131,6 +1133,7 @@ type PendingRequest struct {
 type PendingRequestFilter struct {
 	Kind      string // handback|final_rollup|proposal ("" = all)
 	IssueID   string // matches any target issue id
+	ProjectID string // matches any target issue's project (final_rollup: any issue)
 	AuthorID  string
 	StaleOnly bool
 	Limit     int

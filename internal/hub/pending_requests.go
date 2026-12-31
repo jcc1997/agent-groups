@@ -12,7 +12,7 @@ import (
 // "当前待审批" list. It calls app.PendingRequests — the same read model behind
 // the CoS pending_requests MCP tool — so Dashboard #99 shows the same rows.
 //
-// Query: kind=handback|final_rollup|proposal, issueId, authorId,
+// Query: kind=handback|final_rollup|proposal, issueId, projectId, authorId,
 // staleOnly=true|false, limit (1..100, default 20). Oldest first.
 func (s *Server) handlePendingRequests(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
@@ -28,6 +28,7 @@ func (s *Server) handlePendingRequests(w http.ResponseWriter, r *http.Request) {
 	res, err := s.app.PendingRequests(r.Context(), shared.PendingRequestFilter{
 		Kind:      q.Get("kind"),
 		IssueID:   q.Get("issueId"),
+		ProjectID: q.Get("projectId"),
 		AuthorID:  q.Get("authorId"),
 		StaleOnly: staleOnly,
 		Limit:     queryInt(r, "limit", 0),

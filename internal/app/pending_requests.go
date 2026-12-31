@@ -22,11 +22,12 @@ const (
 // registerPendingRequestsTool registers pending_requests: the CoS-only
 // unified "当前待审批" query across all three undecided request kinds.
 func registerPendingRequestsTool() {
-	registerTool("pending_requests", "统一查询「当前待审批」的未裁决请求（仅 CoS，只读）：覆盖 handback / final_rollup / proposal 三类，字段含 kind、requestMessageId、roomId、title/body 摘要、发起人（authorId/authorName）、目标（targets + issueId/issueNumber/issueTitle/taskId/taskNumber/taskTitle）、createdAt、ageSeconds/age、stale（>24h）、status=pending、url/link（/rooms/<roomId>#msg-<messageId>）。与 Dashboard「当前待审批」同源。按 createdAt 升序（最旧在前）；可按 kind / issueId / authorId / staleOnly 过滤；返回 total + limit + items。", `{
+	registerTool("pending_requests", "统一查询「当前待审批」的未裁决且可执行请求（仅 CoS，只读）：覆盖 handback / final_rollup / proposal 三类，非可执行卡不返回（handback 目标 task 已 done/cancelled 或 issue 已取消/归档；final_rollup 目标 issue 已 accepted/cancelled/归档；已裁决/已撤回/已 superseded 的不返回）。字段含 kind、requestMessageId、roomId、title/body 摘要、发起人（authorId/authorName）、目标（targets + issueId/issueNumber/issueTitle/taskId/taskNumber/taskTitle）、projectId/projectIds/multiProject、createdAt、ageSeconds/age、stale（>24h）、status=pending、url/link（/rooms/<roomId>#msg-<messageId>）。与 Dashboard「当前待审批」同源（GET /api/v1/pending-requests）。按 createdAt 升序（最旧在前）；可按 kind / issueId / projectId / authorId / staleOnly 过滤；返回 total + limit + items。", `{
 		"type":"object",
 		"properties":{
 			"kind":{"type":"string","enum":["handback","final_rollup","proposal"],"description":"可选：只查某一类请求"},
 			"issueId":{"type":"string","description":"可选：只看目标涉及该 issue 的请求"},
+			"projectId":{"type":"string","description":"可选：只看目标 issue/task 属于该项目的请求（final_rollup 任一所选项目 issue 命中即匹配）"},
 			"authorId":{"type":"string","description":"可选：只看某个发起人的请求"},
 			"staleOnly":{"type":"boolean","description":"可选：只看等待超过 24h 的 stale 请求"},
 			"limit":{"type":"integer","minimum":1,"maximum":100,"description":"可选：最多返回条数（默认 20，最大 100）"}
@@ -46,6 +47,7 @@ func toolPendingRequests(ctx context.Context, a *App, agentID string, raw json.R
 	var args struct {
 		Kind      string `json:"kind"`
 		IssueID   string `json:"issueId"`
+		ProjectID string `json:"projectId"`
 		AuthorID  string `json:"authorId"`
 		StaleOnly bool   `json:"staleOnly"`
 		Limit     int    `json:"limit"`
@@ -56,6 +58,7 @@ func toolPendingRequests(ctx context.Context, a *App, agentID string, raw json.R
 	return a.PendingRequests(ctx, shared.PendingRequestFilter{
 		Kind:      args.Kind,
 		IssueID:   args.IssueID,
+		ProjectID: args.ProjectID,
 		AuthorID:  args.AuthorID,
 		StaleOnly: args.StaleOnly,
 		Limit:     args.Limit,
@@ -100,6 +103,7 @@ func (r *Requests) PendingRequests(ctx context.Context, q ports.Queries, filter 
 		return shared.PendingRequestsResult{}, err
 	}
 	issueFilter := strings.TrimSpace(filter.IssueID)
+	projectFilter := strings.TrimSpace(filter.ProjectID)
 	authorFilter := strings.TrimSpace(filter.AuthorID)
 	filtered := make([]shared.PendingRequest, 0, len(rows))
 	for _, row := range rows {
@@ -110,6 +114,9 @@ func (r *Requests) PendingRequests(ctx context.Context, q ports.Queries, filter 
 			continue
 		}
 		if issueFilter != "" && !pendingRequestMatchesIssue(row, issueFilter) {
+			continue
+		}
+		if projectFilter != "" && !pendingRequestMatchesProject(row, projectFilter) {
 			continue
 		}
 		if filter.StaleOnly && !row.Stale {
@@ -166,6 +173,21 @@ func (r *Requests) pendingRequestRows(ctx context.Context, q ports.Queries, snap
 	}
 	rows := make([]shared.PendingRequest, 0, len(snap.handback)+len(snap.entries))
 	for _, entry := range snap.handback {
+		// Non-executable cards are not part of the unified "当前待审批" read
+		// model: a Handback can only be approved while its task is
+		// in_progress/blocked and its issue is open. Legacy rows left on a
+		// done/cancelled task (or a cancelled/archived issue, or a missing
+		// target) are skipped here; the startup reconcile supersedes them.
+		if entry.taskStatus != shared.TaskInProgress && entry.taskStatus != shared.TaskBlocked {
+			continue
+		}
+		issue, found, err := issueOf(entry.issueID)
+		if err != nil {
+			return nil, err
+		}
+		if !found || issue.Status == shared.IssueCancelled || strings.TrimSpace(issue.ArchivedAt) != "" {
+			continue
+		}
 		row := shared.PendingRequest{
 			Kind:             shared.RequestKindHandback,
 			RequestMessageID: entry.messageID,
@@ -174,6 +196,7 @@ func (r *Requests) pendingRequestRows(ctx context.Context, q ports.Queries, snap
 			Body:             truncateRunes(strings.TrimSpace(entry.body), pendingRequestSnippetRunes),
 			AuthorID:         entry.authorID,
 			AuthorName:       entry.authorName,
+			ProjectID:        issue.ProjectID,
 			IssueID:          entry.issueID,
 			IssueNumber:      entry.issueNumber,
 			IssueTitle:       entry.issueTitle,
@@ -188,13 +211,11 @@ func (r *Requests) pendingRequestRows(ctx context.Context, q ports.Queries, snap
 			CreatedAt: entry.createdAt,
 			URL:       entry.url,
 		}
+		if issue.ProjectID != "" {
+			row.ProjectIDs = []string{issue.ProjectID}
+		}
 		if row.Title == "" {
 			row.Title = truncateRunes(strings.TrimSpace(entry.body), pendingRequestSnippetRunes)
-		}
-		if issue, found, err := issueOf(entry.issueID); err != nil {
-			return nil, err
-		} else if found {
-			row.ProjectID = issue.ProjectID
 		}
 		applyPendingRequestAge(&row, entry.createdAt, now)
 		row.Link = pendingRequestLink(entry.roomID, entry.messageID)
@@ -218,24 +239,42 @@ func (r *Requests) pendingRequestRows(ctx context.Context, q ports.Queries, snap
 		case shared.RequestKindFinalRollup:
 			row.IssueIDs = append([]string(nil), entry.issueIDs...)
 			row.Targets = make([]shared.PendingRequestTarget, 0, len(entry.issueIDs))
+			executable := len(entry.issueIDs) > 0
+			projectSet := map[string]bool{}
+			projectIDs := make([]string, 0, len(entry.issueIDs))
 			for _, issueID := range entry.issueIDs {
 				target := shared.PendingRequestTarget{IssueID: issueID}
 				issue, found, err := issueOf(issueID)
 				if err != nil {
 					return nil, err
 				}
-				if found {
-					target.IssueNumber = issue.Number
-					target.IssueTitle = issue.Title
-					if row.ProjectID == "" {
-						row.ProjectID = issue.ProjectID
-					}
-					if row.IssueID == "" {
-						row.IssueID, row.IssueNumber, row.IssueTitle = issue.ID, issue.Number, issue.Title
-					}
+				if !found ||
+					issue.Status == shared.IssueAccepted || issue.Status == shared.IssueClosed ||
+					issue.Status == shared.IssueCancelled || strings.TrimSpace(issue.ArchivedAt) != "" {
+					// A final_rollup can no longer be approved once any target
+					// issue is closed/cancelled/archived (legacy rows).
+					executable = false
+					continue
+				}
+				target.IssueNumber = issue.Number
+				target.IssueTitle = issue.Title
+				if row.ProjectID == "" {
+					row.ProjectID = issue.ProjectID
+				}
+				if issue.ProjectID != "" && !projectSet[issue.ProjectID] {
+					projectSet[issue.ProjectID] = true
+					projectIDs = append(projectIDs, issue.ProjectID)
+				}
+				if row.IssueID == "" {
+					row.IssueID, row.IssueNumber, row.IssueTitle = issue.ID, issue.Number, issue.Title
 				}
 				row.Targets = append(row.Targets, target)
 			}
+			if !executable {
+				continue
+			}
+			row.ProjectIDs = projectIDs
+			row.MultiProject = len(projectIDs) > 1
 			row.Title = row.IssueTitle
 		}
 		if row.Title == "" {
@@ -281,6 +320,21 @@ func pendingRequestMatchesIssue(row shared.PendingRequest, issueID string) bool 
 	return false
 }
 
+// pendingRequestMatchesProject matches the projectId filter against any target
+// issue's project (a final_rollup whose issueIds include an issue of that
+// project matches even when it spans several projects).
+func pendingRequestMatchesProject(row shared.PendingRequest, projectID string) bool {
+	if row.ProjectID == projectID {
+		return true
+	}
+	for _, id := range row.ProjectIDs {
+		if id == projectID {
+			return true
+		}
+	}
+	return false
+}
+
 // pendingRequestLink is the in-app deep link back to the request card.
 func pendingRequestLink(roomID, messageID string) string {
 	roomID = strings.TrimSpace(roomID)
@@ -289,4 +343,96 @@ func pendingRequestLink(roomID, messageID string) string {
 		return ""
 	}
 	return "/rooms/" + roomID + "#msg-" + messageID
+}
+
+// ReconcileStalePendingRequests supersedes undecided requests that can no
+// longer be decided ("非可执行卡"): Handbacks whose target task is not
+// in_progress/blocked (done/cancelled/missing) or whose issue is
+// cancelled/archived, and Final Rollups whose target issue is already
+// accepted/closed/cancelled/archived. Proposals are left alone (their approval
+// creates an issue; undecided = still executable). It is idempotent: decided,
+// withdrawn or already-superseded rows are untouched (ON CONFLICT DO NOTHING).
+// Returns the request message ids whose derived state changed.
+func (r *Requests) ReconcileStalePendingRequests(ctx context.Context, q ports.Queries, now string) ([]string, error) {
+	if now == "" {
+		now = nowString()
+	}
+	msgs, err := q.UndecidedRequestMessages(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var changed []string
+	for _, msg := range msgs {
+		stale := false
+		for _, part := range msg.Content {
+			if part.Type != shared.ContentTypeRequest || part.Request == nil {
+				continue
+			}
+			req := *part.Request
+			switch req.Kind {
+			case shared.RequestKindHandback:
+				taskID := strings.TrimSpace(req.TaskID)
+				task, found, terr := q.GetTask(ctx, taskID)
+				if terr != nil {
+					return nil, terr
+				}
+				if !found || (task.Status != shared.TaskInProgress && task.Status != shared.TaskBlocked) {
+					stale = true
+					break
+				}
+				issue, ifound, ierr := q.GetIssue(ctx, task.IssueID)
+				if ierr != nil {
+					return nil, ierr
+				}
+				if !ifound || issue.Status == shared.IssueCancelled || strings.TrimSpace(issue.ArchivedAt) != "" {
+					stale = true
+					break
+				}
+			case shared.RequestKindFinalRollup:
+				for _, issueID := range req.IssueIDs {
+					issue, ifound, ierr := q.GetIssue(ctx, strings.TrimSpace(issueID))
+					if ierr != nil {
+						return nil, ierr
+					}
+					if !ifound || issue.Status == shared.IssueAccepted || issue.Status == shared.IssueClosed ||
+						issue.Status == shared.IssueCancelled || strings.TrimSpace(issue.ArchivedAt) != "" {
+						stale = true
+					}
+				}
+			}
+			if stale {
+				break
+			}
+		}
+		if !stale {
+			continue
+		}
+		did, serr := q.SupersedeRequestDecision(ctx, msg.ID, now)
+		if serr != nil {
+			return nil, serr
+		}
+		if did {
+			changed = append(changed, msg.ID)
+		}
+	}
+	return changed, nil
+}
+
+// reconcileStalePendingRequestsOnStartup runs the one-time cleanup on the hub
+// startup path: legacy pending Handbacks on done tasks / closed issues (and old
+// Final Rollups on closed issues) mark superseded so they stop being pending.
+// Failures never block startup — the unified read model also filters them.
+func (a *App) reconcileStalePendingRequestsOnStartup(ctx context.Context) {
+	changed, err := a.requests.ReconcileStalePendingRequests(ctx, a.store, nowString())
+	if err != nil {
+		a.log.Warn("pending request reconcile failed", "error", err)
+		return
+	}
+	if len(changed) == 0 {
+		return
+	}
+	a.log.Info("stale pending requests superseded", "count", len(changed))
+	a.audit(ctx, a.store, "system", "request.pending.reconcile", "requests",
+		map[string]any{"count": len(changed), "messageIds": changed})
+	a.requests.publishMessageUpdates(ctx, changed...)
 }
