@@ -87,9 +87,6 @@ const cosPhase = computed<CosPhase>(() =>
 const phaseText = computed(() =>
   cosPhase.value === 'thinking' ? 'Thinking ...' : cosPhase.value === 'working' ? 'Working' : 'Idle',
 )
-/** Site label follows where CoS is (e.g. 老板房), not where the Boss is looking (230). */
-const siteLabel = computed(() => cos.currentRoom?.title?.trim() || '页面')
-
 function isMacPlatform(): boolean {
   if (typeof navigator === 'undefined') return false
   const uaData = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData
@@ -150,7 +147,7 @@ function toggleCosChat(): void {
         :class="{ 'is-bad': status.state !== 'ok' }"
         @click.stop="toggleCosChat"
       >
-        <span class="cos-status-text" data-testid="cos-status-text"><span class="cos-status-tag cos-status-shortcut" data-testid="cos-shortcut-tag">{{ shortcutLabel }}</span>{{ ' ' }}<span class="cos-status-name">CoS</span>{{ ' ' }}<span class="cos-status-tag cos-status-site" data-testid="cos-site-tag">site: {{ siteLabel }}</span>{{ ' ' }}<span class="cos-status-sep" aria-hidden="true">·</span>{{ ' ' }}<span class="cos-status-phase" data-testid="cos-phase"><span class="cos-status-dot" aria-hidden="true"></span>{{ phaseText }}</span></span>
+        <span class="cos-status-text" data-testid="cos-status-text"><span class="cos-status-tag cos-status-shortcut" data-testid="cos-shortcut-tag">{{ shortcutLabel }}</span>{{ ' ' }}<span class="cos-status-name">CoS</span>{{ ' ' }}<span class="cos-status-sep" aria-hidden="true">·</span>{{ ' ' }}<span class="cos-status-phase" data-testid="cos-phase"><span class="cos-status-dot" aria-hidden="true"></span>{{ phaseText }}</span></span>
         <span
           v-if="chat.unreadCount > 0"
           class="cos-status-unread"
@@ -271,22 +268,6 @@ function toggleCosChat(): void {
   font-size: 13px;
   font-weight: 600;
   letter-spacing: .01em;
-}
-.cos-status-site {
-  display: inline-block;
-  max-width: 200px;
-  padding: 0 var(--space-2);
-  border: 1px solid var(--hair);
-  border-radius: 999px;
-  background: var(--sheet-2);
-  color: var(--muted);
-  font-family: var(--sans);
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 18px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  vertical-align: middle;
 }
 .cos-status-sep {
   flex: 0 0 auto;
