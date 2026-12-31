@@ -1493,7 +1493,7 @@ describe('CoSChat issue references and page-flip records (PRD-04)', () => {
   })
 })
 
-describe('CoSChat project switcher header and {project: …} prefix (236)', () => {
+describe('CoSChat project switcher header and structured project context (#102)', () => {
   it('renders the header dropdown from the projects store and defaults to the routed project', async () => {
     const { wrapper, router } = await mountChat({
       withRouter: true,
@@ -1520,7 +1520,7 @@ describe('CoSChat project switcher header and {project: …} prefix (236)', () =
     expect((select.element as HTMLSelectElement).value).toBe('p2')
   })
 
-  it('prepends {project: <name>} to the sent message and renders it in the bubble', async () => {
+  it('sends the selected project as structured message data and keeps the text clean', async () => {
     const { wrapper, hub } = await mountChat({
       withRouter: true,
       path: '/projects/p1/playbook',
@@ -1537,12 +1537,17 @@ describe('CoSChat project switcher header and {project: …} prefix (236)', () =
 
     await typeAndSend(wrapper, '<p>这个先做</p>', '这个先做')
     expect(hub.state.posts).toHaveLength(1)
-    expect(hub.state.posts[0]).toMatchObject({ content: ['{project: Other Project} 这个先做'] })
+    expect(hub.state.posts[0]).toMatchObject({
+      content: ['这个先做'],
+      data: { projectId: 'p2', projectName: 'Other Project' },
+    })
+    expect(JSON.stringify(hub.state.posts[0])).not.toContain('{project:')
     const bubbles = wrapper.findAll('[data-testid="message-item"]')
-    expect(bubbles.at(-1)!.text()).toContain('{project: Other Project} 这个先做')
+    expect(bubbles.at(-1)!.text()).toContain('这个先做')
+    expect(bubbles.at(-1)!.text()).not.toContain('{project:')
   })
 
-  it('sends no prefix when no project is selected, and clearing the select removes it', async () => {
+  it('sends no project context when none is selected, and clearing the select removes it', async () => {
     const { wrapper, hub } = await mountChat({
       withRouter: true,
       path: '/rooms',
@@ -1553,18 +1558,23 @@ describe('CoSChat project switcher header and {project: …} prefix (236)', () =
     await typeAndSend(wrapper, '<p>没有项目</p>', '没有项目')
     expect(hub.state.posts).toHaveLength(1)
     expect(hub.state.posts[0]).toMatchObject({ content: ['没有项目'] })
+    expect(hub.state.posts[0]).not.toHaveProperty('data')
 
-    // A manual pick adds the prefix; clearing it again stops prefixing.
+    // A manual pick attaches structured context; clearing it again drops it.
     await select.setValue('p1')
     await nextTick()
     await typeAndSend(wrapper, '<p>有项目</p>', '有项目')
     expect(hub.state.posts).toHaveLength(2)
-    expect(hub.state.posts[1]).toMatchObject({ content: ['{project: Agent Groups} 有项目'] })
+    expect(hub.state.posts[1]).toMatchObject({
+      content: ['有项目'],
+      data: { projectId: 'p1', projectName: 'Agent Groups' },
+    })
 
     await select.setValue('')
     await nextTick()
     await typeAndSend(wrapper, '<p>又不选</p>', '又不选')
     expect(hub.state.posts).toHaveLength(3)
     expect(hub.state.posts[2]).toMatchObject({ content: ['又不选'] })
+    expect(hub.state.posts[2]).not.toHaveProperty('data')
   })
 })

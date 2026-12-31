@@ -113,6 +113,8 @@ export interface ComposerPayload {
   issueRefs?: ComposerIssueRef[]
   /** Quoted-reference card sent as message `data.ref`. */
   reference?: ReferenceCard
+  /** Structured message data attached at send time (e.g. CoS project context). */
+  data?: Record<string, unknown>
 }
 
 export type CoSStatus =
