@@ -39,7 +39,11 @@ import (
 // issue 60 adds image_upload (+1) = 74;
 // #92 P2 adds request_withdraw (submitter withdraws a pending handback, +1) = 75.
 // issue 73 adds issue_docs_list/add/remove (+3) = 78;
+<<<<<<< HEAD
 // task_search adds cross-issue task query (+1) = 79.
+=======
+// #92 P2b adds pending_requests (CoS unified pending-requests query, +1) = 79.
+>>>>>>> 258abb80 (feat(requests): unified pending-requests read model + pending_requests tool + dashboard API (#92 P2b))
 const wantToolCount = 79
 
 // fakeRuntime implements runtime.Port for application-layer tests.
