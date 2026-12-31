@@ -449,8 +449,12 @@ func validateNodeRuntimeModel(node shared.Node, runtimeName, model string) error
 	if model == "" {
 		return nil
 	}
+	// Only enforce the advertised list when model discovery actually succeeded.
+	// A failed probe (modelsStatus "error", list unknown/stale) cannot say
+	// anything about which models are valid, so it must not block a runtime
+	// switch or config save (#121).
 	switch strings.TrimSpace(rt.ModelsStatus) {
-	case "", "unsupported", "unknown":
+	case "", "unsupported", "unknown", "error":
 		return nil
 	}
 	for _, m := range rt.Models {

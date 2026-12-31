@@ -372,7 +372,25 @@ async function startNode2() {
   // Give the hub a moment to finish RegisterNodeConnection after the node's
   // hello write; the node prints "connected" right after writing hello.
   await sleep(300);
+  // #56 N3: a freshly started node reports lifecycle=recovering for ~15s and
+  // the Hub projects status=recovering, which rejects agent creation on it
+  // with NODE_OFFLINE. Wait until the projection is online again (#123).
+  await waitNode2Online();
   return proc;
+}
+
+// waitNode2Online waits until node2 finishes its post-restart recovering
+// window and the Hub projects status=online again. A stale `online` from the
+// pre-restart lastSeenAt TTL window does not count: online only settles once
+// the recovering projection was observed.
+async function waitNode2Online(timeoutMs = Math.max(opts.timeoutMs, 45_000)) {
+  let sawRecovering = false;
+  await waitFor('node2 online after restart (recovering window)', async () => {
+    const node = await getNode(ctx.api, ctx.ids.node2, { allow404: true });
+    if (!node) return null;
+    if (node.status === 'recovering') sawRecovering = true;
+    return node.status === 'online' && sawRecovering ? node : null;
+  }, { timeoutMs, intervalMs: 200 });
 }
 
 // stopNode2 stops the node process but keeps the registration/token/node.json
