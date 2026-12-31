@@ -137,8 +137,9 @@ const BaseVersion = 100
 // remove a released entry. v101 is the knowledge-doc-images migration (#60);
 // v102 is the platform-skill override marker (#58); v103 is the task dispatch
 // anchors migration (#85); v104 is the issue related docs migration (#73);
-// v105 is the agent token usage events (#99); v106 adds the authoritative task
-// done_at (#99); v107 adds the agent runtime start time (#99).
+// v105 is the watchdogs migration (#70).
+// v106 is the agent token usage events (#99); v107 adds the authoritative task
+// done_at (#99); v108 adds the agent runtime start time (#99).
 var migrations = []migration{
 	{
 		version: 101,
@@ -180,10 +181,35 @@ CREATE INDEX idx_issue_related_docs_issue ON issue_related_docs(issue_id, sort_o
 	},
 	{
 		version: 105,
+		name:    "watchdogs",
+		sql: `CREATE TABLE watchdogs (
+  id                   TEXT PRIMARY KEY,
+  name                 TEXT NOT NULL DEFAULT '',
+  created_by           TEXT NOT NULL DEFAULT '',
+  target_agent_id      TEXT NOT NULL DEFAULT '',
+  trigger_kind         TEXT NOT NULL DEFAULT '',
+  schedule             TEXT NOT NULL DEFAULT '',
+  at_time              TEXT NOT NULL DEFAULT '',
+  after_seconds        INTEGER,
+  message              TEXT NOT NULL DEFAULT '',
+  status               TEXT NOT NULL DEFAULT '',
+  expires_at           TEXT NOT NULL DEFAULT '',
+  next_fire_at         TEXT,
+  last_fired_at        TEXT NOT NULL DEFAULT '',
+  fire_count           INTEGER NOT NULL DEFAULT 0,
+  callback_secret_hash TEXT NOT NULL DEFAULT '',
+  created_at           TEXT NOT NULL,
+  updated_at           TEXT NOT NULL
+);
+CREATE INDEX idx_watchdogs_status_next_fire ON watchdogs(status, next_fire_at);
+CREATE INDEX idx_watchdogs_target ON watchdogs(target_agent_id);`,
+	},
+	{
+		version: 106,
 		name:    "agent token usage events",
 		sql: `
 -- Append-only per-write token usage events behind the dashboard token time
--- series (issue 99). Historical usage before v105 has no events: the series
+-- series (issue 99). Historical usage before v106 has no events: the series
 -- starts from the first recorded event (existing cumulative totals stay in
 -- agent_token_usage and are not backfilled).
 CREATE TABLE agent_token_usage_events (
@@ -201,7 +227,7 @@ CREATE INDEX idx_agent_token_usage_events_agent_at ON agent_token_usage_events(a
 `,
 	},
 	{
-		version: 106,
+		version: 107,
 		name:    "task done_at",
 		// Authoritative completion time for the dashboard task throughput. It is
 		// the latest real transition into done, matching the live rule in
@@ -228,7 +254,7 @@ UPDATE tasks SET done_at = (SELECT MAX(a.created_at) FROM audit_log a
 UPDATE tasks SET done_source = 'audit' WHERE done_at IS NOT NULL AND done_source IS NULL;`,
 	},
 	{
-		version: 107,
+		version: 108,
 		name:    "agent runtime started_at",
 		// When the agent's runtime last came up (starting -> idle/running). Set
 		// by the status writers; no backfill, so pre-existing agents stay NULL

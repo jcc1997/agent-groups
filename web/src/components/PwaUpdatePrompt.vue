@@ -62,7 +62,7 @@ function update(): void {
   width: min(520px, calc(100vw - 2 * var(--space-4)));
   padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
   border: 1px solid var(--hair-strong);
-  border-radius: 10px;
+  border-radius: var(--radius-xl);
   background: var(--sheet);
   box-shadow: 0 12px 36px -18px rgba(27, 26, 23, 0.5);
 }
@@ -70,7 +70,7 @@ function update(): void {
   flex: 1 1 auto;
   min-width: 0;
   font-size: 11.5px;
-  line-height: 1.5;
+  line-height: var(--line-height-base);
   color: var(--ink);
 }
 .pwa-update-actions {
@@ -82,7 +82,7 @@ function update(): void {
   min-height: 28px;
   padding: 0 var(--space-2-5);
   border: 1px solid var(--hair-strong);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: none;
   color: var(--muted);
   font-size: 10.5px;

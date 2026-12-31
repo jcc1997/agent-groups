@@ -186,7 +186,7 @@ curl -fsS https://<domain>/api/v1/health
 ### 6.1 发布前（与 release.md 检查表一致）
 
 1. 固定候选完整 SHA，在**同一 SHA**、干净检出上跑 `make verify`（`umask 022`），保存日志与 SHA；`release.yml` 的 `verify` job 也会在同一 SHA 自动跑完整 `make verify` 并留存 `release-verify-log` artifact，但同 SHA 证据仍须按 release.md 检查表人工留存/核对，且部署需经过 `production` environment 审批（required reviewers 需管理员在 GitHub 远端配置；当前 private 仓库 当前仓库为 private，这些远端配置暂不做，不能依赖远端审批/保护）。
-2. 判断候选是否包含 SQLite schema migration：看 diff 是否改了 `internal/infra/sqlite/schema.sql` 或向 `internal/infra/sqlite/db.go` 的 `migrations` 追加了迁移（发布前改 `schema.sql`，发布后只追加 `db.go` 迁移；当前 `user_version = 107` = base v100 + 迁移 v101–v107）。有迁移时旧二进制打开新库会被拒绝。
+2. 判断候选是否包含 SQLite schema migration：看 diff 是否改了 `internal/infra/sqlite/schema.sql` 或向 `internal/infra/sqlite/db.go` 的 `migrations` 追加了迁移（发布前改 `schema.sql`，发布后只追加 `db.go` 迁移；当前 `user_version = 108` = base v100 + 迁移 v101–v108）。有迁移时旧二进制打开新库会被拒绝。
 3. 确认退路：按 §7 校验备份可读，必要时另做一份一致快照；明确回退人和停止条件。
 4. 取得 Boss 对版本、环境和回退边界的授权；不能拿正式标签演练。
 5. 记录：版本标签、SHA、上一稳定版本、操作者、回退人、备份文件路径/sha256、已知未验证项。

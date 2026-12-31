@@ -86,6 +86,9 @@ type Deps struct {
 	// Tracer is the OTel wrapper (obs-shape §3; optional).
 	Tracer *obs.Tracer
 	Logger *slog.Logger
+	// WatchdogTickInterval overrides the #70 watchdog scheduler cadence
+	// (default 5s). Zero selects DefaultWatchdogTickInterval.
+	WatchdogTickInterval time.Duration
 }
 
 // App is the application service root.
@@ -132,6 +135,9 @@ type App struct {
 	sayGateRetry     map[string]time.Time // rejected clientRequestIds that get one gate-free retry (#87 T2)
 	startedAt        time.Time
 	log              *slog.Logger
+
+	// watchdogTickInterval is the #70 watchdog scheduler cadence (0 = default).
+	watchdogTickInterval time.Duration
 
 	dispatcher *deliveryDispatcher
 	inbox      Inbox
@@ -323,6 +329,7 @@ func New(d Deps) *App {
 		sayGateRetry:           map[string]time.Time{},
 		startedAt:              time.Now().UTC(),
 		log:                    logger,
+		watchdogTickInterval:   d.WatchdogTickInterval,
 		nodeConns:              map[string]NodeConnection{},
 		nodeEvidence:           map[string]*nodeEvidence{},
 		healthSince:            map[string]healthSinceState{},
@@ -405,6 +412,12 @@ func (a *App) Start(ctx context.Context) {
 	go func() {
 		defer a.wg.Done()
 		a.metricsLoop(runCtx)
+	}()
+	// #70: watchdog scheduler (due-scan → CAS claim → fire Notice + audit).
+	a.wg.Add(1)
+	go func() {
+		defer a.wg.Done()
+		a.watchdogLoop(runCtx)
 	}()
 	a.wg.Add(1)
 	go func() {

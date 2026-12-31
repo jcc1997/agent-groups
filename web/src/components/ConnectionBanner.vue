@@ -73,15 +73,15 @@ function retry(): void {
   background: var(--red-soft);
   color: var(--ink);
   font-family: var(--mono);
-  font-size: 11px;
-  line-height: 1.5;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-base);
   letter-spacing: .02em;
 }
 .connection-banner-dot {
   flex: 0 0 auto;
   width: 6px;
   height: 6px;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   background: var(--red);
 }
 .connection-banner-retry {
@@ -93,7 +93,7 @@ function retry(): void {
   background: transparent;
   color: inherit;
   font: inherit;
-  line-height: 1.5;
+  line-height: var(--line-height-base);
   cursor: pointer;
 }
 .connection-banner-retry:hover:not(:disabled) {

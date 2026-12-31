@@ -42,11 +42,11 @@ func TestOpenFreshIsLatestVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("count tables: %v", err)
 	}
-	if count != 32 {
-		t.Fatalf("table count = %d, want 32 (31 regular + kb_fts)", count)
+	if count != 33 {
+		t.Fatalf("table count = %d, want 33 (32 regular + kb_fts)", count)
 	}
 
-	for _, name := range []string{"meta", "access_tokens", "projects", "issues", "tasks", "task_notes", "issue_related_docs", "rooms", "room_members", "messages", "request_decisions", "threads", "thread_followers", "cursors", "deliveries", "notices", "agents", "agent_configs", "agent_config_audits", "agent_error_events", "agent_token_usage", "agent_token_usage_events", "kb_fts", "audit_log", "outbox", "skills", "nodes", "node_join_tokens", "agent_sites", "persona_templates", "image_pool", "knowledge_doc_images"} {
+	for _, name := range []string{"meta", "access_tokens", "projects", "issues", "tasks", "task_notes", "issue_related_docs", "watchdogs", "rooms", "room_members", "messages", "request_decisions", "threads", "thread_followers", "cursors", "deliveries", "notices", "agents", "agent_configs", "agent_config_audits", "agent_error_events", "agent_token_usage", "agent_token_usage_events", "kb_fts", "audit_log", "outbox", "skills", "nodes", "node_join_tokens", "agent_sites", "persona_templates", "image_pool", "knowledge_doc_images"} {
 		var found string
 		if err := db.QueryRow(`SELECT name FROM sqlite_master WHERE name = ?`, name).Scan(&found); err != nil {
 			t.Fatalf("table %q missing: %v", name, err)
