@@ -14,7 +14,7 @@ Agent Groups Web UI 的设计 token 用 CSS 自定义属性表达。**唯一权�
 
 ## 现状说明
 
-- 系统 token 全部定义在 `tokens.css`，共 202 个。除 `tokens.css` 自身的派生引用外，每个 token 都至少被一处样式通过 `var()` 使用；未被引用的死 token 已删除。
+- 系统 token 全部定义在 `tokens.css`，共 203 个。除 `tokens.css` 自身的派生引用外，每个 token 都至少被一处样式通过 `var()` 使用；未被引用的死 token 已删除。
 - 同名不同值的旧定义已统一为设置页实际生效的值：`--settings-head-num` 为 `18px`，`--settings-head-gap` 为 `6px`。
 - 字号、圆角、动效时长已有语义 token（见「字体」「圆角与形状约定」「阴影与动效」）；新代码优先用它们，而不是直接写 px。
 
