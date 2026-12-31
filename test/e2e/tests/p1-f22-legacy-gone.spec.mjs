@@ -97,11 +97,11 @@ async function assertNoLegacyEntries(page, where) {
     ).toBe(0);
   }
 
-  // Sidebar has exactly the three current sections.
+  // Sidebar has exactly the current sections (dashboard added by #99).
   const navIds = await page
     .locator('.global-nav [data-testid^="nav-"]')
     .evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')).sort());
-  expect(navIds, `${where}: sidebar entries`).toEqual(['nav-leaders', 'nav-projects', 'nav-settings']);
+  expect(navIds, `${where}: sidebar entries`).toEqual(['nav-dashboard', 'nav-leaders', 'nav-projects', 'nav-settings']);
   expect(normalizeText(await page.locator('.global-nav').innerText()), `${where}: sidebar labels`).not.toMatch(
     /Secretary|秘书|会议|验收/i,
   );
