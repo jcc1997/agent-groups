@@ -109,7 +109,9 @@ stage_cmd() {
     test-web)          CMD='make test-web' ;;
     test-preview)      CMD='make test-preview' ;;
     test-contract)     CMD='go test ./internal/runtime -run TestRuntimeConformance -count=3' ;;
-    test-race)         CMD='go test -race ./internal/node ./internal/runtime/... ./internal/app ./internal/hub ./internal/infra/sqlite -count=1' ;;
+    # Keep this in sync with the Makefile test-race target: go test's default
+    # 10m timeout panics under verify load (alpha.17, #131).
+    test-race)         CMD='go test -race ./internal/node ./internal/runtime/... ./internal/app ./internal/hub ./internal/infra/sqlite -count=1 -timeout=20m' ;;
     build)             CMD='make build' ;;
     test-distributed)  CMD='make test-distributed-only' ;;
     e2e)               CMD='make test-frontend SKIP_BUILD=1 ONLY=e2e' ;;

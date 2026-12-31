@@ -1503,6 +1503,14 @@ func TestStartAgentSpawnFailureAfterFatalEventCountsAttempt(t *testing.T) {
 	if ag.Status != shared.AgentError || ag.LastError != "fatal during spawn" {
 		t.Fatalf("agent after spawn-failure-after-fatal = %+v, want error with event lastError", ag)
 	}
+	// recordErrorEpisode inserts the episode row first and sends the
+	// agent.error Notice right after; data_version based polling can observe
+	// the row before the async notice insert commits (and a premature
+	// t.Fatalf cancels the test ctx mid-insert). Wait for the notice instead
+	// of asserting immediately, then still pin exactly one per episode.
+	waitUntil(t, "leader agent.error notice", func() bool {
+		return len(agentErrorNotices(t, f.env, f.leaderA)) == 1
+	})
 	if notices := agentErrorNotices(t, f.env, f.leaderA); len(notices) != 1 {
 		t.Fatalf("leader agent.error notices = %d, want 1 (no duplicate episode notice)", len(notices))
 	}
