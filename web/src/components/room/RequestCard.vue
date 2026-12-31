@@ -181,6 +181,18 @@ const titleHref = computed(() => {
   return ''
 })
 
+/** Only truly external targets open in a new window/tab; in-app routes stay in the PWA window. */
+const titleExternal = computed(() => titleTarget.value?.kind === 'external')
+
+function onTitleClick(event: MouseEvent): void {
+  if (titleExternal.value) return
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+  event.preventDefault()
+  event.stopPropagation()
+  const href = titleHref.value
+  if (href) void router.push(href)
+}
+
 /* --------------------------- waiting/decided ---------------------------- */
 
 function actorName(actor: RequestState['decidedBy'], fallback = ''): string {
@@ -419,8 +431,9 @@ function onCardClick(): void {
           data-testid="request-title"
           :href="titleHref"
           :title="titleInfo.title"
-          target="_blank"
-          rel="noopener noreferrer"
+          :target="titleExternal ? '_blank' : undefined"
+          :rel="titleExternal ? 'noopener noreferrer' : undefined"
+          @click="onTitleClick"
         >{{ titleInfo.text }}</a>
         <span v-else class="request-title" data-testid="request-title">{{ titleInfo.text }}</span>
         <span class="request-chevron" aria-hidden="true">›</span>
