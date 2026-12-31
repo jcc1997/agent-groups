@@ -1083,6 +1083,70 @@ type PendingHandback struct {
 	IssueTitle  string `json:"issueTitle,omitempty"`
 }
 
+// PendingRequestTarget is one target of a pending request: an issue (final
+// rollup), a task (handback) or both (a handback links its task to the issue).
+type PendingRequestTarget struct {
+	IssueID     string `json:"issueId,omitempty"`
+	IssueNumber int    `json:"issueNumber,omitempty"`
+	IssueTitle  string `json:"issueTitle,omitempty"`
+	TaskID      string `json:"taskId,omitempty"`
+	TaskNumber  int    `json:"taskNumber,omitempty"`
+	TaskTitle   string `json:"taskTitle,omitempty"`
+}
+
+// PendingRequest is the unified read-only "currently awaiting a decision" row
+// served by the pending_requests MCP tool and GET /api/v1/pending-requests
+// (Dashboard #99 "当前待审批" consumes the same App read model). It covers the
+// three undecided request kinds: handback, final_rollup and proposal. Age and
+// Stale are derived against the read time (stale = pending longer than
+// PendingHandbackStaleAfter); nothing here is persisted.
+type PendingRequest struct {
+	Kind             string                 `json:"kind"` // handback|final_rollup|proposal
+	RequestMessageID string                 `json:"requestMessageId"`
+	RoomID           string                 `json:"roomId"`
+	Title            string                 `json:"title,omitempty"`
+	Body             string                 `json:"body,omitempty"`
+	AuthorID         string                 `json:"authorId,omitempty"`
+	AuthorName       string                 `json:"authorName,omitempty"`
+	ProjectID        string                 `json:"projectId,omitempty"`
+	ProjectIDs       []string               `json:"projectIds,omitempty"`
+	MultiProject     bool                   `json:"multiProject,omitempty"`
+	Targets          []PendingRequestTarget `json:"targets"`
+	IssueID          string                 `json:"issueId,omitempty"`
+	IssueNumber      int                    `json:"issueNumber,omitempty"`
+	IssueTitle       string                 `json:"issueTitle,omitempty"`
+	IssueIDs         []string               `json:"issueIds,omitempty"`
+	TaskID           string                 `json:"taskId,omitempty"`
+	TaskNumber       int                    `json:"taskNumber,omitempty"`
+	TaskTitle        string                 `json:"taskTitle,omitempty"`
+	Status           string                 `json:"status"` // pending
+	CreatedAt        string                 `json:"createdAt,omitempty"`
+	AgeSeconds       int64                  `json:"ageSeconds"`
+	Age              string                 `json:"age"`
+	Stale            bool                   `json:"stale"`
+	URL              string                 `json:"url,omitempty"`
+	Link             string                 `json:"link,omitempty"`
+}
+
+// PendingRequestFilter narrows PendingRequests; the zero value returns every
+// pending request (oldest first).
+type PendingRequestFilter struct {
+	Kind      string // handback|final_rollup|proposal ("" = all)
+	IssueID   string // matches any target issue id
+	ProjectID string // matches any target issue's project (final_rollup: any issue)
+	AuthorID  string
+	StaleOnly bool
+	Limit     int
+}
+
+// PendingRequestsResult is the unified pending-request query result: total
+// matching rows plus the limit-capped page (oldest first).
+type PendingRequestsResult struct {
+	Total int              `json:"total"`
+	Limit int              `json:"limit"`
+	Items []PendingRequest `json:"items"`
+}
+
 // WorkOverview is the compact global read model returned by the CoS-only
 // work_overview tool. All arrays are non-nil (empty arrays when no data).
 // The projects/awaitingCoS fields keep their original shape; agents,
