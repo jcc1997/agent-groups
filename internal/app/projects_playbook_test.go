@@ -32,7 +32,7 @@ func latestProjectAudit(t *testing.T, env *appEnv, action, target string) (actor
 
 func requireStarterPlaybook(t *testing.T, content string) {
 	t.Helper()
-	for _, heading := range []string{"## Track", "## Frame", "## Brief", "## Handback", "## Rollup", "## Proposal"} {
+	for _, heading := range []string{"## Track", "## Frame", "## Brief", "## Handback", "## Rollup", "## Proposal", "## 文档"} {
 		if !strings.Contains(content, heading) {
 			t.Fatalf("starter playbook missing %q:\n%s", heading, content)
 		}
@@ -43,6 +43,8 @@ func requireStarterPlaybook(t *testing.T, content string) {
 		"没做到和没验证的写在最前",
 		"有变化就说：做完了什么、卡在哪、接下来做什么",
 		"背景、几个方案和代价、推荐哪个",
+		"外部开发者单独 clone 仓库",
+		"放仓库：产品、架构、代码、运行、测试、发布等外部开发者需要的文档",
 	} {
 		if !strings.Contains(content, want) {
 			t.Fatalf("starter playbook missing PRD 8.7 text %q:\n%s", want, content)
@@ -61,7 +63,7 @@ func TestProjectPlaybookStarterToolsAndIsolation(t *testing.T) {
 	cosID, _ := env.seedCoS()
 
 	beforeCreate := env.app.Bus().LastID()
-	created, toolErr := env.callTool(cosID, "project_create", map[string]any{
+	created, toolErr := env.callToolFull(cosID, "project_create", map[string]any{
 		"name": "记账本", "description": "家庭账本",
 	})
 	if toolErr != nil {
@@ -94,7 +96,7 @@ func TestProjectPlaybookStarterToolsAndIsolation(t *testing.T) {
 
 	// Every role can playbook_read; projectId/content/updatedAt are returned.
 	for _, actorID := range []string{leaderID, workerID, cosID} {
-		res, rerr := env.callTool(actorID, "playbook_read", map[string]any{"projectId": projectID})
+		res, rerr := env.callToolFull(actorID, "playbook_read", map[string]any{"projectId": projectID})
 		if rerr != nil {
 			t.Fatalf("playbook_read as %s: %v", actorID, rerr)
 		}
@@ -214,7 +216,7 @@ func TestProjectPlaybookStarterToolsAndIsolation(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("create legacy project: %v", err)
 	}
-	legacyRead, legacyErr := env.callTool(leaderID, "playbook_read", map[string]any{"projectId": legacyID})
+	legacyRead, legacyErr := env.callToolFull(leaderID, "playbook_read", map[string]any{"projectId": legacyID})
 	if legacyErr != nil || legacyRead.(map[string]any)["content"] != work.StarterPlaybook() {
 		t.Fatalf("legacy playbook_read = %v err=%v", legacyRead, legacyErr)
 	}
@@ -290,7 +292,7 @@ func TestProjectLocationArchiveAndPermissions(t *testing.T) {
 	}
 
 	// Valid repo project.
-	repoAny, toolErr := env.callTool(cosID, "project_create", map[string]any{
+	repoAny, toolErr := env.callToolFull(cosID, "project_create", map[string]any{
 		"name": "repo-proj", "description": "r", "repoUrl": "https://example.invalid/r.git", "defaultBranch": "main",
 	})
 	if toolErr != nil {
@@ -303,7 +305,7 @@ func TestProjectLocationArchiveAndPermissions(t *testing.T) {
 	}
 
 	// Valid machine project.
-	machineAny, toolErr := env.callTool(cosID, "project_create", map[string]any{
+	machineAny, toolErr := env.callToolFull(cosID, "project_create", map[string]any{
 		"name": "machine-proj", "nodeId": nodeID, "directory": "/srv/machine",
 	})
 	if toolErr != nil {
@@ -337,7 +339,7 @@ func TestProjectLocationArchiveAndPermissions(t *testing.T) {
 	}
 
 	// Switch repo -> machine location, then clear machine with empty strings.
-	switchedAny, uerr := env.callTool(cosID, "project_update", map[string]any{
+	switchedAny, uerr := env.callToolFull(cosID, "project_update", map[string]any{
 		"projectId": repoID, "repoUrl": "", "defaultBranch": "", "nodeId": nodeID, "directory": "/srv/repo",
 	})
 	if uerr != nil {
@@ -347,7 +349,7 @@ func TestProjectLocationArchiveAndPermissions(t *testing.T) {
 	if switched["nodeId"] != nodeID || switched["directory"] != "/srv/repo" || switched["repoUrl"] != nil || switched["defaultBranch"] != nil {
 		t.Fatalf("switched location = %v", switched)
 	}
-	clearedAny, uerr := env.callTool(cosID, "project_update", map[string]any{
+	clearedAny, uerr := env.callToolFull(cosID, "project_update", map[string]any{
 		"projectId": repoID, "nodeId": "", "directory": "",
 	})
 	if uerr != nil {
@@ -528,7 +530,7 @@ func TestPlaybookUpdateRejectsMissingOrEmptyContent(t *testing.T) {
 	env := newAppEnv(t)
 	ctx := context.Background()
 	cosID, _ := env.seedCoS()
-	created, toolErr := env.callTool(cosID, "project_create", map[string]any{"name": "guard"})
+	created, toolErr := env.callToolFull(cosID, "project_create", map[string]any{"name": "guard"})
 	if toolErr != nil {
 		t.Fatalf("project_create: %v", toolErr)
 	}
