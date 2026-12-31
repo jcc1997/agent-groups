@@ -871,3 +871,82 @@ describe('issue #115 T1a Wave2: issue-detail source CSS contracts', () => {
     expect(rule('.issue-tag--select')).toMatch(/padding:\s*2px 10px/)
   })
 })
+
+/* -------------------------------------------------------------------------- */
+/* issue #115 T1a Wave2: agent-config-page + cos-status source CSS contracts  */
+/* -------------------------------------------------------------------------- */
+
+// Moved verbatim from test/smoke/agent-config-page.test.ts and
+// test/smoke/cos-status.test.ts (pure CSS / source regex assertions that read
+// LeaderConfig.vue / settings.css / AppTopbar.vue). Assertions, regexes and
+// messages are unchanged.
+
+describe('issue #115 T1a Wave2: agent-config-page + cos-status source CSS contracts', () => {
+  it('styles config header icon buttons square and centered with ~18px icons (feedback 211)', () => {
+    const files = [
+      'src/components/LeaderConfig.vue',
+    ]
+    for (const file of files) {
+      const source = read(file)
+      const match = source.match(/\.config-icon-btn\s*\{([^}]*)\}/)
+      expect(match, file).not.toBeNull()
+      const rule = match?.[1] ?? ''
+      expect(rule, file).toContain('width: 32px')
+      expect(rule, file).toContain('height: 32px')
+      expect(rule, file).toContain('padding: 0')
+      expect(rule, file).toContain('display: inline-flex')
+      expect(rule, file).toContain('align-items: center')
+      expect(rule, file).toContain('justify-content: center')
+    }
+    // Feedback 209: switch rows keep the left label and the switch aligned on
+    // the same center line.
+    const settingsCss = read('src/styles/settings.css')
+    expect(settingsCss).toMatch(/\.ui-field--row[^{]*\.switch[^{]*\{[^}]*align-items:\s*center/)
+  })
+
+  it('cos status pill source: centered pill, tag, text, shortcut, name, phase and dot contracts', () => {
+    // Centered at the top: absolute 50% left/top with translate(-50%, -50%).
+    const source = read('src/components/AppTopbar.vue')
+    const statusRule = /\.cos-status\s*\{([^}]*)\}/.exec(source)?.[1] ?? ''
+    expect(statusRule).toMatch(/position:\s*absolute/)
+    expect(statusRule).toMatch(/left:\s*50%/)
+    expect(statusRule).toMatch(/top:\s*50%/)
+    expect(statusRule).toMatch(/transform:\s*translate\(-50%,\s*-50%\)/)
+    // 192: readable 13-14px ink text, constrained so it never overlaps brand/right.
+    expect(statusRule).toMatch(/font-size:\s*1[34]px/)
+    expect(statusRule).toMatch(/color:\s*var\(--ink\)/)
+    expect(statusRule).toMatch(/max-width:\s*calc\(100% - \d+px\)/)
+    const tagRule = /\.cos-status-tag\s*\{([^}]*)\}/.exec(source)?.[1] ?? ''
+    expect(tagRule).toMatch(/border:\s*1px solid var\(--hair/)
+    expect(tagRule).toMatch(/border-radius:/)
+    expect(tagRule).toMatch(/background:\s*var\(--sheet-2\)/)
+    // 197: unified 32px pill with hairline border, sheet background and hover.
+    expect(statusRule).toMatch(/height:\s*32px/)
+    expect(statusRule).toMatch(/border:\s*1px solid var\(--hair\)/)
+    expect(statusRule).toMatch(/border-radius:\s*999px/)
+    expect(statusRule).toMatch(/background:\s*var\(--sheet\)/)
+    expect(source).toMatch(/\.cos-status:hover\s*\{[^}]*border-color:\s*var\(--hair-strong\)/)
+    const textRule = /\.cos-status-text\s*\{([^}]*)\}/.exec(source)?.[1] ?? ''
+    expect(textRule).toMatch(/display:\s*(inline-)?flex/)
+    expect(textRule).toMatch(/align-items:\s*center/)
+    expect(textRule).toMatch(/gap:/)
+    const shortcutRule = /\.cos-status-shortcut\s*\{([^}]*)\}/.exec(source)?.[1] ?? ''
+    expect(shortcutRule).toMatch(/font-family:\s*var\(--mono\)/)
+    expect(shortcutRule).toMatch(/box-shadow:/)
+    const nameRule = /\.cos-status-name\s*\{([^}]*)\}/.exec(source)?.[1] ?? ''
+    expect(nameRule).toMatch(/color:\s*var\(--ink\)/)
+    expect(nameRule).toMatch(/font-weight:\s*[56]00/)
+    // #110: the site chip (and its CSS) is removed from the topbar.
+    expect(source).not.toContain('cos-status-site')
+    const phaseRule = /\.cos-status-phase\s*\{([^}]*)\}/.exec(source)?.[1] ?? ''
+    expect(phaseRule).toMatch(/display:\s*(inline-)?flex/)
+    expect(phaseRule).toMatch(/font-weight:\s*[56]00/)
+    const dotRule = /\.cos-status-dot\s*\{([^}]*)\}/.exec(source)?.[1] ?? ''
+    expect(dotRule).toMatch(/border-radius:\s*50%/)
+    expect(source).toMatch(/\.cos-status\.is-thinking\s+\.cos-status-dot[^{]*\{[^}]*background:/)
+    expect(source).toMatch(/\.cos-status\.is-working\s+\.cos-status-phase[^{]*\{[^}]*color:\s*var\(--copper-ink\)/)
+    expect(source).toMatch(/\.cos-status\.is-bad\s+\.cos-status-dot[^{]*\{[^}]*background:\s*var\(--red\)/)
+    expect(source).toContain('@media (prefers-reduced-motion: reduce)')
+    expect(source).not.toContain("import Avatar from './ui/Avatar.vue'")
+  })
+})
