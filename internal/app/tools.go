@@ -1035,12 +1035,20 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	a.markTurnVisible(agentID, room.ID)
 	a.enqueueSendBatch(ctx, room.ID, agentID, createdMsgs, pendingInvite)
 	out := map[string]any{"messages": createdMsgs}
-	// Feedback #86: a Niuma replying inside a task-anchored thread while their
-	// own in_progress task differs gets an actionable advisory. Sending still
-	// succeeds (cross-task coordination is legitimate); the warning keeps a
-	// wrong-thread reply visible instead of silent.
+	// Feedback #86: advisory-only warnings. Sending always succeeds; each
+	// warning keeps a likely bookkeeping mistake visible to the sender.
+	advisories := make([]string, 0, 2)
+	// A Niuma replying inside a task-anchored thread while their own
+	// in_progress task differs (T1).
 	if warning, werr := a.sayThreadTaskWarning(ctx, a.store, agent, room.ID, targets); werr == nil && warning != "" {
-		out["warning"] = warning
+		advisories = append(advisories, warning)
+	}
+	// One message/batch anchoring two or more tasks in one thread (T3).
+	if warning := a.sayMultiTaskAnchorWarning(ctx, a.store, createdMsgs); warning != "" {
+		advisories = append(advisories, warning)
+	}
+	if len(advisories) > 0 {
+		out["warning"] = strings.Join(advisories, "\n")
 	}
 	return out, nil
 }
