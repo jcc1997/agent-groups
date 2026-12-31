@@ -188,14 +188,29 @@ CREATE INDEX idx_agent_token_usage_events_agent_at ON agent_token_usage_events(a
 	{
 		version: 105,
 		name:    "task done_at",
-		// Authoritative completion time for the dashboard task throughput.
-		// Backfill prefers the task.complete audit, then the earliest audit that
-		// set status=done. There is no updated_at fallback: a task with no audit
-		// trail keeps done_at NULL and is reported as missing.
+		// Authoritative completion time for the dashboard task throughput. It is
+		// the latest real transition into done, matching the live rule in
+		// UpdateTask: a task reopened and completed again takes the later time.
+		// A transition is proven by its audit row: task.complete; task.status with
+		// status done and a fromStatus that is not done; task.update whose
+		// changes.status goes from a non-done value to done. Edits made while the
+		// task is already done do not count. Detail that is not valid JSON is
+		// skipped instead of failing the migration. A task with no proof keeps
+		// done_at NULL; updated_at is never used.
 		sql: `ALTER TABLE tasks ADD COLUMN done_at TEXT;
 ALTER TABLE tasks ADD COLUMN done_source TEXT;
-UPDATE tasks SET done_at = (SELECT MIN(a.created_at) FROM audit_log a WHERE a.target = tasks.id AND a.action = 'task.complete'), done_source = 'audit' WHERE status = 'done' AND done_at IS NULL AND EXISTS (SELECT 1 FROM audit_log a WHERE a.target = tasks.id AND a.action = 'task.complete');
-UPDATE tasks SET done_at = (SELECT MIN(a.created_at) FROM audit_log a WHERE a.target = tasks.id AND a.action IN ('task.status', 'task.update') AND json_extract(a.detail, '$.status') = 'done'), done_source = 'audit' WHERE status = 'done' AND done_at IS NULL AND EXISTS (SELECT 1 FROM audit_log a WHERE a.target = tasks.id AND a.action IN ('task.status', 'task.update') AND json_extract(a.detail, '$.status') = 'done');`,
+UPDATE tasks SET done_at = (SELECT MAX(a.created_at) FROM audit_log a
+  WHERE a.target = tasks.id
+    AND (
+      a.action = 'task.complete'
+      OR (a.action = 'task.status'
+          AND (CASE WHEN json_valid(a.detail) THEN json_extract(a.detail, '$.status') END) = 'done'
+          AND (CASE WHEN json_valid(a.detail) THEN json_extract(a.detail, '$.fromStatus') END) <> 'done')
+      OR (a.action = 'task.update'
+          AND (CASE WHEN json_valid(a.detail) THEN json_extract(a.detail, '$.changes.status.to') END) = 'done'
+          AND (CASE WHEN json_valid(a.detail) THEN json_extract(a.detail, '$.changes.status.from') END) <> 'done')
+    )) WHERE status = 'done' AND done_at IS NULL;
+UPDATE tasks SET done_source = 'audit' WHERE done_at IS NOT NULL AND done_source IS NULL;`,
 	},
 	{
 		version: 106,

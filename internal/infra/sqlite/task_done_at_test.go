@@ -77,6 +77,51 @@ func TestTaskDoneAtFollowsStatusTransitions(t *testing.T) {
 	}
 }
 
+// A task already done with no recorded completion time (a legacy row) must stay
+// without one when it is edited: only a real transition into done stamps.
+func TestTaskLegacyDoneEditKeepsDoneAtEmpty(t *testing.T) {
+	db, store := openTaskT3TestStore(t)
+	ctx := context.Background()
+	seedTaskT3Project(t, store, "p_legacy")
+	seedTaskT3Issue(t, store, "p_legacy", "i_legacy")
+
+	task := shared.Task{ID: "t_legacy", IssueID: "i_legacy", Title: "Legacy", Status: shared.TaskDone, DependsOn: "[]",
+		CreatedAt: "2026-12-01T00:00:00Z", UpdatedAt: "2026-12-01T00:00:00Z"}
+	if err := store.CreateTask(ctx, task); err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+	// Simulate a legacy done row that predates done_at.
+	if _, err := db.Exec(`UPDATE tasks SET done_at = NULL, done_source = NULL WHERE id = 't_legacy'`); err != nil {
+		t.Fatalf("clear done_at: %v", err)
+	}
+
+	task.Title = "Legacy renamed"
+	task.UpdatedAt = "2026-12-31T09:00:00Z"
+	if err := store.UpdateTask(ctx, task); err != nil {
+		t.Fatalf("edit legacy done task: %v", err)
+	}
+	at, source := taskDoneAt(t, db, "t_legacy")
+	if at != nil || source != nil {
+		t.Fatalf("legacy done edit wrote done_at=%v source=%v, want NULL/NULL", at, source)
+	}
+
+	// Leaving and re-entering done is a real transition and stamps again.
+	task.Status = shared.TaskInProgress
+	task.UpdatedAt = "2026-12-31T10:00:00Z"
+	if err := store.UpdateTask(ctx, task); err != nil {
+		t.Fatalf("reopen legacy: %v", err)
+	}
+	task.Status = shared.TaskDone
+	task.UpdatedAt = "2026-12-31T11:00:00Z"
+	if err := store.UpdateTask(ctx, task); err != nil {
+		t.Fatalf("complete again: %v", err)
+	}
+	at, source = taskDoneAt(t, db, "t_legacy")
+	if at != "2026-12-31T11:00:00Z" || source != "recorded" {
+		t.Fatalf("after re-completing: done_at=%v source=%v", at, source)
+	}
+}
+
 func TestTaskCreatedDoneStampsDoneAt(t *testing.T) {
 	_, store := openTaskT3TestStore(t)
 	ctx := context.Background()
@@ -100,9 +145,9 @@ func TestTaskCreatedDoneStampsDoneAt(t *testing.T) {
 	}
 }
 
+// Backfill rules for migration v105, against audit rows seeded at v104.
 func TestTaskDoneAtBackfillFromAudit(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hub.db")
-	// Build a v104 database (everything before the done_at migration).
 	var pre []migration
 	for _, m := range migrations {
 		if m.version <= 104 {
@@ -119,29 +164,44 @@ func TestTaskDoneAtBackfillFromAudit(t *testing.T) {
 	store := db.NewStore()
 	seedTaskT3Project(t, store, "p_bf")
 	seedTaskT3Issue(t, store, "p_bf", "i_bf")
-	// All seeded tasks carry an updated_at that must never become done_at.
-	for _, id := range []string{"t_complete", "t_status", "t_none", "t_open"} {
+	tasks := []string{"t_complete", "t_reopen", "t_status", "t_title", "t_noise", "t_badjson", "t_none", "t_open"}
+	// Every seeded task has an updated_at that must never become done_at.
+	for _, id := range tasks {
 		if _, err := db.Exec(`INSERT INTO tasks (id, issue_id, project_id, number, title, status, depends_on, created_at, updated_at)
 			VALUES (?, 'i_bf', 'p_bf', 0, ?, ?, '[]', '2026-12-01T00:00:00Z', '2026-12-31T23:00:00Z')`,
 			id, id, shared.TaskInProgress); err != nil {
 			t.Fatalf("seed task %s: %v", id, err)
 		}
 	}
-	if _, err := db.Exec(`UPDATE tasks SET status = 'done' WHERE id IN ('t_complete', 't_status', 't_none')`); err != nil {
-		t.Fatalf("mark done: %v", err)
+	for _, id := range []string{"t_complete", "t_reopen", "t_status", "t_title", "t_noise", "t_badjson", "t_none"} {
+		if _, err := db.Exec(`UPDATE tasks SET status = 'done' WHERE id = ?`, id); err != nil {
+			t.Fatalf("mark done: %v", err)
+		}
 	}
 	audits := []struct{ action, target, detail, at string }{
-		// t_complete: task.complete wins over an earlier status=done audit.
-		{"task.status", "t_complete", `{"status":"done"}`, "2026-12-31T08:00:00Z"},
+		// t_complete: task.complete always counts as a transition into done.
+		{"task.status", "t_complete", `{"status":"done","fromStatus":"in_progress"}`, "2026-12-31T08:00:00Z"},
 		{"task.complete", "t_complete", `{}`, "2026-12-31T10:00:00Z"},
-		// t_status: no task.complete, earliest status=done from task.status.
-		{"task.update", "t_status", `{"status":"in_progress"}`, "2026-12-31T06:00:00Z"},
-		{"task.status", "t_status", `{"status":"done"}`, "2026-12-31T09:30:00Z"},
-		{"task.status", "t_status", `{"status":"done"}`, "2026-12-31T11:00:00Z"},
-		// t_none: done but no done audit at all; updated_at must not be used.
-		{"task.status", "t_none", `{"status":"in_progress"}`, "2026-12-31T07:00:00Z"},
-		// t_open: a done audit exists but the task is not done now.
-		{"task.status", "t_open", `{"status":"done"}`, "2026-12-31T05:00:00Z"},
+		// t_reopen: done, reopened, done again: the latest real transition wins.
+		{"task.status", "t_reopen", `{"status":"done","fromStatus":"in_progress"}`, "2026-12-31T09:00:00Z"},
+		{"task.status", "t_reopen", `{"status":"in_progress","fromStatus":"done"}`, "2026-12-31T10:00:00Z"},
+		{"task.status", "t_reopen", `{"status":"done","fromStatus":"in_progress"}`, "2026-12-31T11:00:00Z"},
+		// t_status: a done -> done audit is not a transition; the real one wins.
+		{"task.status", "t_status", `{"status":"done","fromStatus":"done"}`, "2026-12-31T12:00:00Z"},
+		{"task.status", "t_status", `{"status":"done","fromStatus":"in_progress"}`, "2026-12-31T09:30:00Z"},
+		// t_title: only the status change counts; a later title edit does not.
+		{"task.update", "t_title", `{"changed":["status"],"changes":{"status":{"from":"in_progress","to":"done"}}}`, "2026-12-31T06:30:00Z"},
+		{"task.update", "t_title", `{"changed":["title"],"changes":{"title":{"from":"a","to":"b"}}}`, "2026-12-31T13:00:00Z"},
+		// t_noise: a done -> done task.update and a done -> done task.status only.
+		{"task.update", "t_noise", `{"changed":["status"],"changes":{"status":{"from":"done","to":"done"}}}`, "2026-12-31T07:30:00Z"},
+		{"task.status", "t_noise", `{"status":"done","fromStatus":"done"}`, "2026-12-31T07:40:00Z"},
+		// t_badjson: an invalid detail must not fail the migration; the valid complete wins.
+		{"task.status", "t_badjson", `{not json`, "2026-12-31T05:00:00Z"},
+		{"task.complete", "t_badjson", `{}`, "2026-12-31T14:00:00Z"},
+		// t_none: done with no proof at all; updated_at must not be used.
+		{"task.status", "t_none", `{"status":"in_progress","fromStatus":"backlog"}`, "2026-12-31T07:00:00Z"},
+		// t_open: a real done transition exists but the task is open now.
+		{"task.status", "t_open", `{"status":"done","fromStatus":"in_progress"}`, "2026-12-31T05:00:00Z"},
 	}
 	for _, a := range audits {
 		if _, err := db.Exec(`INSERT INTO audit_log (actor_id, action, target, detail, created_at) VALUES ('x', ?, ?, ?, ?)`,
@@ -153,7 +213,7 @@ func TestTaskDoneAtBackfillFromAudit(t *testing.T) {
 
 	db, err = openWithMigrations(path, migrations)
 	if err != nil {
-		t.Fatalf("migrate to done_at: %v", err)
+		t.Fatalf("migrate to done_at (invalid JSON must not fail it): %v", err)
 	}
 	defer func() { _ = db.Close() }()
 	if v, _ := db.SchemaVersion(); v != LatestVersion {
@@ -164,7 +224,11 @@ func TestTaskDoneAtBackfillFromAudit(t *testing.T) {
 		at, source any
 	}{
 		"t_complete": {"2026-12-31T10:00:00Z", "audit"},
+		"t_reopen":   {"2026-12-31T11:00:00Z", "audit"},
 		"t_status":   {"2026-12-31T09:30:00Z", "audit"},
+		"t_title":    {"2026-12-31T06:30:00Z", "audit"},
+		"t_noise":    {nil, nil},
+		"t_badjson":  {"2026-12-31T14:00:00Z", "audit"},
 		"t_none":     {nil, nil},
 		"t_open":     {nil, nil},
 	}

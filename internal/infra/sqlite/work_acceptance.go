@@ -504,8 +504,8 @@ func (c *conn) UpdateTask(ctx context.Context, t shared.Task) error {
 	// stamps it once (kept on later edits while done); leaving done clears it.
 	_, err := c.exec(ctx,
 		`UPDATE tasks SET title = ?, description = ?, completion_criteria = ?, brief = ?, status = ?, owner_agent_id = ?, branch = ?, mr_url = ?, depends_on = ?, thread_root_id = ?, dispatch_message_id = ?, dispatch_room_id = ?, updated_at = ?,
-		        done_at = CASE WHEN ? = 'done' THEN COALESCE(done_at, ?) ELSE NULL END,
-		        done_source = CASE WHEN ? = 'done' THEN COALESCE(done_source, '`+taskDoneSourceRecorded+`') ELSE NULL END
+		        done_at = CASE WHEN ? = 'done' THEN CASE WHEN status = 'done' THEN done_at ELSE ? END ELSE NULL END,
+		        done_source = CASE WHEN ? = 'done' THEN CASE WHEN status = 'done' THEN done_source ELSE '`+taskDoneSourceRecorded+`' END ELSE NULL END
 		 WHERE id = ?`,
 		t.Title, t.Description, t.CompletionCriteria, t.Brief, t.Status, nullable(t.OwnerAgentID),
 		t.Branch, t.MRURL, t.DependsOn,
