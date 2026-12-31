@@ -12,9 +12,9 @@ Agent Groups Web UI 的设计语言文档区：所有**产品与实现**层面�
 
 ## 与代码的关系
 
-- token 的权威定义是 CSS：`web/src/styles/tokens.css`、`web/src/styles/app.css` 的 `:root` 与 `html[data-theme="dark"]`、`web/src/styles/message-width.css` 的 `:root`。`docs/ui/tokens.md` 只做参考，不定义第二套 token。
+- token 的唯一权威来源是 `web/src/styles/tokens.css`（`:root` 与 `html[data-theme="dark"]`）；其他样式文件只通过 `var()` 引用。`docs/ui/tokens.md` 只做参考，不定义第二套 token。
 - 共享组件在 `web/src/components/ui/`，样式在 `web/src/styles/`；页面样式按层（`@layer tokens, base, components, pages, utilities`）组织。
-- 同源检查：`go test ./internal/domain/agents -run TestDocsUI -count=1`，校验文档 token 与 CSS 一一对应、文档里引用的 token 都真实存在。改 token 的 PR 同一个 PR 改 CSS 和 [tokens](tokens.md)。
+- 同源检查：`go test ./internal/domain/agents -run TestDocsUI -count=1`，校验文档 token 与 `tokens.css` 一一对应、文档里引用的 token 都真实存在，且其他样式文件不再定义系统 token。改 token 的 PR 同一个 PR 改 CSS 和 [tokens](tokens.md)。
 
 ## 边界
 

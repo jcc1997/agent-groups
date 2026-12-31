@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest'
 
 const webRoot = process.cwd()
 const appCss = readFileSync(resolve(webRoot, 'src/styles/app.css'), 'utf8')
+const tokensCss = readFileSync(resolve(webRoot, 'src/styles/tokens.css'), 'utf8')
 const messageWidthCss = readFileSync(resolve(webRoot, 'src/styles/message-width.css'), 'utf8')
 
 /** Returns all declaration bodies whose selector list lists `selector` verbatim. */
@@ -30,10 +31,10 @@ describe('markdown table borders', () => {
   })
 
   it('border tokens resolve in both light and dark themes', () => {
-    const darkStart = appCss.indexOf('html[data-theme="dark"]')
+    const darkStart = tokensCss.indexOf('html[data-theme="dark"]')
     expect(darkStart).toBeGreaterThan(0)
-    const light = appCss.slice(0, darkStart)
-    const dark = appCss.slice(darkStart)
+    const light = tokensCss.slice(0, darkStart)
+    const dark = tokensCss.slice(darkStart)
     expect(light).toMatch(/--hair:\s*#/)
     expect(dark).toMatch(/--hair:\s*#/)
     expect(light).toMatch(/--sheet-2:\s*#/)

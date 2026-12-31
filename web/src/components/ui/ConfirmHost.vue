@@ -100,7 +100,7 @@ watch(
 
 <style scoped>
 .confirm-backdrop {
-  z-index: 150;
+  z-index: var(--z-modal);
 }
 .confirm-dialog {
   width: min(420px, 100%);
@@ -108,12 +108,12 @@ watch(
 .confirm-title {
   font-family: var(--serif);
   font-size: 22px;
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
   line-height: 1.25;
 }
 .confirm-body {
-  font-size: 12px;
-  line-height: 1.7;
+  font-size: var(--font-size-md);
+  line-height: var(--line-height-loose);
   color: var(--ink-2);
 }
 .confirm-note {

@@ -40,7 +40,7 @@
 }
 
 .board-block {
-  padding: var(--space-1-75) 0 var(--space-2-25);
+  padding: var(--board-block-pt) 0 var(--board-block-pb);
 }
 
 .board-h2 {
