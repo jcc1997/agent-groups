@@ -391,7 +391,7 @@ onMounted(() => {
 }
 .agent-knowledge-kicker {
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: var(--font-size-2xs);
   color: var(--muted);
   letter-spacing: 0;
 }
@@ -399,7 +399,7 @@ onMounted(() => {
   margin: var(--space-1) 0 0;
   font-family: var(--serif);
   font-size: 18px;
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
   color: var(--ink);
   line-height: 1.3;
   overflow-wrap: anywhere;
@@ -410,7 +410,7 @@ onMounted(() => {
   gap: var(--space-2);
 }
 .agent-knowledge-picker-label {
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   color: var(--muted);
 }
 .agent-knowledge-select {
@@ -437,14 +437,14 @@ onMounted(() => {
 }
 .agent-knowledge-search-input {
   width: 100%;
-  padding-left: 28px;
+  padding-left: var(--space-7);
 }
 .agent-knowledge-hits {
   display: grid;
   gap: var(--space-2);
   padding: var(--space-2);
   border: 1px solid var(--hair);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--sheet-2);
 }
 .agent-knowledge-hits-head {
@@ -454,13 +454,13 @@ onMounted(() => {
   gap: var(--space-2);
 }
 .agent-knowledge-hits-title {
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   color: var(--muted);
   overflow-wrap: anywhere;
 }
 .agent-knowledge-hits-count {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: var(--font-size-xs);
   color: var(--muted);
   white-space: nowrap;
 }
@@ -473,11 +473,11 @@ onMounted(() => {
 }
 .agent-knowledge-hit {
   display: grid;
-  gap: 2px;
+  gap: var(--space-0-5);
   width: 100%;
   padding: var(--space-1-5) var(--space-2);
   border: 1px solid transparent;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: var(--sheet);
   color: inherit;
   font: inherit;
@@ -491,14 +491,14 @@ onMounted(() => {
 }
 .agent-knowledge-hit-path {
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   color: var(--ink);
   overflow-wrap: anywhere;
 }
 .agent-knowledge-hit-snippet {
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   color: var(--muted);
-  line-height: 1.5;
+  line-height: var(--line-height-base);
   overflow-wrap: anywhere;
 }
 .agent-knowledge-body {
@@ -525,22 +525,22 @@ onMounted(() => {
 }
 .agent-knowledge-file-path {
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   color: var(--ink);
   overflow-wrap: anywhere;
 }
 .agent-knowledge-file-meta {
-  font-size: 10px;
+  font-size: var(--font-size-xs);
   color: var(--muted);
   white-space: nowrap;
 }
 .agent-knowledge-file-loading {
   padding: var(--space-3) 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--font-size-md);
 }
 .agent-knowledge-markdown {
-  font-size: 13px;
+  font-size: var(--font-size-lg);
   line-height: 1.8;
   color: var(--ink-2);
   overflow-wrap: anywhere;

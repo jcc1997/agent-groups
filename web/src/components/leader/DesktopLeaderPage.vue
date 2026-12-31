@@ -1068,11 +1068,11 @@ function roleOfMessage(message: LeaderMessage): string {
 <style scoped>
 .msg-target-hint {
   margin: 0 0 var(--space-2);
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   color: var(--muted);
 }
 :deep(.is-msg-target) {
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--copper-soft);
   box-shadow: 0 0 0 3px rgba(160, 78, 44, .3);
   animation: msg-target-flash 1.4s var(--ease);
@@ -1091,15 +1091,15 @@ function roleOfMessage(message: LeaderMessage): string {
 .room-unreplied { display: inline-flex; align-items: center; gap: var(--space-1-5); color: var(--amber); }
 .room-retry {
   border: 1px solid currentColor;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: none;
   color: inherit;
-  font-size: 9px;
-  line-height: 1.5;
+  font-size: var(--font-size-2xs);
+  line-height: var(--line-height-base);
   padding: 0 var(--space-1);
   cursor: pointer;
 }
-.room-action-error { margin: 0 0 var(--space-2); font-size: 11px; color: var(--red); line-height: 1.6; }
+.room-action-error { margin: 0 0 var(--space-2); font-size: var(--font-size-sm); color: var(--red); line-height: var(--line-height-relaxed); }
 .room-empty { padding: var(--space-5) 0; }
 .load-earlier-row { display: flex; justify-content: center; margin: var(--space-2) 0; }
 .load-earlier { color: var(--muted); }
@@ -1116,8 +1116,8 @@ function roleOfMessage(message: LeaderMessage): string {
   border-radius: 4px;
   background: none;
   color: inherit;
-  font-size: 10px;
-  line-height: 1.5;
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-base);
   padding: 0 var(--space-1-5);
   cursor: pointer;
 }
@@ -1160,7 +1160,7 @@ function roleOfMessage(message: LeaderMessage): string {
 .room-head-sep {
   flex: 0 0 auto;
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: var(--font-size-xs);
   color: var(--hair-strong);
 }
 .room-head-node,
@@ -1170,7 +1170,7 @@ function roleOfMessage(message: LeaderMessage): string {
   font-size: var(--room-meta-size);
   color: var(--muted);
   letter-spacing: .03em;
-  line-height: 1.4;
+  line-height: var(--line-height-snug);
 }
 .room-head-node { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .room-head-runtime,

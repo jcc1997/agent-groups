@@ -1587,22 +1587,22 @@ onBeforeUnmount(() => {
 .config-icon-btn :deep(.btn-spinner) { margin-right: 0; }
 .config-actions { flex-wrap: wrap; justify-content: flex-end; row-gap: var(--space-1); }
 .config-archived-note { margin: 0 0 var(--space-2); }
-.config-error { margin: 0 0 var(--space-2); color: var(--red); font-size: 11px; line-height: 1.6; }
-.config-dirty { margin: 0 0 var(--space-2); font-family: var(--mono); font-size: 9px; color: var(--amber); }
-.config-inherit-tag { display: inline-block; margin-left: var(--space-1-5); font-family: var(--mono); font-size: 8px; color: var(--amber); border: 1px solid var(--amber); border-radius: 3px; padding: 0 3px; vertical-align: 1px; }
-.config-readonly-inline { font-family: var(--mono); font-size: 12px; line-height: 36px; color: var(--ink-2); }
+.config-error { margin: 0 0 var(--space-2); color: var(--red); font-size: var(--font-size-sm); line-height: var(--line-height-relaxed); }
+.config-dirty { margin: 0 0 var(--space-2); font-family: var(--mono); font-size: var(--font-size-2xs); color: var(--amber); }
+.config-inherit-tag { display: inline-block; margin-left: var(--space-1-5); font-family: var(--mono); font-size: 8px; color: var(--amber); border: 1px solid var(--amber); border-radius: var(--radius-xs); padding: 0 var(--space-0-75); vertical-align: 1px; }
+.config-readonly-inline { font-family: var(--mono); font-size: var(--font-size-md); line-height: 36px; color: var(--ink-2); }
 .node-id { font-size: 10.5px; color: var(--muted); overflow-wrap: anywhere; }
 .config-actions-row { display: flex; align-items: center; gap: var(--space-2-5); margin-top: var(--space-3); flex-wrap: wrap; }
 .config-now-card { overflow: hidden; }
 .config-now-top { display: flex; align-items: flex-start; gap: var(--space-4); padding: var(--space-3) var(--space-3-5); }
-.config-now-pending { margin: 0; padding: var(--space-1-5) var(--space-3-5); border-top: 1px solid var(--hair); background: var(--sheet-2); color: var(--copper-ink); font-size: 11px; line-height: 1.6; }
-.config-now-state { display: inline-flex; align-items: center; gap: var(--space-1-5); flex: 0 0 auto; padding: var(--space-1) var(--space-2); border: 1px solid var(--hair); border-radius: 999px; background: var(--sheet-2); font-size: 11px; font-weight: 500; color: var(--ink-2); white-space: nowrap; }
+.config-now-pending { margin: 0; padding: var(--space-1-5) var(--space-3-5); border-top: 1px solid var(--hair); background: var(--sheet-2); color: var(--copper-ink); font-size: var(--font-size-sm); line-height: var(--line-height-relaxed); }
+.config-now-state { display: inline-flex; align-items: center; gap: var(--space-1-5); flex: 0 0 auto; padding: var(--space-1) var(--space-2); border: 1px solid var(--hair); border-radius: var(--radius-pill); background: var(--sheet-2); font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); color: var(--ink-2); white-space: nowrap; }
 .config-now-state[data-tone='busy'] { color: var(--copper-ink); border-color: var(--copper); }
 .config-now-state[data-tone='off'] { color: var(--muted); }
 .config-now-facts { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-2) var(--space-5); }
 .config-now-field { display: grid; gap: var(--space-0-75); min-width: 0; }
 .config-now-label { font-family: var(--mono); font-size: 8.5px; letter-spacing: .04em; color: var(--muted); }
-.config-now-value { font-size: 12px; font-weight: 500; color: var(--ink); overflow-wrap: anywhere; }
+.config-now-value { font-size: var(--font-size-md); font-weight: var(--font-weight-medium); color: var(--ink); overflow-wrap: anywhere; }
 .config-now-field.is-error .config-now-value { color: var(--red); }
 .config-now-error { color: var(--red); }
 .config-actions-row.config-now-actions { margin-top: 0; padding: var(--space-2) var(--space-3-5); border-top: 0; background: var(--sheet-2); border-radius: 0 0 var(--settings-radius, 10px) var(--settings-radius, 10px); gap: var(--space-1-5); }
@@ -1611,10 +1611,10 @@ onBeforeUnmount(() => {
 .prompt-fixed-head { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
 .prompt-layer-head { margin: 0; }
 .prompt-fields :deep(.ui-field__hint) { white-space: normal; }
-.config-fallback summary { font-size: 11px; font-weight: 500; color: var(--muted); }
+.config-fallback summary { font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); color: var(--muted); }
 .config-toggles { display: grid; }
 .config-toggles :deep(.ui-row__main) { min-width: 0; }
-.config-toggles :deep(.ui-row-label b) { display: inline-flex; align-items: center; gap: var(--space-1-5); font-size: 12.5px; font-weight: 500; }
+.config-toggles :deep(.ui-row-label b) { display: inline-flex; align-items: center; gap: var(--space-1-5); font-size: 12.5px; font-weight: var(--font-weight-medium); }
 .config-num-input { width: 88px; }
 .team-list { display: grid; gap: var(--space-2); }
 .niuma-row {
@@ -1630,7 +1630,7 @@ onBeforeUnmount(() => {
 .niuma-row:hover { border-color: var(--hair-strong); }
 .niuma-main { min-width: 0; display: grid; gap: var(--space-1); }
 .niuma-top { display: flex; align-items: center; gap: var(--space-1-5); flex-wrap: wrap; min-width: 0; }
-.niuma-name { font-size: 13px; font-weight: 500; }
+.niuma-name { font-size: var(--font-size-lg); font-weight: var(--font-weight-medium); }
 .niuma-slug { font-size: 8.5px; color: var(--muted); }
 .niuma-status { display: inline-flex; align-items: center; gap: var(--space-1); margin-left: auto; font-family: var(--mono); font-size: 8.5px; color: var(--muted); white-space: nowrap; }
 .niuma-meta-line { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); font-size: 9.5px; color: var(--muted); align-items: center; }

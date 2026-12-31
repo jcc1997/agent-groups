@@ -862,8 +862,8 @@ onBeforeUnmount(() => {
 .cos-card-title {
   margin: 0 0 var(--space-2-5);
   font-family: var(--serif);
-  font-size: 16px;
-  font-weight: 500;
+  font-size: var(--font-size-2xl);
+  font-weight: var(--font-weight-medium);
   line-height: 1.3;
   color: var(--ink);
 }
@@ -876,27 +876,27 @@ onBeforeUnmount(() => {
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
   gap: var(--space-2) var(--space-4);
 }
-.cos-space-item { display: grid; gap: 2px; min-width: 0; }
-.cos-space-k { font-size: 10px; color: var(--muted); }
-.cos-space-v { font-size: 11px; color: var(--ink-2); overflow-wrap: anywhere; }
+.cos-space-item { display: grid; gap: var(--space-0-5); min-width: 0; }
+.cos-space-k { font-size: var(--font-size-xs); color: var(--muted); }
+.cos-space-v { font-size: var(--font-size-sm); color: var(--ink-2); overflow-wrap: anywhere; }
 .cos-inline-error {
   margin: 0;
-  font-size: 11px;
-  line-height: 1.6;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-relaxed);
   color: var(--red);
 }
 .cos-inline-warn {
   margin: var(--space-2) 0 0;
-  font-size: 11px;
-  line-height: 1.6;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-relaxed);
   color: var(--amber);
 }
 .settings-error {
   font-size: 11.5px;
-  line-height: 1.6;
+  line-height: var(--line-height-relaxed);
   color: var(--red);
 }
-.cos-dirty-hint { font-size: 10px; color: var(--muted); }
+.cos-dirty-hint { font-size: var(--font-size-xs); color: var(--muted); }
 .cos-prompt-head {
   display: flex;
   align-items: flex-start;
@@ -909,12 +909,12 @@ onBeforeUnmount(() => {
 .cos-fixed-layers { margin-top: var(--space-3); }
 .cos-fixed-note {
   margin: var(--space-1-5) 0 0;
-  font-size: 11px;
-  line-height: 1.6;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-relaxed);
   color: var(--muted);
 }
 .cos-fixed-layer { margin-top: var(--space-2); }
-.cos-fixed-layer b { display: block; font-size: 11.5px; font-weight: 600; color: var(--ink); }
+.cos-fixed-layer b { display: block; font-size: 11.5px; font-weight: var(--font-weight-semibold); color: var(--ink); }
 .cos-fixed-layer p { margin: var(--space-0-5) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .cos-skill-head {
   display: flex;
@@ -929,8 +929,8 @@ onBeforeUnmount(() => {
   border: 0;
   background: none;
   padding: 0;
-  font-size: 11px;
-  line-height: 1.5;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-base);
   color: var(--copper-ink);
   cursor: pointer;
 }
@@ -938,7 +938,7 @@ onBeforeUnmount(() => {
 .cos-icon-spin { animation: cos-icon-spin 0.8s linear infinite; }
 @keyframes cos-icon-spin { to { transform: rotate(360deg); } }
 .cos-skill-list { max-height: 240px; overflow: auto; }
-.cos-skill-list :deep(.ui-checkbox) { align-self: flex-start; margin-top: 2px; }
+.cos-skill-list :deep(.ui-checkbox) { align-self: flex-start; margin-top: var(--space-0-5); }
 .cos-actions { display: flex; align-items: center; gap: var(--space-1-5); flex-wrap: wrap; }
 .cos-save-hint { margin-top: var(--space-2); }
 .cos-save-hint:empty { display: none; }
