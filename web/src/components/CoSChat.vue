@@ -11,6 +11,7 @@ import { useViewContextSync } from '../composables/useViewContextSync'
 import { useCoSStore } from '../stores/cos'
 import { useCosChatStore } from '../stores/cosChat'
 import { usePageRouterStore } from '../stores/pageRouter'
+import { useProjectsStore } from '../stores/projects'
 import { useViewContextStore } from '../stores/viewContext'
 import BossConversation from './BossConversation.vue'
 import Button from './ui/Button.vue'
@@ -33,6 +34,7 @@ const injectedRouter = useRouter() as ReturnType<typeof useRouter> | undefined
 const cosStore = useCoSStore()
 const chatStore = useCosChatStore()
 const pageRouter = usePageRouterStore()
+const projects = useProjectsStore()
 const viewContext = useViewContextStore()
 const { sources } = useViewContextSync()
 
@@ -130,6 +132,23 @@ watch(
    is viewing and was removed (feedback 134). */
 const routeProjectId = computed(() => projectIdFromUrl(viewContext.viewUrl))
 
+/* Feedback 236: a small project switcher in the chat header. It starts on the
+   routed project and lets the Boss override it for the next send. */
+const selectedProjectId = ref('')
+watch(
+  routeProjectId,
+  (id) => {
+    selectedProjectId.value = id
+  },
+  { immediate: true },
+)
+const selectedProject = computed(() =>
+  projects.projects.find((project) => project.id === selectedProjectId.value),
+)
+function onProjectSelect(event: Event): void {
+  selectedProjectId.value = (event.target as HTMLSelectElement).value
+}
+
 function pageFlipLabel(url: string): string {
   return pageLabelWithAnchor(url, sources)
 }
@@ -181,7 +200,14 @@ watch(
 
 function sendFromConversation(payload: ComposerPayload): Promise<string | null> {
   const context = { viewId: viewContext.viewId, viewUrl: viewContext.viewUrl }
-  return Promise.resolve(send(payload, context))
+  return Promise.resolve(send(withProjectContext(payload), context))
+}
+
+function withProjectContext(payload: ComposerPayload): ComposerPayload {
+  const name = selectedProject.value?.name?.trim()
+  const text = payload.text.trim()
+  if (!name || !text) return payload
+  return { ...payload, text: `{project: ${name}} ${text}` }
 }
 
 function navigateTo(path: string): void {
@@ -301,6 +327,7 @@ onMounted(() => {
     document.addEventListener('pointerdown', onDocumentPointerDown)
   }
   if (!initialised.value) void load()
+  void projects.loadProjects()
 })
 
 onBeforeUnmount(() => {
@@ -327,6 +354,24 @@ onBeforeUnmount(() => {
     :data-cos-chat-pending="chatStore.pending ? 'true' : undefined"
     aria-label="CoS Chat：和 CoS 的对话"
   >
+    <div class="cos-chat-project-header" data-testid="cos-chat-project-header">
+      <label class="cos-chat-project-label" for="cos-chat-project-select">项目</label>
+      <select
+        id="cos-chat-project-select"
+        class="cos-chat-project-select"
+        data-testid="cos-chat-project-select"
+        aria-label="切换 CoS 对话项目"
+        @change="onProjectSelect"
+      >
+        <option value="" :selected="selectedProjectId === ''">不指定项目</option>
+        <option
+          v-for="project in projects.projects"
+          :key="project.id"
+          :value="project.id"
+          :selected="project.id === selectedProjectId"
+        >{{ project.name }}</option>
+      </select>
+    </div>
     <div
       v-if="status.state !== 'ok'"
       class="cos-chat-error"
@@ -463,6 +508,39 @@ onBeforeUnmount(() => {
     width .22s var(--ease, cubic-bezier(.22, .61, .36, 1)),
     max-width .22s var(--ease, cubic-bezier(.22, .61, .36, 1));
 }
+.cos-chat-project-header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+  padding: var(--space-1-5) var(--space-3);
+  border-bottom: 1px solid var(--hair);
+  background: var(--sheet);
+}
+.cos-chat.is-collapsed .cos-chat-project-header { display: none; }
+.cos-chat-project-label {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.cos-chat-project-select {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--hair);
+  border-radius: 6px;
+  background: var(--sheet-2);
+  color: var(--ink);
+  font-size: 11px;
+  line-height: 1.5;
+  padding: 2px var(--space-1-5);
+  cursor: pointer;
+}
+.cos-chat-project-select:hover { border-color: var(--copper); }
+.cos-chat-project-select:focus-visible { outline: 2px solid var(--copper); outline-offset: 1px; }
 .cos-chat-error {
   position: relative;
   flex: 0 0 auto;

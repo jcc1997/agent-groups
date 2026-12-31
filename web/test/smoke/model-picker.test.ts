@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { nextTick } from 'vue'
 import { mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
@@ -136,6 +138,27 @@ describe('ModelPicker.vue', () => {
     const chip = wrapper.get('[data-testid="model-selected"]')
     expect(chip.text()).toContain('acme/custom-1')
     expect(chip.findAll('[data-testid="model-source-badge"]')).toHaveLength(0)
+  })
+
+  it('36: centres the clear × on the right of the selected chip', () => {
+    const wrapper = mount(ModelPicker, {
+      props: { options: PROBE_OPTIONS, modelValue: 'opencode-go/hy4-flash', source: 'probe' },
+    })
+    const chip = wrapper.get('[data-testid="model-selected"]')
+    const main = chip.get('.model-selected-main')
+    const clear = chip.get('[data-testid="model-clear"]')
+    // The text group wraps inside the chip; the clear button stays a direct
+    // flex child so align-items:center centres it on the full chip height.
+    expect(main.element.parentElement).toBe(chip.element)
+    expect(clear.element.parentElement).toBe(chip.element)
+    expect(main.text()).toContain('HY4 Flash')
+
+    const sfc = readFileSync(resolve(process.cwd(), 'src/components/ui/ModelPicker.vue'), 'utf8')
+    const selectedRule = sfc.slice(sfc.indexOf('.model-selected {'), sfc.indexOf('.model-selected-main {'))
+    expect(selectedRule).toContain('align-items: center;')
+    expect(sfc).toMatch(/\.model-selected-main\s*\{[^}]*flex-wrap:\s*wrap;/)
+    expect(sfc).toMatch(/\.model-selected-label\s*\{[^}]*text-overflow:\s*ellipsis;/)
+    expect(sfc).toMatch(/\.model-clear\s*\{[^}]*flex:\s*0 0 auto;/)
   })
 })
 

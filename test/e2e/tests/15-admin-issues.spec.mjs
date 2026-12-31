@@ -257,7 +257,7 @@ test('T4-ADMIN issue cancel/reopen UI + config rollback + FTS incremental', asyn
       const req = await issueStatus(hub, reqB.id);
       return `${req.status}:${req.acceptanceRound}`;
     }, { timeout: 20_000 })
-    .toBe('open:1');
+    .toBe('ready:1');
 
   // N16 config audits + rollback (boss API).
   const patch = (prompt) =>

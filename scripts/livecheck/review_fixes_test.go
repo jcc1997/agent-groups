@@ -4,7 +4,6 @@ import (
 	"io"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -124,70 +123,12 @@ func TestTokenNeverPrinted(t *testing.T) {
 	}
 }
 
-func gitTest(t *testing.T, root string, args ...string) string {
-	t.Helper()
-	out, err := gitOutput(root, args...)
-	if err != nil {
-		t.Fatalf("git %v: %v", args, err)
-	}
-	return out
-}
-
-func TestPlaybookPayloadCommitSanity(t *testing.T) {
-	root := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(root, repoSkillDir), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, repoSkillDir, "x.md"), []byte("# x\n\nbody\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	pb := "# Agent Groups 项目运行手册（v3.0）\n\nhello\n"
-	pbPath := filepath.Join(root, filepath.FromSlash(repoPlaybookPath))
-	if err := os.MkdirAll(filepath.Dir(pbPath), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(pbPath, []byte(pb), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	gitTest(t, root, "init", "-q")
-	gitTest(t, root, "config", "user.email", "livecheck@example.invalid")
-	gitTest(t, root, "config", "user.name", "livecheck test")
-	gitTest(t, root, "add", "-A")
-	gitTest(t, root, "commit", "-q", "-m", "init")
-	first := gitTest(t, root, "rev-parse", "HEAD")
-
-	out := filepath.Join(t.TempDir(), "payload.md")
-	args := []string{"--repo-root", root, "--synced-at", "2026-12-19T12:00:00Z", "--output", out}
-	if code := runPlaybookPayload(args); code != 0 {
-		t.Fatalf("payload with HEAD commit code = %d, want 0", code)
-	}
-	raw, err := os.ReadFile(out)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res := evaluatePlaybook([]byte(pb), string(raw)); !res.OK {
-		t.Fatalf("payload roundtrip failed: %+v", res.Problems)
-	}
-
-	// Uncommitted Playbook change is refused unless --allow-dirty.
-	if err := os.WriteFile(pbPath, []byte(pb+"changed\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if code := runPlaybookPayload(args); code != 2 {
-		t.Fatalf("dirty payload code = %d, want 2", code)
-	}
-	gitTest(t, root, "add", "-A")
-	gitTest(t, root, "commit", "-q", "-m", "change")
-	// Old commit no longer contains the current Playbook.
-	if code := runPlaybookPayload(append(args, "--source-commit", first)); code != 2 {
-		t.Fatalf("stale source commit code = %d, want 2", code)
-	}
-	// Non-existent source commit is refused.
-	if code := runPlaybookPayload(append(args, "--source-commit", strings.Repeat("0", 40))); code != 2 {
-		t.Fatalf("missing source commit code = %d, want 2", code)
-	}
-	// New HEAD works.
-	if code := runPlaybookPayload(args); code != 0 {
-		t.Fatalf("payload with new HEAD code = %d, want 0", code)
+func TestPlaybookPayloadRetired(t *testing.T) {
+	// Since 2026-12-29 the Hub project Playbook is the single authoritative
+	// source and repo docs/project/playbook.md is a pointer page; the old
+	// repo-to-Hub payload exporter is retired and must exit 2.
+	code := runPlaybookPayload([]string{"--repo-root", "."})
+	if code != 2 {
+		t.Fatalf("retired playbook-payload code = %d, want 2", code)
 	}
 }

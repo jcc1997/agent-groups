@@ -176,7 +176,7 @@ func TestIssueT2HTTPCreatePatchChangesAndNotices(t *testing.T) {
 	beforeEvent = env.app.Bus().LastID()
 	status, body = env.do(http.MethodPatch, "/api/v1/issues/"+issue1ID, env.boss, map[string]any{
 		"title": "Boss 改后", "goal": "新背景", "frame": "Boss Frame", "track": "QA", "priority": "low",
-		"waitingOnIssueId": issue2ID, "ownerAgentId": leaderB, "status": shared.IssueOpen,
+		"waitingOnIssueId": issue2ID, "ownerAgentId": leaderB, "status": shared.IssueInProgress,
 	})
 	if status != http.StatusOK {
 		t.Fatalf("PATCH full = %d %v", status, body)
@@ -184,7 +184,7 @@ func TestIssueT2HTTPCreatePatchChangesAndNotices(t *testing.T) {
 	patched := dataOf(t, body)["issue"].(map[string]any)
 	if patched["title"] != "Boss 改后" || patched["goal"] != "新背景" || patched["frame"] != "Boss Frame" ||
 		patched["track"] != "QA" || patched["priority"] != "low" || patched["waitingOnIssueId"] != issue2ID ||
-		patched["ownerAgentId"] != leaderB || patched["status"] != shared.IssueOpen {
+		patched["ownerAgentId"] != leaderB || patched["status"] != shared.IssueInProgress {
 		t.Fatalf("PATCH full issue = %v", patched)
 	}
 	cosNotice := hubIssueWorkNotice(t, env, cosID, "Boss 改了 issue #1『Boss 改后』")
@@ -240,7 +240,7 @@ func TestIssueT2HTTPCreatePatchChangesAndNotices(t *testing.T) {
 			t.Fatalf("PATCH %s = %d %v, want %d %s", tc.name, status, body, tc.status, tc.code)
 		}
 	}
-	if got, _, _ := env.store.GetIssue(context.Background(), issue1ID); got.Status != shared.IssueOpen || got.ArchivedAt != "" || got.Track != "QA" || got.Priority != "low" {
+	if got, _, _ := env.store.GetIssue(context.Background(), issue1ID); got.Status != shared.IssueInProgress || got.ArchivedAt != "" || got.Track != "QA" || got.Priority != "low" {
 		t.Fatalf("rejected PATCH changed issue: %+v", got)
 	}
 
@@ -403,7 +403,7 @@ func TestIssueT2HTTPCreatePatchChangesAndNotices(t *testing.T) {
 		t.Fatalf("unarchive = %d %v", status, body)
 	}
 	status, body = env.do(http.MethodPost, "/api/v1/issues/"+issue2ID+"/reopen", env.boss, nil)
-	if status != http.StatusOK || dataOf(t, body)["issue"].(map[string]any)["status"] != shared.IssueOpen {
+	if status != http.StatusOK || dataOf(t, body)["issue"].(map[string]any)["status"] != shared.IssueReady {
 		t.Fatalf("reopen cancelled = %d %v", status, body)
 	}
 	status, body = env.do(http.MethodGet, "/api/v1/issues/"+issue2ID+"/changes?limit=20", env.boss, nil)
@@ -448,7 +448,7 @@ func TestIssueT2HTTPCreatePatchChangesAndNotices(t *testing.T) {
 		t.Fatalf("reopen accepted-cancel issue = %d %v", status, body)
 	}
 	reopenedIssue := dataOf(t, body)["issue"].(map[string]any)
-	if reopenedIssue["status"] != shared.IssueOpen {
+	if reopenedIssue["status"] != shared.IssueReady {
 		t.Fatalf("reopen accepted-cancel issue status = %v", reopenedIssue["status"])
 	}
 	if got, has := reopenedIssue["closedAt"]; has && got != nil && got != "" {
@@ -459,7 +459,7 @@ func TestIssueT2HTTPCreatePatchChangesAndNotices(t *testing.T) {
 		t.Fatalf("GET reopened issue = %d %v", status, body)
 	}
 	gotIssue := dataOf(t, body)["issue"].(map[string]any)
-	if gotIssue["status"] != shared.IssueOpen || (gotIssue["closedAt"] != nil && gotIssue["closedAt"] != "") {
+	if gotIssue["status"] != shared.IssueReady || (gotIssue["closedAt"] != nil && gotIssue["closedAt"] != "") {
 		t.Fatalf("reopen accepted-cancel stored = %v", gotIssue)
 	}
 }

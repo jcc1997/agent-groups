@@ -85,10 +85,14 @@ test-helpers:
 	bash scripts/test-bootstrap-watch.sh
 	python3 scripts/test-check-job.py
 	bash scripts/test-heavy-gate.sh
+	node scripts/test-gate.mjs
 	bash scripts/test-dev-watch.sh
 	bash test/trials/run-tests.sh
 	bash scripts/test-dev-task-scripts.sh
+	bash scripts/test-dev-gc-worktrees.sh
+	bash scripts/test-dev-migrate-repo.sh
 	bash scripts/test-deploy-backup.sh
+	bash scripts/test-release-record.sh
 
 # G2 architecture boundaries + workflow/CI gate structure (non-cached).
 test-architecture:

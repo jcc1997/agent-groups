@@ -38,14 +38,15 @@ const usageText = `livecheck — repo ↔ live Agent Groups guidance drift check
 
 Commands:
   check                   Read-only: compare repo skill bodies ↔ live Hub skills,
-                          repo Playbook ↔ live project-knowledge Playbook (after
-                          stripping its provenance block), and docs version anchors.
+                          verify repo docs/project/playbook.md is a pointer page
+                          and the live Hub project Playbook is present (the Hub
+                          Playbook is the single authoritative source), and check
+                          docs version anchors.
                           Exits 0 when everything matches, 1 on drift, 2 on error.
   sync-skills             Plan (dry-run) or --apply PATCH platform skill bodies
                           from the repo. Prints each change; verifies afterwards.
-  playbook-payload        Print the project-knowledge Playbook payload (repo text
-                          + provenance block: source_commit/sha256/version/time)
-                          for the lead's one-time kb_write.
+  playbook-payload        Retired: the Hub project Playbook is the single
+                          authoritative source (repo playbook is a pointer page).
 
 Common flags:
   --hub-url URL           Hub base URL (default $AG_HUB_URL).

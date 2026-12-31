@@ -130,6 +130,8 @@ type App struct {
 	runtimeFatal     map[string]int64
 	rateMu           sync.Mutex
 	rateWindows      map[string][]time.Time
+	sayGateRetryMu   sync.Mutex
+	sayGateRetry     map[string]time.Time // rejected clientRequestIds that get one gate-free retry (#87 T2)
 	startedAt        time.Time
 	log              *slog.Logger
 
@@ -227,6 +229,17 @@ type App struct {
 	// projection; cleared on the next healthy ready/turn). See last_error.go.
 	lastErrMu  sync.Mutex
 	lastErrors map[string]agentLastError
+	// interruptedTurnIDs records, per agent, the TurnID of the most recent
+	// retryable-timeout interrupted turn (in-memory only; cleared on recovery).
+	// Additive projection for #42 S2; deliberately not persisted so no DB
+	// schema/wire change is needed (lost on Hub restart).
+	interruptedTurnMu  sync.Mutex
+	interruptedTurnIDs map[string]string
+	// stalledNotifiedTurnIDs dedupes agent.stalled notices (#42 S3): per agent
+	// it stores the last interrupted TurnID already notified. Cleared on
+	// recovery alongside lastError/interruptedTurnId (in-memory only).
+	stalledNoticeMu        sync.Mutex
+	stalledNotifiedTurnIDs map[string]string
 
 	// errorClasses records the explicit classification of each agent's CURRENT
 	// error event (code/retryable/recoverable/session; in-memory only). The Hub
@@ -302,33 +315,36 @@ func New(d Deps) *App {
 		pendingRetryBase:     d.DeliveryPendingRetryBase,
 		pendingRetryMax:      d.DeliveryPendingRetryMax,
 
-		tmpRetentionDays:  d.TmpRetentionDays,
-		tmpMaxPerAgentMB:  d.TmpMaxPerAgentMB,
-		obsRotation:       obsRotation,
-		imageFileLimit:    d.ImageMaxBytes,
-		imageTotalLimit:   d.ImagePoolMaxBytes,
-		tracer:            d.Tracer,
-		turnRecorder:      turnRecorder,
-		metricsWriter:     metricsWriter,
-		runtimeFatal:      map[string]int64{},
-		lastErrors:        map[string]agentLastError{},
-		errClasses:        map[string]agentErrorClass{},
-		rateWindows:       map[string][]time.Time{},
-		startedAt:         time.Now().UTC(),
-		log:               logger,
-		inflight:          map[string]map[string]bool{},
-		nodeConns:         map[string]NodeConnection{},
-		nodeEvidence:      map[string]*nodeEvidence{},
-		healthSince:       map[string]healthSinceState{},
-		reconcilerNodes:   map[string]nodeReconcilerState{},
-		reconcilerAgents:  map[string]agentReconcilerState{},
-		reconcilerActions: newReconcilerActionRunner(),
-		turns:             map[string]*turnState{},
-		working:           map[string]workingState{},
-		e2eFakeRuntime:    os.Getenv("AG_E2E_FAKE_RUNTIME") == "1",
-		pendingWake:       make(chan struct{}, 1),
-		pendingTracked:    map[string]bool{},
-		pendingKicked:     map[string]bool{},
+		tmpRetentionDays:       d.TmpRetentionDays,
+		tmpMaxPerAgentMB:       d.TmpMaxPerAgentMB,
+		obsRotation:            obsRotation,
+		imageFileLimit:         d.ImageMaxBytes,
+		imageTotalLimit:        d.ImagePoolMaxBytes,
+		tracer:                 d.Tracer,
+		turnRecorder:           turnRecorder,
+		metricsWriter:          metricsWriter,
+		runtimeFatal:           map[string]int64{},
+		lastErrors:             map[string]agentLastError{},
+		interruptedTurnIDs:     map[string]string{},
+		stalledNotifiedTurnIDs: map[string]string{},
+		errClasses:             map[string]agentErrorClass{},
+		rateWindows:            map[string][]time.Time{},
+		sayGateRetry:           map[string]time.Time{},
+		startedAt:              time.Now().UTC(),
+		log:                    logger,
+		inflight:               map[string]map[string]bool{},
+		nodeConns:              map[string]NodeConnection{},
+		nodeEvidence:           map[string]*nodeEvidence{},
+		healthSince:            map[string]healthSinceState{},
+		reconcilerNodes:        map[string]nodeReconcilerState{},
+		reconcilerAgents:       map[string]agentReconcilerState{},
+		reconcilerActions:      newReconcilerActionRunner(),
+		turns:                  map[string]*turnState{},
+		working:                map[string]workingState{},
+		e2eFakeRuntime:         os.Getenv("AG_E2E_FAKE_RUNTIME") == "1",
+		pendingWake:            make(chan struct{}, 1),
+		pendingTracked:         map[string]bool{},
+		pendingKicked:          map[string]bool{},
 	}
 	a.deliveryCoord = newDeliveryCoordinator(deliveryBudgetConfig{
 		backpressureMaxAttempts: d.DeliveryBackpressureMaxAttempts,
@@ -377,6 +393,10 @@ func (a *App) Start(ctx context.Context) {
 	// previous hub process (starting/running → stalled; idle/stopped untouched)
 	// before pending deliveries start waiting for a node hello.
 	a.reconcileAgentsOnStartup(runCtx)
+	// #71: one-time idempotent data migration of legacy issue statuses
+	// (open/accepting/rejected/closed → the issue lifecycle); reports to log
+	// and an issue.status.migrate audit row when rows actually move.
+	a.migrateIssueStatusesOnStartup(runCtx)
 	// Pending "restart when idle" intents are persisted on the agent row and
 	// survive a Hub restart: re-apply them for idle agents now (node mode waits
 	// for the node's hello before touching an unreachable node's agents).
