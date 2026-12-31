@@ -405,9 +405,10 @@ func (r *Requests) validateProposalRequestTargets(ctx context.Context, q ports.Q
 }
 
 type validatedRequestPart struct {
-	req    shared.RequestContent
-	issues []shared.Issue
-	title  string
+	req       shared.RequestContent
+	issues    []shared.Issue
+	title     string
+	projectID string
 }
 
 // requestPartError attaches the content part index and request kind to a
@@ -497,7 +498,7 @@ func (r *Requests) validateRequestPartsForDecision(ctx context.Context, q ports.
 			if verr != nil {
 				return nil, requestPartError(verr, idx, req.Kind)
 			}
-			parts = append(parts, validatedRequestPart{req: req, title: target.title})
+			parts = append(parts, validatedRequestPart{req: req, title: target.title, projectID: target.projectID})
 		}
 	}
 	return parts, nil

@@ -148,9 +148,9 @@ describe('page frame routes', () => {
     expect(currentView()).toEqual({ name: 'project-settings', projectId: 'proj-1' })
   })
 
-  it('redirects / to /rooms keeping the query and hash', async () => {
+  it('redirects / to the default home (/dashboard) keeping the query and hash', async () => {
     await router.push('/?token=abc123&from=bookmark#frame')
-    expect(router.currentRoute.value.path).toBe('/rooms')
+    expect(router.currentRoute.value.path).toBe('/dashboard')
     expect(router.currentRoute.value.query).toEqual({ token: 'abc123', from: 'bookmark' })
     expect(router.currentRoute.value.hash).toBe('#frame')
   })
