@@ -916,4 +916,19 @@ onBeforeUnmount(() => {
     color: var(--muted);
   }
 }
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .dash-stat__label,
+  .dash-note,
+  .dash-table__row--head,
+  .dash-cell--status,
+  .dash-cell--resource,
+  .dash-range__btn,
+  .dash-pending-meta,
+  .dash-pending-flag,
+  .dash-cell[data-label]::before {
+    font-size: 11px;
+  }
+}
 </style>

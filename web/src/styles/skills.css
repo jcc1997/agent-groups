@@ -756,3 +756,16 @@
 .create-name-row { display: flex; align-items: stretch; gap: var(--space-1-5); }
 .create-name-row .input { flex: 1; min-width: 0; }
 .create-name-row .icon-btn { width: 38px; height: 38px; flex: 0 0 auto; }
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .md-mode,
+  .node-state-chip,
+  .node-remember-line,
+  .node-proto-toggle,
+  .leader-env-lock,
+  .leader-env-node-meta,
+  .leader-env-muted {
+    font-size: 11px;
+  }
+}

@@ -232,3 +232,11 @@
 }
 
 }
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .ui-field__hint,
+  .ui-page-head--board .ui-page-head__sub {
+    font-size: 11px;
+  }
+}

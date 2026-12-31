@@ -194,4 +194,13 @@ const offlineCount = computed(() => {
 .foot-offline:hover {
   text-decoration: underline;
 }
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .foot-node,
+  .foot-node-state,
+  .foot-node-more {
+    font-size: 11px;
+  }
+}
 </style>

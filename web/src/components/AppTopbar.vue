@@ -374,4 +374,12 @@ function goHome(): void {
     gap: var(--space-1-5);
   }
 }
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .cos-status-tag,
+  .cos-status-unread {
+    font-size: 11px;
+  }
+}
 </style>

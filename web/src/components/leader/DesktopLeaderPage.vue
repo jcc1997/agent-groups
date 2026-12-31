@@ -1216,4 +1216,11 @@ function roleOfMessage(message: LeaderMessage): string {
   .room-head-inner--with-entry .room-head-row { padding-right: var(--space-12); }
   .room-head-inner .room-config-entry { width: 44px; height: 44px; }
 }
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .leader-msg-fail {
+    font-size: 11px;
+  }
+}
 </style>

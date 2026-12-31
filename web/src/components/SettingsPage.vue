@@ -821,4 +821,12 @@ onBeforeUnmount(() => {
     overflow-wrap: anywhere;
   }
 }
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .knowledge-dir-note,
+  .autogit-status-k {
+    font-size: 11px;
+  }
+}
 </style>

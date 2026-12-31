@@ -182,4 +182,11 @@ const props = defineProps<{
     gap: var(--space-2-5);
   }
 }
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .project-back-caption {
+    font-size: 11px;
+  }
+}
 </style>

@@ -272,4 +272,11 @@ function toggleTheme(): void {
   0%, 100% { opacity: .3; transform: scale(.85); }
   50% { opacity: 1; transform: scale(1); }
 }
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .boot-splash-status {
+    font-size: 11px;
+  }
+}
 </style>

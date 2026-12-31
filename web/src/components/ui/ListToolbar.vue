@@ -48,4 +48,11 @@ const props = defineProps<{
   gap: var(--space-2);
   flex: 0 0 auto;
 }
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .ui-list-toolbar__count {
+    font-size: 11px;
+  }
+}
 </style>

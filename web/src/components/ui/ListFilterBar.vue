@@ -155,4 +155,12 @@ const emit = defineEmits<{
     height: 32px;
   }
 }
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .ui-list-filter__label,
+  .ui-list-filter__clear {
+    font-size: 11px;
+  }
+}
 </style>

@@ -1367,3 +1367,52 @@
     white-space: nowrap;
   }
 }
+
+/* #125 M9/M14: phone settings fixes */
+@media (max-width: 720px) {
+  /* M9: in the data/about list a long path squeezed the label to 0 width.
+     Stack label above the value and let the path wrap anywhere. */
+  .settings-shell .def-row { grid-template-columns: minmax(0, 1fr); gap: var(--space-1); }
+  .settings-shell .def-row .def-v { justify-content: flex-start; }
+  .settings-shell .def-v .set-mono,
+  .settings-shell .def-v .set-mono-sm { min-width: 0; overflow-wrap: anywhere; }
+  /* M14: the one-time node join token clipped against the copy button. */
+  .settings-shell .node-join-label { flex-wrap: wrap; gap: var(--space-1); }
+  .settings-shell .node-join-meta { white-space: normal; }
+  .settings-shell .node-join-field .token-box { flex-direction: column; align-items: stretch; }
+  .settings-shell .node-join-field .token-box > .btn { align-self: flex-end; }
+  .settings-shell .node-join-field .node-join-code {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    overflow: visible;
+    text-overflow: clip;
+  }
+}
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .settings-page .settings-link .n,
+  .settings-page .set-num,
+  .settings-page .proto-kicker,
+  .settings-page .status-inline,
+  .settings-page .set-mono-sm,
+  .settings-page .node-hub,
+  .settings-page .node-toolbar-count,
+  .settings-page .node-heartbeat,
+  .settings-page .node-meta-k,
+  .settings-page .node-meta-note,
+  .settings-page .node-runtime-chip,
+  .settings-page .node-config-value,
+  .settings-page .node-config-sep,
+  .settings-page .node-tombstone,
+  .settings-page .node-join-meta,
+  .settings-page .node-command code,
+  .settings-page .node-join-footnote,
+  .settings-page .node-join-footnote code,
+  .settings-shell .settings-link .n,
+  .settings-shell .set-num,
+  .settings-shell .set-mono-sm,
+  .settings-shell .config-readonly-row span {
+    font-size: 11px;
+  }
+}

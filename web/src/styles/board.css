@@ -265,3 +265,11 @@
   background: var(--paper);
   box-shadow: 0 12px 32px -20px rgba(27, 26, 23, .5);
 }
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .board-table th,
+  .board-node-copied {
+    font-size: 11px;
+  }
+}

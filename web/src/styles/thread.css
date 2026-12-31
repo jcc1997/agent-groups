@@ -397,3 +397,17 @@ section.room.thread-open.thread-fullscreen > .thread-panel {
   .thread-panel-back { min-height: 44px; padding: var(--space-2) var(--space-3); }
   .thread-panel-close { width: 44px; height: 44px; }
 }
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .msg-reply-button,
+  .thread-summary-avatar,
+  .thread-root-role,
+  .thread-root-time,
+  .thread-replies-divider,
+  .thread-panel .thread-reply-state,
+  .thread-panel .thread-reply-failure,
+  .thread-panel .thread-reply-action {
+    font-size: 11px;
+  }
+}

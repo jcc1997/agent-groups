@@ -787,4 +787,17 @@ function onCardClick(): void {
   0%, 25% { background: var(--copper-soft); box-shadow: 0 0 0 3px rgba(160, 78, 44, .3); }
   100% { box-shadow: 0 0 0 0 transparent; }
 }
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .request-kind,
+  .request-waiting,
+  .request-body-toggle,
+  .request-error,
+  .request-notice,
+  .request-decided-meta,
+  .request-result {
+    font-size: 11px;
+  }
+}
 </style>

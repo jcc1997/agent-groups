@@ -666,4 +666,11 @@ function rowAria(row: RoomListRow): string {
   .index-search-expand { width: 44px; height: 44px; }
   .index-search-clear { min-width: 44px; min-height: 44px; }
 }
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .archived-toggle {
+    font-size: 11px;
+  }
+}
 </style>
