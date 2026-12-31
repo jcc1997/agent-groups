@@ -478,6 +478,7 @@ var fallbackPlatformTools = []string{
 	"platform_skills_resync", "playbook_read", "playbook_update",
 	"project_create", "project_list", "project_read", "project_update",
 	"request_withdraw",
+	"attention",
 	"pending_requests",
 	"room_enter", "room_members", "room_read", "room_say",
 	"settings_get", "settings_update",
