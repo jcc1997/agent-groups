@@ -424,7 +424,8 @@ function createMarkdown(breaks: boolean): MarkdownItInstance {
 
   md.renderer.rules.image = (tokens, idx, options, env, self) => {
     const token = tokens[idx]
-    const src = token.attrGet('src') ?? ''
+    const srcAttr = token.attrGet('src')
+    const src = typeof srcAttr === 'string' ? srcAttr : ''
     const alt = self.renderInlineAsText(token.children ?? [], options, env)
     const markdownEnv = (env ?? {}) as MarkdownEnv
     if (markdownEnv.poolImages !== true) {
