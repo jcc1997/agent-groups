@@ -28,6 +28,7 @@ export const MODULE_ORDER = [
   'web-interactive',
   'hub',
   'node',
+  'nodewire',
   'runtime-adapters',
   'knowledge',
   'agent-guidance',
@@ -107,6 +108,7 @@ export function classifyPath(rawFile) {
   }
   if (/^internal\/hub\//.test(f)) return 'hub';
   if (/^internal\/node\//.test(f)) return 'node';
+  if (/^internal\/nodewire\//.test(f)) return 'nodewire';
   if (/^internal\/runtime\//.test(f)) return 'runtime-adapters';
   if (/^internal\/infra\/sqlite\//.test(f) || /^internal\/domain\/delivery\//.test(f)) return 'sqlite-domain';
   if (/^internal\/domain\/work\//.test(f)) return 'work-domain';
@@ -261,6 +263,17 @@ function planForModule(module, files, context) {
       return [{ id: 'go-test-hub', command: 'go test ./internal/hub -count=1', reason: 'internal/hub changed' }];
     case 'node':
       return [{ id: 'go-test-node', command: 'go test ./internal/node -count=1', reason: 'internal/node changed' }];
+    case 'nodewire':
+      // internal/nodewire is the hub<->node wire protocol shared by the node,
+      // hub and app packages: run the wire tests plus the two eager consumers
+      // (the distributed selector adds the end-to-end flows on top).
+      return [
+        {
+          id: 'go-test-nodewire',
+          command: 'go test ./internal/nodewire ./internal/node ./internal/hub -count=1',
+          reason: 'internal/nodewire changed',
+        },
+      ];
     case 'runtime-adapters': {
       const pkgs = new Set();
       let conformance = false;
@@ -677,6 +690,49 @@ function dedupePlan(plan) {
   return out;
 }
 
+// --- issue #118 T118d: distributed selection --------------------------------
+//
+// alpha.13 verify failed in `test-distributed` F7/F8/F9: #56 made node
+// hello/heartbeat report lifecycle=recovering for the first 15s after the
+// node process starts, so creating an agent while the node was recovering
+// returned 503 — and the pr-gate plan never ran the distributed harness.
+// These patterns map the node / node-wire / lifecycle / placement / startup
+// recovery surface to `make test-distributed` (build + F1-F11, ~80s local:
+// build ~15s + harness ~63s, no Chromium/credentials needed).
+export const DISTRIBUTED_TRIGGER_PATTERNS = [
+  // Node process + wire protocol (hello/heartbeat/lifecycle).
+  /^internal\/node\//,
+  /^internal\/nodewire\//,
+  // Hub node connection lifecycle (hello/heartbeat/ws).
+  /^internal\/hub\/nodes[^/]*\.go$/,
+  /^internal\/hub\/nodews[^/]*\.go$/,
+  // App node placement / execution / reconciler / evidence / lifecycle.
+  /^internal\/app\/nodes\.go$/,
+  /^internal\/app\/node_[^/]*\.go$/,
+  /^internal\/app\/agents\.go$/,
+  /^internal\/app\/agent_recovery[^/]*\.go$/,
+  /^internal\/app\/agent_lifecycle_lock\.go$/,
+  /^internal\/app\/agent_stalled_notice\.go$/,
+  /^internal\/app\/manager_runtime\.go$/,
+  // Hub-side runtime manager: hub.sock owner diagnosis + node startup retry.
+  /^internal\/runtime\/manager\.go$/,
+];
+
+export const DISTRIBUTED_COMMAND = 'make test-distributed';
+
+export function planDistributedChecks(rawFiles) {
+  const files = rawFiles.map(normalize).filter(Boolean).sort();
+  const hits = files.filter((f) => DISTRIBUTED_TRIGGER_PATTERNS.some((re) => re.test(f)));
+  if (hits.length === 0) return [];
+  return [
+    {
+      id: 'test-distributed',
+      command: DISTRIBUTED_COMMAND,
+      reason: `node/nodewire lifecycle, placement or startup recovery changed (${hits.join(', ')}): run the distributed flows (F1-F11; make test-distributed, build + harness ~80s)`,
+    },
+  ];
+}
+
 // buildPlan turns a list of changed repo-relative paths into the check plan.
 // Pure and deterministic: output depends only on the (order-independent) set
 // of paths.
@@ -737,6 +793,7 @@ export function buildPlan(rawChangedFiles, context = {}) {
   plan.push(...planRaceChecks(changedFiles, context));
   plan.push(...planStarterContractChecks(changedFiles));
   plan.push(...planE2eImpactChecks(changedFiles, context, plan));
+  plan.push(...planDistributedChecks(changedFiles));
   return {
     changedFiles,
     modules,
