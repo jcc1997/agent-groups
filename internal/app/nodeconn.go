@@ -130,6 +130,9 @@ func (a *App) HandleNodeHello(nodeID string, hello nodewire.Hello) {
 	// stalled, etc.) BEFORE replay starts so replay sees converged statuses.
 	ctx, cancel := context.WithTimeout(a.appContext(), 10*time.Second)
 	a.reconcileHelloAgents(ctx, nodeID, agents)
+	// A disconnect clears the ephemeral working projection; rebuild it from the
+	// reconciled DB rows + hello snapshot (or clear any leftover indicator).
+	a.reconcileHelloWorking(ctx, nodeID, agents)
 	// Resume persisted "restart when idle" intents for this node's idle agents
 	// now that the node is reachable again (startup resume skipped them while
 	// the node was offline).
