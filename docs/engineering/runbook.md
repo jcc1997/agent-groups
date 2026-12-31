@@ -115,7 +115,7 @@ OPENCODE_API_KEY=<provider-key>
 # DEEPSEEK_API_KEY=<provider-key>
 ```
 
-- 变量名按 runtime/provider 实际需要设置（代码/文档中出现的有 `OPENCODE_API_KEY`、`OPENCODE_GO_API_KEY`、`ANTHROPIC_API_KEY`、`OPENAI_API_KEY`、`DEEPSEEK_API_KEY`；DSH profile patch 中 `opencode-go` 的 `apiKeyEnv` 是 `OPENCODE_GO_API_KEY`，Pi/OpenCode 用 `OPENCODE_API_KEY`；T3 真实试跑记录见 [2026-12-27-t3.md](../project/trials/2026-12-27-t3.md)）。
+- 变量名按 runtime/provider 实际需要设置（代码/文档中出现的有 `OPENCODE_API_KEY`、`OPENCODE_GO_API_KEY`、`ANTHROPIC_API_KEY`、`OPENAI_API_KEY`、`DEEPSEEK_API_KEY`；DSH profile patch 中 `opencode-go` 的 `apiKeyEnv` 是 `OPENCODE_GO_API_KEY`，Pi/OpenCode 用 `OPENCODE_API_KEY`；T3 真实试跑记录见 Hub 项目知识库 `project/trials/2026-12-27-t3.md`（仓库索引见 [docs/project/trials/README.md](../project/trials/README.md)）。
 - 不要在 `/etc/agent-groups/env` 或生产环境设置 `AG_E2E_FAKE_RUNTIME`、`AG_FAKE_SCRIPT` 等测试变量。
 - 修改 env 文件后需要重启服务才会重新读取（§8）。**不要把 `systemctl show` 的 Environment 输出贴到日志/聊天**（可能包含环境变量值）。
 
@@ -384,6 +384,100 @@ journalctl -u agent-groups-hub -n 100 --no-pager
   - 早于 `node.update` 的旧节点不认识该帧，需手工升级一次：停服务 → 替换 `/opt/agent-groups/bin/agent-groups` 为同版本构建产物 → 启动。升级到本版本后，后续更新才带 `.prev`/健康检查/回退。
   - 兼容范围：`internal/version/compat.go` 当前声明 Hub 兼容 Node `>=0.2.0 <0.3.0`（同构建标签兼容）；不兼容节点仍可连接但禁止创建/启动新 agent（`NODE_VERSION_INCOMPATIBLE`）。升级 Hub 后应尽快升级 Node；协议不匹配会以 `PROTOCOL_MISMATCH` 断开。
 - **撤销节点**：见 §8（Node token 轮换）；撤销后记得 `systemctl disable --now <node-service>`，否则旧服务可能反复重连失败；要再当节点就重新 join。
+
+### 9.3 work-mac（macOS）：仓库路径与 macOS TCC 授权
+
+2026-12-30 · #90。work-mac 上仓库与 worktree 从 `~/Desktop/agent/agent-group` 迁到 `~/agent-group`（执行是 T90b，等 Boss 弹窗截图 + CoS 批准低负载窗口；迁移脚本 `scripts/dev/migrate-repo.sh` 由 T90a 提供）。本节写清根因、迁移/回退步骤与一次性授权。
+
+**根因（一句话）**：仓库 + worktree 在 `~/Desktop/...`（macOS TCC 受保护目录），而 `~/.local/bin/agent-groups` 是 adhoc 签名（`codesign -dv` → `Identifier=a.out`、`Signature=adhoc`、`flags=0x20002(adhoc,linker-signed)`）——每次 `go build`/升级 CDHash 都会变，TCC 授权不沿用；`launchd`（`com.agent-groups.node`）拉起 `agent-groups node run` 后，新 CDHash 的进程首访 Desktop 就再弹一次授权。
+
+触发链：`launchd com.agent-groups.node → agent-groups node run → spawn codex/shell/git → 访问 ~/Desktop/agent/agent-group`。`codex`（Homebrew，TeamIdentifier 固定）与 `node`（fnm，TeamIdentifier 固定）本身签名稳定，但救不了父进程自己的访问。`~/.agent-groups-node`、`~/.agent-groups-workspace`、`~/.local/bin/agent-groups` 都**不在** TCC 保护区，数据目录/二进制不用动。
+
+**目标布局**（迁移后）
+
+| 路径 | 迁移前 | 迁移后 | 说明 |
+|---|---|---|---|
+| 主仓 + worktrees | `~/Desktop/agent/agent-group`（含 `.worktrees/`） | `~/agent-group` | 非 TCC 保护区；盘点时 `git worktree list` 69 项（主仓 + 68 linked；`.git/worktrees` 68 个目录），执行时以 `git worktree list` 实测为准 |
+| Node 数据目录 | `~/.agent-groups-node` | 不动 | `node.json` 含 node token（0600）；不在部署备份内（§3） |
+| agent workspace | `~/.agent-groups-workspace/<name>` | 不动 | 非 TCC 保护区 |
+| 二进制 | `~/.local/bin/agent-groups` | 不动 | adhoc 签名（稳定签名是后续 T90d，不阻塞） |
+| LaunchAgent | `~/Library/LaunchAgents/com.agent-groups.node.plist` | 不动 | 不含 Desktop 路径；plist 里有 provider token（如 `GH_TOKEN`、`OPENCODE_API_KEY`），**不要打印/粘贴内容** |
+| 其它 Desktop 目录 | `~/Desktop/agent/{agent-feeds,dsh-plugins,fin-feed,research}` 等 | 不动 | 不属本仓，不在本次范围 |
+
+迁移后要修的东西（`scripts/dev/migrate-repo.sh --apply` 统一处理；手工等价步骤见下）：
+
+- worktree 双向指针：`.worktrees/*/.git` 里的 `gitdir:` 与 `.git/worktrees/*/gitdir` → `git worktree repair`（在 `~/agent-group` 下跑一次即双向修好）；
+- 5 个绝对 `node_modules` 软链（3 个 worktree 的 `web/node_modules`、`test/e2e/node_modules`，指向旧路径的 `.worktrees/verify-alpha5-main/...`）→ 重建（建议改相对软链）；
+- 49 个 `.dev/env.sh`（gitignored，`task-new.sh` 生成）里的 Desktop 绝对路径 → 替换成 `~/agent-group`；
+- 历史引用保留不改：tracked 的 `git grep Desktop/agent/agent-group` 7 个文件都是历史记录（静态评审、试验 manifest、spike smoke；`test/spike/opencode-persistent/real_smoke.mjs` 若再跑再更新）；`~/.agent-groups-node` 里 codex-home `config.toml` 的 `[projects.".../Desktop/..."]` 等（约 107 处）不阻塞运行，迁移后可选 `sed`。
+
+**迁移步骤**（低负载窗口，CoS 协调；T90b 执行）
+
+前置门：Boss 弹窗截图确认进程/目录（确认只由 agent-group 触发）+ CoS 批准窗口 + heavy-gate 队列空、无 gate 在跑。
+
+```bash
+# 0) 只读清点（默认 dry-run，只打印计划）：worktree 数、dirty/unmerged 列表、
+#    node_modules 绝对软链清单、.dev/env.sh 计数
+scripts/dev/migrate-repo.sh --from "$HOME/Desktop/agent/agent-group" --to "$HOME/agent-group"
+
+# 1) 停/暂停：暂停新 gate；等 running 的 agent 结束当前 turn（或 worker_stop）；
+#    停 Node（launchd；plist 名以本机为准，见下「不要把 plist 内容贴出来」）
+launchctl bootout gui/$(id -u)/com.agent-groups.node
+launchctl list | grep com.agent-groups.node || echo "node stopped"
+
+# 2) 移动（同卷 mv 秒级；验证通过前不删旧目录；需要时先 APFS clone 一份备份）
+mv "$HOME/Desktop/agent/agent-group" "$HOME/agent-group"
+
+# 3) 修复（在 --to 上执行）：git worktree repair + 重建 5 个软链（优先相对）
+#    + 替换 49 个 .dev/env.sh + git worktree list 计数核对
+cd "$HOME/agent-group"
+scripts/dev/migrate-repo.sh --apply
+
+# 4) 核对
+git worktree list | wc -l        # 与迁移前 baseline 比对（盘点时 69 = 主仓 + 68 linked；执行时以实测为准）
+git worktree list | head         # 路径都在 ~/agent-group 下
+for w in .worktrees/*; do git -C "$w" status -sb >/dev/null || echo "BROKEN $w"; done
+
+# 5) 恢复 Node → 逐个 worker_start/continue，核对 cwd 与 ~/agent-group 可读
+launchctl bootstrap gui/$(id -u) "$HOME/Library/LaunchAgents/com.agent-groups.node.plist"
+agent-groups node status --data-dir "$HOME/.agent-groups-node"
+```
+
+- 脚本默认 dry-run，`--apply` 才改；`--apply` 遇到 dirty/unmerged worktree 默认拒绝（先列出；确需放行才 `--allow-dirty`）；若脚本提供 `--move`（默认关）可由它执行移动，否则按上面人工 `mv`。接口以 `scripts/dev/migrate-repo.sh --help` 为准；若该脚本尚未合入你的检出，就手工执行第 3 步的等价动作（`git worktree repair` + 重建 5 个软链 + 替换 49 个 `.dev/env.sh`）。
+- 迁移前**必须**停下 agent + heavy-gate：运行中 agent 的 cwd 在 `.worktrees/*` 下，路径一变 cwd 就失联。
+
+**回退**（验证失败时；旧目录在验证通过前保留）
+
+```bash
+# 1) 停 Node，暂停 gate / agent
+launchctl bootout gui/$(id -u)/com.agent-groups.node
+
+# 2) 移回
+mv "$HOME/agent-group" "$HOME/Desktop/agent/agent-group"
+
+# 3) 修复：等价于正向第 3 步，路径反过来（或手工恢复 5 个软链与 49 个 .dev/env.sh 到旧路径）
+cd "$HOME/Desktop/agent/agent-group" && git worktree repair
+scripts/dev/migrate-repo.sh --from "$HOME/agent-group" --to "$HOME/Desktop/agent/agent-group" --apply
+
+# 4) 重启 Node
+launchctl bootstrap gui/$(id -u) "$HOME/Library/LaunchAgents/com.agent-groups.node.plist"
+```
+
+**一次性授权指引（macOS TCC）**
+
+- 首次弹窗：macOS 问「"agent-groups" 想访问桌面/…」时点**允许**（Allow）。授权按代码签名 + 路径算，adhoc 签名重建后 CDHash 变了就还会再问——所以**不要靠反复点允许来止痛**：迁出 Desktop（仓库不再在受保护目录）后这类弹窗本就不再出现。
+- 确实需要长期访问受保护目录时（临时措施）：系统设置 → 隐私与安全性 → 完全磁盘访问权限 → 添加 `~/.local/bin/agent-groups`（用 `+` 选到实际二进制）。注意 Full Disk Access 同样跟代码身份绑定，adhoc 重建后可能要重加；稳定签名见后续 T90d。
+- 边界：不绕过 SIP/TCC、不执行 `tccutil reset`、不关闭系统安全；本页也不复制 `~/Library/LaunchAgents/com.agent-groups.node.plist` 的内容（含 provider token），需要看它请在本机 `plutil -p` 自查且不要贴到聊天/issue。
+- 升级后预期：仓库已在 `~/agent-group`，数据/workspace/二进制都在非受保护路径 → Node 重启、`agent-groups` 升级（换 CDHash）后首访不再触碰 Desktop，因此不再弹。
+
+**验证清单**
+
+- [ ] `git worktree list` 数量与迁移前 baseline 一致（盘点时 69 = 主仓 + 68 linked，执行时以实测为准）、路径都在 `~/agent-group` 下；逐个 `git -C <worktree> status -sb` 正常
+- [ ] 5 个 `node_modules` 软链指向有效路径；49 个 `.dev/env.sh` 不再含 Desktop 绝对路径（`.worktrees/*/.dev/env.sh` 里 grep 旧路径为空）
+- [ ] Node 重启（`launchctl bootout` + `bootstrap`）后不弹 TCC；替换二进制（升级）后重启 Node，首访不弹
+- [ ] 恢复 1 个 agent（`worker_start`）后 cwd 正确、能读 `~/agent-group`，不再弹 TCC
+- [ ] `~/.agent-groups-node`、`~/.agent-groups-workspace`、`~/.local/bin/agent-groups` 路径未变
+- [ ] 验证通过前旧目录保留；通过后按 CoS 指示再清理 `~/Desktop/agent/agent-group`
 
 ## 10. 卸载与数据保留
 

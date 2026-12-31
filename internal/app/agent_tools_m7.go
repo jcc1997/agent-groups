@@ -50,7 +50,7 @@ func registerAgentAdminTools() {
 			"defaultProjectId":{"type":"string","description":"projectId 的别名"},
 			"roleTemplate":{"type":"string","enum":["general","dev","qa"]},
 			"language":{"type":"string","enum":["zh","en"],"description":"可选，zh|en，默认 zh；仅写入环境变量 AG_AGENT_LANGUAGE 作为提示，不翻译内置提示词、skill、工具描述或错误提示（均为中文）"},
-			"nodeId":{"type":"string","description":"执行节点 id（缺省 local/leader 所在节点）"},
+			"nodeId":{"type":"string","description":"执行节点 id（可选；先用 node_list 看在线节点及其 runtime/模型。缺省：leader 用 local/CoS 所在节点，niuma 跟随 leader 的节点。可指定别的在线节点把 agent 建在那台机器上；节点须在线、兼容并上报该 runtime/模型）"},
 			"maxNiuma":{"type":"integer","minimum":1,"maximum":20,"description":"leader 权限：最多 niuma 数"},
 			"allowCreateNiuma":{"type":"boolean","description":"leader 权限：是否允许创建 niuma"},
 			"inherit":{"type":"boolean","description":"niuma 是否继承 leader 配置（默认 true）"},
@@ -69,7 +69,7 @@ func registerAgentAdminTools() {
 			"inherit":{"type":"boolean","description":"是否继承 leader 配置；写入 config.inheritLeaderConfig"},
 			"defaultProjectId":{"type":"string","description":"projectId 的兼容别名"},
 			"inheritLeaderConfig":{"type":"boolean","description":"inherit 的兼容别名"},
-			"permissions":`+permissionsSchemaJSON+`,"nodeId":{"type":"string"},
+			"permissions":`+permissionsSchemaJSON+`,"nodeId":{"type":"string","description":"执行节点 id（仅创建后、启动前可改；启动后可改的只有 runtime/model/provider 等，改 nodeId 返回 NODE_IMMUTABLE，需停掉后在目标节点新建）"},
 			"patch":{"type":"object","description":"可选：显式包裹的 config merge-patch（也可直接把字段平铺在参数里；允许键：defaultProjectId、inheritLeaderConfig、language、model、permissionMode、permissions、personaTemplateId、prompt、provider、roleTemplate、runtime、skills）"},
 			"config":{"type":"object","description":"可选：显式包裹的 config merge-patch（同 patch；允许键同 patch）"}
 		},"required":["agentId"],"additionalProperties":false}`, toolAgentUpdate)

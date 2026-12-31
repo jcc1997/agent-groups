@@ -38,6 +38,39 @@ restart 设计（[prd.md](project/prd.md)）是当前设计。下列 pre-restart
 | `docs/guide/boss-usage.md`、`docs/guide/operator.md`、`docs/guide/troubleshooting.md`、`docs/guide/distributed-node.md`、`docs/guide/node-keep-awake.md`、`docs/guide/deploy.md`、`docs/guide/live-sync.md` | 按旧界面与旧部署写的使用/运维/部署手册 | 整体验收前按新界面重写 |
 | `CHANGELOG.md` | restart 之前（PR #48）的旧版本变更记录 | git 历史可查 |
 
+## 2026-12-29 迁入 Hub 项目知识库
+
+按《[文档分工与信息架构](information-architecture.md)》§3 与 CoS 2026-12-29 决定：需求 / 概念 / 方法论 / 记录迁入 Hub 项目知识库（projectId `proj_20261229T033520_b48461a7`，`kb_read` 读）；仓库原路径只留短指针或索引，不留两份正文。迁移前快照为 `285657bc`（`git show 285657bc:<旧路径>` 可查）。
+
+| 旧仓库路径 | Hub 权威位置 | 仓库现在 |
+|---|---|---|
+| `docs/concepts.md` | `concepts.md` | 短指针 |
+| `docs/project/strategy.md` | `project/strategy.md` | 短指针 |
+| `docs/project/agent-as-user.md` | `project/agent-as-user.md` | 短指针 |
+| `docs/project/prd.md` | `project/prd.md` | 短指针 |
+| `FOUNDERS-LETTER.md` | `founders-letter.md` | 短指针 |
+| `docs/project/playbook.md` | **Hub 项目 Playbook**（`playbook_read`；唯一权威源） | 短指针 |
+| `docs/project/static-reviews/2026-12-27-agent-surface.md` | `project/static-reviews/2026-12-27-agent-surface.md` | 已删除正文；见 `docs/project/static-reviews/README.md` 索引 |
+| `docs/project/static-reviews/2026-12-27-global-review.md` | `project/static-reviews/2026-12-27-global-review.md` | 同上 |
+| `docs/project/static-reviews/2026-12-27-global-sections/01-product.md` | `project/static-reviews/2026-12-27-global-sections/01-product.md` | 同上 |
+| `docs/project/static-reviews/2026-12-27-global-sections/02-ui.md` | `project/static-reviews/2026-12-27-global-sections/02-ui.md` | 同上 |
+| `docs/project/static-reviews/2026-12-27-global-sections/03-code-backend.md` | `project/static-reviews/2026-12-27-global-sections/03-code-backend.md` | 同上 |
+| `docs/project/static-reviews/2026-12-27-global-sections/04-runtime-node.md` | `project/static-reviews/2026-12-27-global-sections/04-runtime-node.md` | 同上 |
+| `docs/project/static-reviews/2026-12-27-global-sections/05-perf-security-reliability.md` | `project/static-reviews/2026-12-27-global-sections/05-perf-security-reliability.md` | 同上 |
+| `docs/project/static-reviews/2026-12-27-global-sections/06-agent-user.md` | `project/static-reviews/2026-12-27-global-sections/06-agent-user.md` | 同上 |
+| `docs/project/static-reviews/2026-12-27-global-sections/07-engineering.md` | `project/static-reviews/2026-12-27-global-sections/07-engineering.md` | 同上 |
+| `docs/project/static-reviews/2026-12-28-architecture.md` | `project/static-reviews/2026-12-28-architecture.md` | 同上 |
+| `docs/project/trials/README.md` | `project/trials/README.md` | 改为索引 |
+| `docs/project/trials/2026-12-27-t1.md` | `project/trials/2026-12-27-t1.md` | 已删除正文；见 `docs/project/trials/README.md` 索引 |
+| `docs/project/trials/2026-12-27-t2.md` | `project/trials/2026-12-27-t2.md` | 同上 |
+| `docs/project/trials/2026-12-27-t3.md` | `project/trials/2026-12-27-t3.md` | 同上 |
+| `docs/project/trials/2026-12-28-t1-t2-rerun.md` | `project/trials/2026-12-28-t1-t2-rerun.md` | 同上 |
+| `docs/project/trials/2026-12-28-t3-rerun.md` | `project/trials/2026-12-28-t3-rerun.md` | 同上 |
+| `docs/project/trials/2026-12-28-t4.md` | `project/trials/2026-12-28-t4.md` | 同上 |
+| `docs/project/trials/2026-12-28-t5.md` | `project/trials/2026-12-28-t5.md` | 同上 |
+
+留仓库未迁：`docs/project/trials/evidence/**`（14 个 JSON，知识库 `kb_write` 仅收 `.md` / `.markdown`；阻塞项已在索引注明）；`docs/glossary.md` 及所有代码相关文档（见 [文档分工与信息架构](information-architecture.md) §2–§3）。
+
 ## 说明
 
 - `a4bb3f0` 是 2026-12-18 移除前的最后完整文档快照；当前行为以代码、可运行测试、`docs/architecture.md`、`docs/collaboration.md`、`docs/runtime.md` 为准。

@@ -7,6 +7,7 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,24 +17,89 @@ import (
 	"agent-groups/internal/runtime/adapterproto"
 )
 
-// readJSONFile decodes a JSON file produced by a fake CLI/host.
-func readJSONFile(t *testing.T, path string, target any) {
-	t.Helper()
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read %s: %v", path, err)
-	}
-	if err := json.Unmarshal(data, target); err != nil {
-		t.Fatalf("decode %s: %v", path, err)
+// fixtureFileTimeout is how long test helpers wait for a fake CLI's sidecar
+// file to land. It is deliberately generous: these tests run on shared,
+// heavily loaded machines where the vendor/fake child may take seconds to
+// write its dump (load 20-40 flakes were seen with a 5s budget).
+const fixtureFileTimeout = 10 * time.Second
+
+// waitJSONWithin polls path until ReadFile+Unmarshal for target succeeds.
+// A fake CLI creates the file just before its content lands (and may write it
+// in pieces), so a single read right after the file appears can hit an empty
+// or partial file (the same race as the claude adapter's waitFile). It returns
+// the last read/decode error on timeout so callers can report it accurately.
+func waitJSONWithin(path string, target any, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	var last error
+	for {
+		data, err := os.ReadFile(path)
+		if err == nil {
+			if err = json.Unmarshal(data, target); err == nil {
+				return nil
+			}
+			last = fmt.Errorf("decode %s: %w", path, err)
+		} else {
+			last = fmt.Errorf("read %s: %w", path, err)
+		}
+		if time.Now().After(deadline) {
+			return last
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
+// eventuallyJSON waits until path holds parseable JSON for target. It replaces
+// "wait for the file to exist, then read it once" pairs that raced with the
+// writer; the final assertion failure is unchanged (just the last read/decode
+// error after the timeout).
+func eventuallyJSON(t *testing.T, path string, target any) {
+	t.Helper()
+	if err := waitJSONWithin(path, target, fixtureFileTimeout); err != nil {
+		t.Fatalf("%v", err)
+	}
+}
+
+// readJSONFile decodes a JSON file produced by a fake CLI/host. It retries
+// until the content parses (see eventuallyJSON) so every direct caller is
+// covered, not only the ones that wait with eventuallyFile first.
+func readJSONFile(t *testing.T, path string, target any) {
+	t.Helper()
+	eventuallyJSON(t, path, target)
+}
+
+// waitFileReadyWithin waits until a fixture sidecar file is non-empty and its
+// size has settled (two consecutive polls agree). A bare os.Stat is not enough:
+// it succeeds in the create-before-write window.
+func waitFileReadyWithin(path string, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	var lastSize int64
+	for {
+		info, err := os.Stat(path)
+		if err == nil && info.Size() > 0 && info.Size() == lastSize {
+			return nil
+		}
+		if err != nil {
+			lastSize = 0
+		} else {
+			lastSize = info.Size()
+		}
+		if time.Now().After(deadline) {
+			if err != nil {
+				return fmt.Errorf("stat %s: %w (not ready within %s)", path, err, timeout)
+			}
+			return fmt.Errorf("file %s not non-empty/stable within %s (size %d)", path, timeout, info.Size())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// eventuallyFile waits until a fake CLI's sidecar file exists with non-empty,
+// settled content. Callers that decode JSON should prefer eventuallyJSON.
 func eventuallyFile(t *testing.T, path string) {
 	t.Helper()
-	eventually(t, 5*time.Second, func() bool {
-		_, err := os.Stat(path)
-		return err == nil
-	})
+	if err := waitFileReadyWithin(path, fixtureFileTimeout); err != nil {
+		t.Fatalf("%v", err)
+	}
 }
 
 // TestPromptInjectionWorktreeDSH verifies the DSH path: composed SystemPrompt is
@@ -96,9 +162,8 @@ func TestPromptInjectionWorktreeDSH(t *testing.T) {
 		t.Fatalf("dsh AGENTS.md missing injected prompt:\n%s", agentsMD)
 	}
 	// 3) runtime cwd + identity env
-	eventuallyFile(t, envDump)
 	var env map[string]string
-	readJSONFile(t, envDump, &env)
+	eventuallyJSON(t, envDump, &env)
 	checks := map[string]string{
 		"AG_CWD":                 worktree,
 		"AG_AGENT_ROLE":          "niuma",
@@ -198,9 +263,8 @@ func TestPromptInjectionDrivers(t *testing.T) {
 		if err := m.Spawn(ctx, spec); err != nil {
 			t.Fatalf("Spawn: %v", err)
 		}
-		eventuallyFile(t, argsPath)
 		var args []string
-		readJSONFile(t, argsPath, &args)
+		eventuallyJSON(t, argsPath, &args)
 		if !argPairContains(args, "--append-system-prompt", "SYS-CLAUDE-UNIQUE") {
 			t.Fatalf("claude args missing --append-system-prompt: %v", args)
 		}
@@ -216,9 +280,8 @@ func TestPromptInjectionDrivers(t *testing.T) {
 		if err := m.Spawn(ctx, spec); err != nil {
 			t.Fatalf("Spawn: %v", err)
 		}
-		eventuallyFile(t, argsPath)
 		var args []string
-		readJSONFile(t, argsPath, &args)
+		eventuallyJSON(t, argsPath, &args)
 		if !argPairContains(args, "--append-system-prompt", "SYS-PI-UNIQUE") {
 			t.Fatalf("pi args missing --append-system-prompt: %v", args)
 		}
