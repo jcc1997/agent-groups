@@ -1,11 +1,50 @@
 package agents
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"agent-groups/internal/domain/shared"
 )
+
+// TestPromptV10HardRulesFromEmbeddedTemplate pins the L1 hard rules as an
+// embedded markdown template: PromptVersion/ComposePrompt ordering are
+// unchanged and the returned text is byte-identical to the pre-extraction
+// string.
+func TestPromptV10HardRulesFromEmbeddedTemplate(t *testing.T) {
+	if PromptVersion != "prompt-v10" {
+		t.Fatalf("PromptVersion = %q, want prompt-v10", PromptVersion)
+	}
+	raw, err := promptFS.ReadFile("prompts/hard_rules.md")
+	if err != nil {
+		t.Fatalf("embedded prompts/hard_rules.md missing: %v", err)
+	}
+	rules := HardRules()
+	if rules != strings.TrimSpace(string(raw)) {
+		t.Fatalf("HardRules() does not come from prompts/hard_rules.md:\n%q\nvs\n%q", rules, strings.TrimSpace(string(raw)))
+	}
+	const wantSHA256 = "07c5d351aaac21b8ba90d536ea4934bac617de2f4a259d8586862d389681c1e5"
+	const wantLen = 167
+	sum := sha256.Sum256([]byte(rules))
+	if got := hex.EncodeToString(sum[:]); got != wantSHA256 {
+		t.Fatalf("HardRules sha256 = %s, want %s", got, wantSHA256)
+	}
+	if len(rules) != wantLen {
+		t.Fatalf("HardRules length = %d bytes, want %d", len(rules), wantLen)
+	}
+	if !strings.Contains(rules, "room_say") || !strings.Contains(rules, "no_reply(reason)") {
+		t.Fatalf("HardRules lost its safety wording: %q", rules)
+	}
+	// The composed prompt keeps the fixed order ending in the hard rules.
+	eff := Effective{Role: shared.RoleLeader}
+	if got := ComposePrompt(eff, SkillModePrompt).Text; !strings.HasSuffix(got, HardRules()) {
+		t.Fatalf("composed prompt no longer ends with HardRules()")
+	}
+}
 
 func readRepoFileForPromptTest(t *testing.T, rel string) string {
 	t.Helper()
