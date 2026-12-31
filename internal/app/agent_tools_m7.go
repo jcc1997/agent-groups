@@ -208,7 +208,12 @@ func toolAgentList(ctx context.Context, a *App, agentID string, raw json.RawMess
 		if statusFilter != "" && agent.Status != statusFilter {
 			continue
 		}
-		items = append(items, adminAgentView(agent))
+		view := adminAgentView(agent)
+		// #98 T2: for currently errored agents, add the read-only recovery
+		// context (provider, error age, Leader status, who must act, shared
+		// cause) so the CoS sees the affected-agent list in one call.
+		a.addAgentErrorRecoveryContext(ctx, agent, view)
+		items = append(items, view)
 	}
 	return map[string]any{"agents": items}, nil
 }
