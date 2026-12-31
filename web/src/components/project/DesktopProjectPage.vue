@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Issue, Project } from '../../api/types'
+import { useViewport } from '../../composables/useViewport'
 import { formatDateTime } from '../../lib/format'
 import {
   issueEmptyDescription,
@@ -193,8 +194,10 @@ function updateProjectFilter(_key: string, value: string): void {
 }
 const menuOpen = ref(false)
 const menuWrapRef = ref<HTMLElement | null>(null)
-/** Docs file tree is persistent on the left (172) and only folds via the toggle. */
-const treeOpen = ref(true)
+/** Docs file tree is persistent on the left (172) and only folds via the toggle.
+ *  Phones (<=720) start collapsed (issue #125 A-12) so the doc is visible first. */
+const { size: viewportSize } = useViewport()
+const treeOpen = ref(viewportSize.value !== 'small')
 const knowledgeQuery = ref('')
 
 const isProjectsRoot = computed(() => isProjectsRootRoute(props.route))

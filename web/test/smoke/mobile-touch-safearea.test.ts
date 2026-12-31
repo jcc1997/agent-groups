@@ -34,7 +34,8 @@ describe('mobile safe area (T125-3d A-06/M11)', () => {
     const appCss = read('src/styles/app.css')
     const topbar = phoneBlocks(appCss, '.topbar {').find((b) => b.includes('var(--safe-top'))
     expect(topbar, 'phone topbar safe-top block').toBeTruthy()
-    expect(topbar!).toMatch(/height:\s*calc\(var\(--layout-topbar\) \+ var\(--safe-top, 0px\)\)/)
+    expect(topbar!).toMatch(/height:\s*calc\(48px \+ var\(--safe-top, 0px\)\)/)
+    expect(topbar!).toMatch(/flex:\s*0 0 calc\(48px \+ var\(--safe-top, 0px\)\)/)
     expect(topbar!).toMatch(/padding:\s*var\(--safe-top, 0px\) var\(--space-3\) 0/)
 
     // Fixed-height phone room page and the CoS bottom sheet clear the top inset.
@@ -45,7 +46,8 @@ describe('mobile safe area (T125-3d A-06/M11)', () => {
 
     const cosChat = read('src/components/CoSChat.vue')
     const cosBlock = phoneBlocks(cosChat, '.cos-chat {')[0] ?? ''
-    expect(cosBlock).toContain('top: calc(var(--layout-topbar) + var(--safe-top, 0px))')
+    expect(cosBlock).toContain('top: calc(48px + var(--safe-top, 0px))')
+    expect(cosBlock).toContain('calc(100dvh - 48px - var(--safe-top, 0px))')
     expect(cosBlock).toContain('var(--safe-top, 0px)')
     expect(cosBlock).toContain('padding-bottom: var(--safe-bottom, 0px)')
   })

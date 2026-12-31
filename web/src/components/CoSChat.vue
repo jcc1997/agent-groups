@@ -622,7 +622,8 @@ onBeforeUnmount(() => {
     position: fixed;
     left: 0;
     right: 0;
-    top: calc(var(--layout-topbar) + var(--safe-top, 0px));
+    /* The phone topbar is 48px (issue #125 A-10) + the notch safe-area inset. */
+    top: calc(48px + var(--safe-top, 0px));
     bottom: 0;
     z-index: 39;
     background: rgba(12, 14, 20, .32);
@@ -634,8 +635,8 @@ onBeforeUnmount(() => {
     right: 0;
     width: 100%;
     max-width: none;
-    height: min(88dvh, calc(100dvh - var(--layout-topbar) - var(--safe-top, 0px)));
-    max-height: calc(100dvh - var(--layout-topbar) - var(--safe-top, 0px));
+    height: min(88dvh, calc(100dvh - 48px - var(--safe-top, 0px)));
+    max-height: calc(100dvh - 48px - var(--safe-top, 0px));
     transform: none;
     border-radius: 14px 14px 0 0;
     border-bottom: 0;

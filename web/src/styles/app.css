@@ -290,10 +290,10 @@ h1, h2, h3, p { margin: 0; }
 }
 @media (max-width: 720px) {
   /* PWA safe area: the notch/status-bar inset pads the topbar instead of
-     letting its content sit under it (keeps the 56px bar height + inset). */
+     letting its content sit under it (48px phone bar + inset, issue #125 A-10). */
   .topbar {
-    height: calc(var(--layout-topbar) + var(--safe-top, 0px));
-    flex: 0 0 calc(var(--layout-topbar) + var(--safe-top, 0px));
+    height: calc(48px + var(--safe-top, 0px));
+    flex: 0 0 calc(48px + var(--safe-top, 0px));
     padding: var(--safe-top, 0px) var(--space-3) 0;
   }
   .brand span:last-child { display: none; }
@@ -2142,4 +2142,15 @@ pre.md-mermaid-fallback { border-color: var(--hair-strong); }
      relative keeps the enlarged hit area above the positioned `.msg-collapse`. */
   .msg-expand-btn { position: relative; padding: 14px 10px; margin: -8px -10px -14px; }
   .md-image-lightbox-close { width: 44px; height: 44px; top: 8px; right: 10px; }
+}
+
+/* issue #125 batch 2c residual (<=720): page title / topbar heights match the
+   mobile design, wide markdown tables scroll instead of wrapping per glyph,
+   and the code-block toolbar reserves a top row so it never covers the code. */
+@media (max-width: 720px) {
+  .page-title { font-size: 28px; }
+  /* Phone topbar height lives with the safe-top padding above (48px + inset). */
+  .md-table > table { min-width: 520px; }
+  .md-table th { white-space: nowrap; }
+  pre.md-code-block[data-md-copy-ready] { padding-top: calc(var(--space-2) + 20px); }
 }
