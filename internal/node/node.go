@@ -319,13 +319,13 @@ func encodeCapabilities(detection shared.RuntimeDetection) json.RawMessage {
 }
 
 // applyRuntimeModels fills the additive model-discovery fields on one runtime
-// capability. OpenCode reports the cached probe snapshot (absent until the
-// first probe finishes); Claude reports its static alias catalog; all other
-// runtimes report unsupported/none.
+// capability. OpenCode and Codex report their cached probe snapshot (absent
+// until the first probe finishes); Claude reports its static alias catalog;
+// all other runtimes report unsupported/none.
 func applyRuntimeModels(rt *runtimeCapability, name string) {
 	switch name {
-	case shared.RuntimeOpencode:
-		res, ok := defaultModelCache.snapshot(shared.RuntimeOpencode)
+	case shared.RuntimeOpencode, shared.RuntimeCodex:
+		res, ok := defaultModelCache.snapshot(name)
 		if !ok {
 			return
 		}
@@ -360,7 +360,7 @@ func (c *Client) Join(ctx context.Context, joinToken, name string) (shared.NodeJ
 
 // Heartbeat refreshes node liveness/capabilities.
 func (c *Client) Heartbeat(ctx context.Context, cfg Config) (shared.Node, error) {
-	ensureOpenCodeModelsAsync()
+	ensureModelsAsync()
 	var out struct {
 		Node shared.Node `json:"node"`
 	}
