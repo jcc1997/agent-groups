@@ -182,6 +182,11 @@ func TestDashboardLeadersProjectFilterAndGlobalFields(t *testing.T) {
 	if l1.UptimeSeconds == nil || *l1.UptimeSeconds != 7200 || l1.Since == nil || *l1.Since != "2026-12-31T10:00:00Z" {
 		t.Fatalf("lead1 uptime = %v since=%v, want 7200s since 10:00", l1.UptimeSeconds, l1.Since)
 	}
+	// Frontend alias fields: statusRaw / issueCount / tokenTotal.
+	if l1.StatusRaw != shared.AgentIdle || l1.IssueCount != 2 || l1.TokenTotal != 15 {
+		t.Fatalf("lead1 aliases = statusRaw:%q issueCount:%d tokenTotal:%d, want idle/2/15",
+			l1.StatusRaw, l1.IssueCount, l1.TokenTotal)
+	}
 	if byID["lead2"].CurrentIssueCount != 1 {
 		t.Fatalf("lead2 all currentIssueCount = %d, want 1 (i5)", byID["lead2"].CurrentIssueCount)
 	}
@@ -359,6 +364,28 @@ func TestDashboardSeriesBucketingAndProjectFilter(t *testing.T) {
 	}
 	if all.BackfillNote == "" {
 		t.Fatalf("expected a token backfill note")
+	}
+	// Frontend shape: granularitySeconds (3h) + merged points[].{at,issue,task,token}.
+	if all.GranularitySeconds != 10800 {
+		t.Fatalf("granularitySeconds = %d, want 10800 (3h)", all.GranularitySeconds)
+	}
+	if len(all.Points) != len(all.IssueThroughput) {
+		t.Fatalf("merged points len = %d, want %d", len(all.Points), len(all.IssueThroughput))
+	}
+	for i, pt := range all.Points {
+		if pt.At != all.IssueThroughput[i].At || pt.IssueThroughput != all.IssueThroughput[i].Value ||
+			pt.TaskThroughput != all.TaskThroughput[i].Value || pt.Token != all.Token[i].Value {
+			t.Fatalf("merged point %d = %+v, does not match the three series", i, pt)
+		}
+	}
+	var merged0900 *shared.DashboardSeriesCombinedPoint
+	for i := range all.Points {
+		if all.Points[i].At == "2026-12-31T09:00:00Z" {
+			merged0900 = &all.Points[i]
+		}
+	}
+	if merged0900 == nil || merged0900.IssueThroughput != 3 || merged0900.TaskThroughput != 1 || merged0900.Token != 17 {
+		t.Fatalf("merged 09:00 point = %+v, want issue=3 task=1 token=17", merged0900)
 	}
 
 	// Project p1 narrows all three series.
