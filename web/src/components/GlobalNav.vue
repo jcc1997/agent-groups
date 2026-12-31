@@ -2,6 +2,8 @@
 import { computed } from 'vue'
 import type { NavSection } from '../router'
 import { navItems } from '../lib/nav'
+import { canViewDashboardRole } from '../lib/dashboardAccess'
+import { useMetaStore } from '../stores/meta'
 import NavItem from './ui/NavItem.vue'
 import WorkingAgentsPill from './ui/WorkingAgentsPill.vue'
 
@@ -24,6 +26,14 @@ const props = defineProps<{
 }>()
 
 const MAX_FOOTER_NODES = 3
+
+const metaStore = useMetaStore()
+/** Dashboard entry is Boss/CoS-only; older hubs without a viewer stay allowed. */
+const visibleNavItems = computed(() =>
+  navItems.filter(
+    (item) => item.id !== 'dashboard' || canViewDashboardRole(metaStore.viewerRole),
+  ),
+)
 
 const versionLabel = computed(() => (props.version ? `v${props.version}` : 'v—'))
 
@@ -73,7 +83,7 @@ const offlineCount = computed(() => {
   <aside class="global-nav" :class="{ compact: props.compact }">
     <div class="nav-label">工作区</div>
     <NavItem
-      v-for="item in navItems"
+      v-for="item in visibleNavItems"
       :key="item.id"
       :label="item.label"
       :icon="item.icon"

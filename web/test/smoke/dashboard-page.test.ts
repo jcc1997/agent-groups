@@ -1,0 +1,216 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Project } from '../../src/api/types'
+import { useProjectsStore } from '../../src/stores/projects'
+
+const mocks = vi.hoisted(() => ({
+  getDashboardSummary: vi.fn(),
+  getDashboardLeaders: vi.fn(),
+  getDashboardSeries: vi.fn(),
+  getDashboardPending: vi.fn(),
+}))
+
+vi.mock('../../src/api/dashboard', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/api/dashboard')>()
+  return {
+    ...actual,
+    getDashboardSummary: mocks.getDashboardSummary,
+    getDashboardLeaders: mocks.getDashboardLeaders,
+    getDashboardSeries: mocks.getDashboardSeries,
+    getDashboardPending: mocks.getDashboardPending,
+  }
+})
+
+import DashboardPage from '../../src/components/dashboard/DashboardPage.vue'
+
+const NOW = Date.parse('2026-12-31T08:00:00Z')
+const HOUR = 60 * 60 * 1000
+
+const SUMMARY = {
+  working: 2,
+  idle: 3,
+  error: 1,
+  stalled: 4,
+  byRole: {
+    leader: { working: 1, idle: 2, error: 0, stalled: 0 },
+    niuma: { working: 1, idle: 1, error: 1, stalled: 4 },
+  },
+}
+
+const LEADERS = [
+  {
+    id: 'leader-1',
+    name: '小王',
+    status: 'busy',
+    statusRaw: 'running',
+    issueCount: 3,
+    niumaCount: 2,
+    nodeName: 'work-mac',
+    runtime: 'codex',
+    model: 'gpt-5',
+    tokenTotal: 12345,
+    uptimeSeconds: 5400,
+  },
+  {
+    id: 'leader-2',
+    name: '小李',
+    status: 'idle',
+    issueCount: 0,
+    niumaCount: 0,
+    nodeName: 'mac-2',
+    runtime: 'claude',
+    model: 'sonnet',
+    tokenTotal: 800,
+    uptimeSeconds: 0,
+  },
+]
+
+const SERIES = {
+  range: '7d' as const,
+  granularitySeconds: 10800,
+  points: [
+    { at: '2026-12-30T00:00:00Z', issueThroughput: 1, taskThroughput: 2, token: 100 },
+    { at: '2026-12-31T00:00:00Z', issueThroughput: 3, taskThroughput: 4, token: 500 },
+  ],
+}
+
+const PENDING = [
+  {
+    kind: 'final_rollup',
+    title: '验收 #100',
+    summary: '请验收 #100',
+    authorName: '小王',
+    targetType: 'issue',
+    targetId: 'iss-1',
+    targetLabel: '#100 UI',
+    projectId: 'proj-1',
+    createdAt: new Date(NOW - 2 * HOUR).toISOString(),
+    messageId: 'msg-1',
+    roomId: 'room-1',
+  },
+  {
+    kind: 'proposal',
+    title: '新需求',
+    summary: '没有项目归属',
+    authorName: '小李',
+    targetType: 'proposal',
+    targetId: 'p-1',
+    createdAt: new Date(NOW - 30 * 60 * 1000).toISOString(),
+  },
+]
+
+function mountPage(onNavigate = vi.fn()) {
+  return mount(DashboardPage, {
+    props: { route: { name: 'dashboard' }, onNavigate },
+  })
+}
+
+function seedProjects() {
+  const store = useProjectsStore()
+  store.projects = [
+    { id: 'proj-1', name: '项目一', status: 'active' } as Project,
+    { id: 'proj-2', name: '项目二', status: 'active' } as Project,
+  ]
+  store.loaded = true
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  seedProjects()
+  mocks.getDashboardSummary.mockResolvedValue(SUMMARY)
+  mocks.getDashboardLeaders.mockResolvedValue(LEADERS)
+  mocks.getDashboardSeries.mockResolvedValue(SERIES)
+  mocks.getDashboardPending.mockResolvedValue(PENDING)
+})
+
+describe('DashboardPage', () => {
+  it('renders status counts, Leader rows, three charts and the pending list', async () => {
+    const onNavigate = vi.fn()
+    const wrapper = mountPage(onNavigate)
+    await flushPromises()
+
+    expect(mocks.getDashboardSummary).toHaveBeenCalledTimes(1)
+    expect(mocks.getDashboardLeaders).toHaveBeenCalledWith(undefined)
+    expect(mocks.getDashboardSeries).toHaveBeenCalledWith('7d', undefined)
+    expect(mocks.getDashboardPending).toHaveBeenCalledWith(undefined)
+
+    // A. Global status counts
+    expect(wrapper.get('[data-testid="dash-status-working"]').text()).toContain('2')
+    expect(wrapper.get('[data-testid="dash-status-idle"]').text()).toContain('3')
+    expect(wrapper.get('[data-testid="dash-status-error"]').text()).toContain('1')
+    expect(wrapper.get('[data-testid="dash-status-stalled"]').text()).toContain('4')
+    expect(wrapper.get('[data-testid="dash-status-working"]').attributes('title')).toContain('Leader 1')
+
+    // B. Leader panel only lists Leader rows with all requested columns
+    const rows = wrapper.findAll('[data-testid="dash-leader-row"]')
+    expect(rows).toHaveLength(2)
+    expect(rows[0]!.text()).toContain('小王')
+    expect(rows[0]!.get('[data-testid="dash-leader-issues"]').text()).toBe('3')
+    expect(rows[0]!.get('[data-testid="dash-leader-niumas"]').text()).toBe('2')
+    expect(rows[0]!.text()).toContain('work-mac · codex · gpt-5')
+    expect(rows[0]!.get('[data-testid="dash-leader-tokens"]').text()).toBe('12.3k')
+    expect(rows[0]!.get('[data-testid="dash-leader-uptime"]').text()).toBe('1 小时 30 分')
+    expect(rows[1]!.get('[data-testid="dash-leader-uptime"]').text()).toBe('—')
+    expect(wrapper.text()).not.toContain('CoS')
+
+    // C. Three charts
+    expect(wrapper.find('[data-testid="dash-chart-issue"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="dash-chart-task"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="dash-chart-token"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="dash-chart-issue"]').text()).toContain('4')
+    expect(wrapper.get('[data-testid="dash-chart-task"]').text()).toContain('6')
+    expect(wrapper.get('[data-testid="dash-chart-token"]').text()).toContain('600')
+    expect(wrapper.find('[data-testid="dash-chart-issue-empty"]').exists()).toBe(false)
+
+    // D. Pending requests (read-only list + click jumps to the request message)
+    const pendingRows = wrapper.findAll('[data-testid="dash-pending-row"]')
+    expect(pendingRows).toHaveLength(2)
+    expect(pendingRows[0]!.text()).toContain('Final Rollup')
+    expect(pendingRows[0]!.text()).toContain('验收 #100')
+    expect(pendingRows[0]!.text()).toContain('小王')
+    expect(pendingRows[0]!.text()).toContain('#100 UI')
+    expect(pendingRows[1]!.text()).toContain('无项目')
+    await pendingRows[0]!.trigger('click')
+    expect(onNavigate).toHaveBeenCalledWith('/rooms/room-1#msg-msg-1')
+  })
+
+  it('re-fetches project-scoped sections and keeps the global summary untouched when filters change', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    // Range switch -> series re-fetch with the new range
+    mocks.getDashboardSeries.mockResolvedValueOnce({ range: '24h', granularitySeconds: 10800, points: [] })
+    await wrapper.get('[data-testid="dash-range-24h"]').trigger('click')
+    await flushPromises()
+    expect(mocks.getDashboardSeries).toHaveBeenLastCalledWith('24h', undefined)
+    expect(wrapper.find('[data-testid="dash-chart-issue-empty"]').exists()).toBe(true)
+
+    // Project filter -> leaders/series/pending re-fetch with projectId
+    await wrapper.get('[data-testid="dash-project-select"]').trigger('click')
+    const option = wrapper
+      .findAll('[role="option"]')
+      .find((node) => node.attributes('data-value') === 'proj-1')
+    expect(option).toBeTruthy()
+    await option!.trigger('click')
+    await flushPromises()
+    expect(mocks.getDashboardLeaders).toHaveBeenLastCalledWith('proj-1')
+    expect(mocks.getDashboardSeries).toHaveBeenLastCalledWith('24h', 'proj-1')
+    expect(mocks.getDashboardPending).toHaveBeenLastCalledWith('proj-1')
+    expect(mocks.getDashboardSummary).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows the pending empty state and an error banner when the API fails', async () => {
+    mocks.getDashboardPending.mockResolvedValue([])
+    const empty = mountPage()
+    await flushPromises()
+    expect(empty.find('[data-testid="dash-pending-empty"]').exists()).toBe(true)
+
+    mocks.getDashboardSummary.mockRejectedValueOnce(new Error('没有权限'))
+    mocks.getDashboardLeaders.mockRejectedValueOnce(new Error('没有权限'))
+    mocks.getDashboardSeries.mockRejectedValueOnce(new Error('没有权限'))
+    mocks.getDashboardPending.mockRejectedValueOnce(new Error('没有权限'))
+    const failed = mountPage()
+    await flushPromises()
+    expect(failed.find('[data-testid="dash-error"]').exists()).toBe(true)
+  })
+})

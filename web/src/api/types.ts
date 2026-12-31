@@ -321,6 +321,20 @@ export interface MetaInfo {
   dshDefaults?: DshDefaults
   /** Built-in platform/role prompt copy shown before an override. */
   promptDefaults?: PromptDefaults
+  /**
+   * Viewer identity when the Hub exposes it on `/meta` (Dashboard is
+   * Boss/CoS-only). Absent on older hubs; the frontend then keeps the Boss UI
+   * default. `role` wins over `kind`.
+   */
+  viewer?: MetaViewer
+}
+
+export interface MetaViewer {
+  /** Token principal kind: boss | agent | node. */
+  kind?: string
+  /** Agent role for agent tokens: cos | leader | niuma; `boss` for boss tokens. */
+  role?: string
+  agentId?: string
 }
 
 /**

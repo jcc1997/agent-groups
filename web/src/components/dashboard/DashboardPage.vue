@@ -1,0 +1,652 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import type { PageProps } from '../../types'
+import {
+  DASHBOARD_RANGES,
+  DEFAULT_DASHBOARD_RANGE,
+  getDashboardLeaders,
+  getDashboardPending,
+  getDashboardSeries,
+  getDashboardSummary,
+  type DashboardLeader,
+  type DashboardPendingRequest,
+  type DashboardRange,
+  type DashboardSeries,
+  type DashboardSummary,
+} from '../../api/dashboard'
+import { errorMessage } from '../../api/client'
+import {
+  chartRangeLabel,
+  dashboardPendingPath,
+  formatTokenTotal,
+  formatUptime,
+  leaderStatusDot,
+  leaderStatusLabel,
+  pendingKindLabel,
+  pendingWaitLabel,
+  seriesChartValues,
+} from '../../lib/dashboard'
+import { formatMeetingTime } from '../../lib/format'
+import { useEventsStore } from '../../stores/events'
+import { useProjectsStore } from '../../stores/projects'
+import Button from '../ui/Button.vue'
+import DashboardLineChart from './DashboardLineChart.vue'
+import EmptyState from '../ui/EmptyState.vue'
+import ErrorBanner from '../ui/ErrorBanner.vue'
+import Icon from '../ui/Icon.vue'
+import PageHeader from '../ui/PageHeader.vue'
+import SectionHeader from '../ui/SectionHeader.vue'
+import Select from '../ui/Select.vue'
+import Skeleton from '../ui/Skeleton.vue'
+import StatusDot from '../ui/StatusDot.vue'
+import Tag from '../ui/Tag.vue'
+
+const props = defineProps<PageProps>()
+
+const projects = useProjectsStore()
+const events = useEventsStore()
+
+const projectId = ref('')
+const range = ref<DashboardRange>(DEFAULT_DASHBOARD_RANGE)
+const summary = ref<DashboardSummary>({ working: 0, idle: 0, error: 0, stalled: 0, byRole: {} })
+const leaders = ref<DashboardLeader[]>([])
+const series = ref<DashboardSeries>({
+  range: DEFAULT_DASHBOARD_RANGE,
+  granularitySeconds: 3 * 60 * 60,
+  points: [],
+})
+const pending = ref<DashboardPendingRequest[]>([])
+const loading = ref(false)
+const ready = ref(false)
+const error = ref('')
+const nowTick = ref(Date.now())
+
+let loadSeq = 0
+let scopedSeq = 0
+let timer: ReturnType<typeof setInterval> | null = null
+
+const projectOptions = computed(() => [
+  { value: '', label: '全部项目' },
+  ...projects.projects.map((project) => ({
+    value: project.id,
+    label: project.name || project.id,
+  })),
+])
+
+const statusCards = computed(() => {
+  const roleParts = (key: 'working' | 'idle' | 'error' | 'stalled'): string => {
+    const parts: string[] = []
+    for (const [role, counts] of Object.entries(summary.value.byRole ?? {})) {
+      const value = counts[key]
+      if (value > 0) parts.push(`${roleLabel(role)} ${value}`)
+    }
+    return parts.length ? `按角色：${parts.join(' · ')}` : ''
+  }
+  const cards = [
+    { key: 'working', label: '工作中', value: summary.value.working, tone: 'working' },
+    { key: 'idle', label: '空闲', value: summary.value.idle, tone: 'idle' },
+    { key: 'error', label: 'error', value: summary.value.error, tone: 'error' },
+    { key: 'stalled', label: 'stalled', value: summary.value.stalled, tone: 'stalled' },
+  ] as const
+  return cards.map((card) => ({ ...card, tooltip: roleParts(card.key) }))
+})
+
+function roleLabel(role: string): string {
+  switch (role.trim().toLowerCase()) {
+    case 'leader':
+      return 'Leader'
+    case 'niuma':
+      return 'Niuma'
+    case 'cos':
+      return 'CoS'
+    case 'boss':
+      return 'Boss'
+    default:
+      return role
+  }
+}
+
+const issuePoints = computed(() => seriesChartValues(series.value.points, 'issueThroughput'))
+const taskPoints = computed(() => seriesChartValues(series.value.points, 'taskThroughput'))
+const tokenPoints = computed(() => seriesChartValues(series.value.points, 'token'))
+
+const visiblePending = computed(() => {
+  if (!projectId.value) return pending.value
+  return pending.value.filter((item) => item.projectId === projectId.value)
+})
+
+function leaderResource(leader: DashboardLeader): string {
+  const parts = [leader.nodeName, leader.runtime, leader.model].filter(Boolean)
+  return parts.length ? parts.join(' · ') : '—'
+}
+
+function pendingPath(item: DashboardPendingRequest): string {
+  return dashboardPendingPath(item)
+}
+
+function pendingTarget(item: DashboardPendingRequest): string {
+  if (item.targetLabel) return item.targetLabel
+  if (item.targetId) return item.targetId
+  return ''
+}
+
+function pendingWait(item: DashboardPendingRequest): string {
+  return pendingWaitLabel(item, nowTick.value)
+}
+
+function pendingKey(item: DashboardPendingRequest): string {
+  return (
+    item.id ||
+    item.messageId ||
+    `${item.kind}:${item.targetType ?? ''}:${item.targetId ?? item.createdAt ?? ''}`
+  )
+}
+
+function openPending(item: DashboardPendingRequest): void {
+  const path = pendingPath(item)
+  if (!path) return
+  if (path.startsWith('/')) props.onNavigate(path)
+  else window.open(path, '_blank', 'noopener,noreferrer')
+}
+
+async function refresh(): Promise<void> {
+  const seq = ++loadSeq
+  loading.value = true
+  error.value = ''
+  const pid = projectId.value || undefined
+  try {
+    const [summaryData, leaderList, seriesData, pendingList] = await Promise.all([
+      getDashboardSummary(),
+      getDashboardLeaders(pid),
+      getDashboardSeries(range.value, pid),
+      getDashboardPending(pid),
+    ])
+    if (seq !== loadSeq) return
+    summary.value = summaryData
+    leaders.value = leaderList
+    series.value = seriesData
+    pending.value = pendingList
+    ready.value = true
+  } catch (cause) {
+    if (seq === loadSeq) error.value = errorMessage(cause)
+  } finally {
+    if (seq === loadSeq) loading.value = false
+  }
+}
+
+/** Re-fetch only project-dimensional sections (summary stays global). */
+async function reloadScoped(): Promise<void> {
+  const seq = ++scopedSeq
+  error.value = ''
+  const pid = projectId.value || undefined
+  try {
+    const [leaderList, seriesData, pendingList] = await Promise.all([
+      getDashboardLeaders(pid),
+      getDashboardSeries(range.value, pid),
+      getDashboardPending(pid),
+    ])
+    if (seq !== scopedSeq) return
+    leaders.value = leaderList
+    series.value = seriesData
+    pending.value = pendingList
+    ready.value = true
+  } catch (cause) {
+    if (seq === scopedSeq) error.value = errorMessage(cause)
+  }
+}
+
+watch(projectId, () => {
+  void reloadScoped()
+})
+
+watch(range, () => {
+  void reloadScoped()
+})
+
+watch(
+  () => events.resyncEpoch,
+  (epoch) => {
+    if (epoch) void refresh()
+  },
+)
+
+onMounted(() => {
+  if (!projects.loaded) void projects.loadProjects()
+  void refresh()
+  timer = window.setInterval(() => {
+    nowTick.value = Date.now()
+  }, 30_000)
+})
+
+onBeforeUnmount(() => {
+  if (timer) clearInterval(timer)
+  timer = null
+})
+</script>
+
+<template>
+  <section class="dash-page" data-testid="dashboard-page">
+    <PageHeader title="Dashboard">
+      <template #actions>
+        <div class="dash-head-actions">
+          <Select
+            :model-value="projectId"
+            :options="projectOptions"
+            aria-label="项目筛选"
+            data-testid="dash-project-select"
+            @update:model-value="projectId = String($event)"
+          />
+          <Button
+            size="sm"
+            data-testid="dash-refresh"
+            :loading="loading"
+            :on-click="() => void refresh()"
+          >
+            <Icon name="refresh" :size="13" />
+            刷新
+          </Button>
+        </div>
+      </template>
+    </PageHeader>
+
+    <ErrorBanner
+      v-if="error"
+      :message="error"
+      test-id="dash-error"
+      :on-retry="() => void refresh()"
+      :retrying="loading"
+    />
+
+    <!-- A. Agent status counts (global, not affected by the project filter) -->
+    <section class="dash-section" data-testid="dash-status">
+      <div v-if="!ready" class="dash-stats" aria-hidden="true">
+        <div v-for="index in 4" :key="index" class="dash-stat">
+          <Skeleton variant="text" :lines="2" />
+        </div>
+      </div>
+      <div v-else class="dash-stats">
+        <div
+          v-for="card in statusCards"
+          :key="card.key"
+          class="dash-stat"
+          :class="`dash-stat--${card.tone}`"
+          :data-testid="`dash-status-${card.key}`"
+          :title="card.tooltip || card.label"
+        >
+          <span class="dash-stat__value">{{ card.value }}</span>
+          <span class="dash-stat__label">{{ card.label }}</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- B. Leader panel -->
+    <section class="dash-section" data-testid="dash-leaders">
+      <SectionHeader title="Leader" />
+      <div v-if="!ready" class="dash-table-card">
+        <Skeleton variant="row" :count="3" />
+      </div>
+      <EmptyState v-else-if="!leaders.length" title="暂无 Leader" />
+      <div v-else class="dash-table-card">
+        <div class="dash-table-wrap">
+          <div class="dash-table" role="table" aria-label="Leader 面板">
+            <div class="dash-table__row dash-table__row--head" role="row">
+              <span role="columnheader">Leader</span>
+              <span role="columnheader">状态</span>
+              <span role="columnheader">Issue</span>
+              <span role="columnheader">Niuma</span>
+              <span role="columnheader">节点 / Runtime / 模型</span>
+              <span role="columnheader">Token</span>
+              <span role="columnheader">运行时间</span>
+            </div>
+            <div
+              v-for="leader in leaders"
+              :key="leader.id"
+              class="dash-table__row"
+              role="row"
+              data-testid="dash-leader-row"
+              :data-agent-id="leader.id"
+            >
+              <span class="dash-cell dash-cell--name" role="cell">
+                <span class="dash-leader-name">{{ leader.name }}</span>
+              </span>
+              <span class="dash-cell dash-cell--status" role="cell">
+                <StatusDot
+                  :status="leaderStatusDot(leader.status)"
+                  :label="leaderStatusLabel(leader.status, leader.statusRaw)"
+                />
+                <span>{{ leaderStatusLabel(leader.status, leader.statusRaw) }}</span>
+              </span>
+              <span class="dash-cell mono" role="cell" data-testid="dash-leader-issues">
+                {{ leader.issueCount }}
+              </span>
+              <span class="dash-cell mono" role="cell" data-testid="dash-leader-niumas">
+                {{ leader.niumaCount }}
+              </span>
+              <span class="dash-cell dash-cell--resource" role="cell" :title="leaderResource(leader)">
+                {{ leaderResource(leader) }}
+              </span>
+              <span
+                class="dash-cell mono"
+                role="cell"
+                data-testid="dash-leader-tokens"
+                :title="`${leader.tokenTotal} tokens`"
+              >
+                {{ formatTokenTotal(leader.tokenTotal) }}
+              </span>
+              <span
+                class="dash-cell mono"
+                role="cell"
+                data-testid="dash-leader-uptime"
+                :title="`${leader.uptimeSeconds} 秒`"
+              >
+                {{ formatUptime(leader.uptimeSeconds) }}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- C. Three 3h-bucketed line charts -->
+    <section class="dash-section" data-testid="dash-charts">
+      <div class="dash-section-head">
+        <SectionHeader title="趋势" />
+        <div class="dash-range" role="group" aria-label="时间范围">
+          <button
+            v-for="option in DASHBOARD_RANGES"
+            :key="option"
+            type="button"
+            class="dash-range__btn"
+            :class="{ 'is-active': range === option }"
+            :aria-pressed="range === option ? 'true' : 'false'"
+            :data-testid="`dash-range-${option}`"
+            @click="range = option"
+          >
+            {{ chartRangeLabel(option) }}
+          </button>
+        </div>
+      </div>
+      <div v-if="!ready" class="dash-charts">
+        <Skeleton variant="card" :count="3" />
+      </div>
+      <div v-else class="dash-charts">
+        <DashboardLineChart
+          title="Issue 吞吐"
+          :points="issuePoints"
+          :range="series.range"
+          test-id="dash-chart-issue"
+          tone="copper"
+        />
+        <DashboardLineChart
+          title="Task 吞吐"
+          :points="taskPoints"
+          :range="series.range"
+          test-id="dash-chart-task"
+          tone="green"
+        />
+        <DashboardLineChart
+          title="Token 消耗"
+          :points="tokenPoints"
+          :range="series.range"
+          test-id="dash-chart-token"
+          tone="ink"
+          unit="token"
+        />
+      </div>
+    </section>
+
+    <!-- D. Current pending approvals (read-only; click jumps to the target) -->
+    <section class="dash-section" data-testid="dash-pending">
+      <SectionHeader title="当前待审批" />
+      <div v-if="!ready" class="dash-table-card">
+        <Skeleton variant="row" :count="2" />
+      </div>
+      <EmptyState
+        v-else-if="!visiblePending.length"
+        title="没有待审批"
+        data-testid="dash-pending-empty"
+      />
+      <ul v-else class="dash-pending-list">
+        <li v-for="item in visiblePending" :key="pendingKey(item)">
+          <button
+            type="button"
+            class="dash-pending-row"
+            data-testid="dash-pending-row"
+            :disabled="!pendingPath(item)"
+            @click="openPending(item)"
+          >
+            <Tag :alert="item.kind === 'final_rollup'">{{ pendingKindLabel(item.kind) }}</Tag>
+            <span class="dash-pending-main">
+              <span class="dash-pending-title">{{ item.title || item.summary || '待审批请求' }}</span>
+              <span class="dash-pending-meta">
+                <span v-if="item.authorName">{{ item.authorName }}</span>
+                <span v-if="pendingTarget(item)">{{ pendingTarget(item) }}</span>
+                <span v-if="!item.projectId">无项目</span>
+                <span v-if="item.createdAt">提交 {{ formatMeetingTime(item.createdAt) }}</span>
+                <span>等待 {{ pendingWait(item) }}</span>
+                <span v-if="item.stale">较久未处理</span>
+              </span>
+            </span>
+            <Icon v-if="pendingPath(item)" name="chevron-right" :size="14" class="dash-pending-arrow" />
+          </button>
+        </li>
+      </ul>
+    </section>
+  </section>
+</template>
+
+<style scoped>
+.dash-page {
+  display: grid;
+  gap: var(--space-6);
+  min-width: 0;
+}
+.dash-head-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.dash-section {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.dash-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.dash-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+.dash-stat {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3-5) var(--space-4);
+  border: 1px solid var(--hair);
+  border-left-width: 3px;
+  border-radius: 8px;
+  background: var(--sheet);
+  min-width: 0;
+}
+.dash-stat--working {
+  border-left-color: var(--copper);
+}
+.dash-stat--idle {
+  border-left-color: var(--green);
+}
+.dash-stat--error {
+  border-left-color: var(--red);
+}
+.dash-stat--stalled {
+  border-left-color: var(--amber);
+}
+.dash-stat__value {
+  font-family: var(--serif);
+  font-size: 28px;
+  line-height: 1.1;
+  color: var(--ink);
+}
+.dash-stat__label {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+.dash-table-card {
+  border: 1px solid var(--hair);
+  border-radius: 8px;
+  background: var(--sheet);
+  padding: var(--space-2) var(--space-2);
+  min-width: 0;
+}
+.dash-table-wrap {
+  overflow-x: auto;
+}
+.dash-table {
+  display: grid;
+  min-width: 760px;
+}
+.dash-table__row {
+  display: grid;
+  grid-template-columns: minmax(150px, 1.3fr) 96px 64px 72px minmax(170px, 1.6fr) 84px 96px;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2-5) var(--space-2-5);
+  border-bottom: 1px solid var(--hair);
+  min-width: 0;
+}
+.dash-table__row:last-child {
+  border-bottom: 0;
+}
+.dash-table__row--head {
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.dash-cell {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.dash-cell--name {
+  color: var(--ink);
+  font-weight: 500;
+}
+.dash-cell--status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-25);
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted);
+}
+.dash-cell--resource {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.dash-range {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--hair);
+  border-radius: 6px;
+  background: var(--sheet);
+}
+.dash-range__btn {
+  border: 0;
+  background: none;
+  border-radius: 4px;
+  padding: var(--space-1) var(--space-2-5);
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.dash-range__btn:hover {
+  color: var(--ink);
+}
+.dash-range__btn.is-active {
+  background: var(--ink);
+  color: var(--sheet);
+}
+.dash-charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: var(--space-3);
+}
+.dash-pending-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--hair);
+  border-radius: 8px;
+  background: var(--sheet);
+  overflow: hidden;
+}
+.dash-pending-list > li + li {
+  border-top: 1px solid var(--hair);
+}
+.dash-pending-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2-5);
+  width: 100%;
+  border: 0;
+  background: none;
+  padding: var(--space-2-5) var(--space-3);
+  text-align: left;
+  color: var(--ink);
+  cursor: pointer;
+}
+.dash-pending-row:hover:not(:disabled) {
+  background: var(--sheet-2);
+}
+.dash-pending-row:disabled {
+  cursor: default;
+  opacity: 0.75;
+}
+.dash-pending-main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.dash-pending-title {
+  font-size: 12.5px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dash-pending-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--muted);
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.dash-pending-arrow {
+  flex: 0 0 auto;
+  color: var(--muted);
+}
+@media (max-width: 720px) {
+  .dash-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+</style>

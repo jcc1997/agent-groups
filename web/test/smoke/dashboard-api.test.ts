@@ -1,0 +1,219 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  getDashboardLeaders,
+  getDashboardPending,
+  getDashboardSeries,
+  getDashboardSummary,
+  normalizeDashboardLeader,
+  normalizeDashboardPendingRequest,
+  normalizeDashboardRange,
+  normalizeDashboardSeries,
+  normalizeDashboardSummary,
+} from '../../src/api/dashboard'
+
+function jsonResponse(status: number, payload: unknown): Response {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    text: async () => JSON.stringify(payload),
+  } as unknown as Response
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+describe('dashboard normalizers', () => {
+  it('normalizes the global status counts and optional role breakdown', () => {
+    const summary = normalizeDashboardSummary({
+      counts: { working: 2, idle: 3, error: 1, stalled: 0 },
+      by_role: { leader: { working: 1, idle: 2 }, niuma: { working: 1 } },
+    })
+    expect(summary).toMatchObject({ working: 2, idle: 3, error: 1, stalled: 0 })
+    expect(summary.byRole.leader).toMatchObject({ working: 1, idle: 2 })
+    expect(summary.byRole.niuma?.working).toBe(1)
+
+    const snake = normalizeDashboardSummary({ working_count: 4, idle_count: 5, error_count: 1, stalled_count: 2 })
+    expect(snake).toMatchObject({ working: 4, idle: 5, error: 1, stalled: 2 })
+  })
+
+  it('normalizes a leader row with nested node/runtime and token usage', () => {
+    const leader = normalizeDashboardLeader({
+      agent_id: 'leader-1',
+      agent_name: '小王',
+      status: 'busy',
+      issue_count: 3,
+      niuma_count: 2,
+      node: { name: 'work-mac' },
+      runtime: { name: 'codex' },
+      model: 'gpt-5',
+      token_usage: { input: 1000, output: 500, reasoning: 200 },
+      uptime_seconds: 5400,
+    })
+    expect(leader).toMatchObject({
+      id: 'leader-1',
+      name: '小王',
+      status: 'busy',
+      issueCount: 3,
+      niumaCount: 2,
+      nodeName: 'work-mac',
+      runtime: 'codex',
+      model: 'gpt-5',
+      tokenTotal: 1700,
+      uptimeSeconds: 5400,
+    })
+  })
+
+  it('normalizes series points and merges separate per-metric series arrays', () => {
+    const points = normalizeDashboardSeries({
+      range: '24h',
+      points: [
+        { at: '2026-12-31T03:00:00Z', issue_throughput: 1, task_throughput: 2, token: 300 },
+      ],
+    })
+    expect(points.range).toBe('24h')
+    expect(points.points).toEqual([
+      { at: '2026-12-31T03:00:00Z', issueThroughput: 1, taskThroughput: 2, token: 300 },
+    ])
+
+    const merged = normalizeDashboardSeries(
+      {
+        issue_throughput: [{ at: '2026-12-31T03:00:00Z', count: 2 }],
+        task_throughput: [{ at: '2026-12-31T03:00:00Z', count: 4 }],
+        token: [{ at: '2026-12-31T03:00:00Z', value: 900 }],
+      },
+      '7d',
+    )
+    expect(merged.points).toEqual([
+      { at: '2026-12-31T03:00:00Z', issueThroughput: 2, taskThroughput: 4, token: 900 },
+    ])
+  })
+
+  it('normalizes pending requests with nested targets and kind aliases', () => {
+    const pending = normalizeDashboardPendingRequest({
+      message_id: 'msg-1',
+      room_id: 'room-1',
+      request_kind: 'final_rollup',
+      title: '请求验收',
+      body: '请验收 #100',
+      author_name: '小王',
+      target: { type: 'issue', id: 'iss-1', project_id: 'proj-1', title: '#100 UI' },
+      created_at: '2026-12-31T07:00:00Z',
+    })
+    expect(pending).toMatchObject({
+      messageId: 'msg-1',
+      roomId: 'room-1',
+      kind: 'final_rollup',
+      title: '请求验收',
+      summary: '请验收 #100',
+      authorName: '小王',
+      targetType: 'issue',
+      targetId: 'iss-1',
+      projectId: 'proj-1',
+      targetLabel: '#100 UI',
+    })
+  })
+
+  it('normalizes ranges', () => {
+    expect(normalizeDashboardRange('24h')).toBe('24h')
+    expect(normalizeDashboardRange('7days')).toBe('7d')
+    expect(normalizeDashboardRange('全部')).toBe('all')
+    expect(normalizeDashboardRange('nonsense')).toBe('7d')
+  })
+
+  it('matches the T1 backend shape (byRole array, token object, pending requests)', () => {
+    const summary = normalizeDashboardSummary({
+      working: 1,
+      idle: 2,
+      error: 0,
+      stalled: 0,
+      total: 3,
+      byRole: [{ role: 'leader', working: 1, idle: 0, error: 0, stalled: 0, total: 1 }],
+    })
+    expect(summary.byRole.leader?.working).toBe(1)
+
+    const leader = normalizeDashboardLeader({
+      id: 'leader-1',
+      name: '小王',
+      status: 'idle',
+      currentIssueCount: 2,
+      niumaCount: 1,
+      nodeName: 'work-mac',
+      runtime: 'codex',
+      model: 'gpt-5',
+      token: { input: 10, output: 20, reasoning: 5, total: 35 },
+      uptimeSeconds: 60,
+    })
+    expect(leader).toMatchObject({ issueCount: 2, tokenTotal: 35, uptimeSeconds: 60 })
+
+    const pending = normalizeDashboardPendingRequest({
+      kind: 'final_rollup',
+      id: 'msg-9',
+      roomId: 'room-2',
+      title: '验收',
+      summary: '请验收',
+      authorName: '小王',
+      targetIssueIds: ['iss-1'],
+      issueId: 'iss-1',
+      issueNumber: 100,
+      issueTitle: 'UI feedback',
+      projectId: 'proj-1',
+      createdAt: '2026-12-31T06:00:00Z',
+      age: '2 小时',
+      stale: true,
+      link: '/rooms/room-2#msg-msg-9',
+    })
+    expect(pending).toMatchObject({
+      messageId: 'msg-9',
+      title: '验收',
+      targetType: 'issue',
+      targetId: 'iss-1',
+      targetLabel: '#100 UI feedback',
+      age: '2 小时',
+      stale: true,
+      url: '/rooms/room-2#msg-msg-9',
+    })
+  })
+})
+
+describe('dashboard API calls', () => {
+  it('unwraps summary, leader list and pending list envelopes', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === '/api/v1/dashboard/summary') {
+        return jsonResponse(200, { ok: true, data: { working: 1, idle: 2, error: 0, stalled: 0 } })
+      }
+      if (url.startsWith('/api/v1/dashboard/leaders')) {
+        return jsonResponse(200, { ok: true, data: { leaders: [{ id: 'leader-1', name: 'L1' }] } })
+      }
+      if (url.startsWith('/api/v1/dashboard/pending')) {
+        return jsonResponse(200, { ok: true, data: { pending: [{ kind: 'handback', body: 'x' }] } })
+      }
+      return jsonResponse(404, { ok: false, error: { code: 'NOT_FOUND' } })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const summary = await getDashboardSummary()
+    expect(summary.working).toBe(1)
+    const leaders = await getDashboardLeaders('proj-1')
+    expect(leaders).toHaveLength(1)
+    expect(leaders[0]?.id).toBe('leader-1')
+    const pending = await getDashboardPending('proj-1')
+    expect(pending[0]?.kind).toBe('handback')
+
+    const urls = fetchMock.mock.calls.map((call) => call[0] as string)
+    expect(urls).toContain('/api/v1/dashboard/leaders?projectId=proj-1')
+    expect(urls).toContain('/api/v1/dashboard/pending?projectId=proj-1')
+  })
+
+  it('passes range and projectId to the series endpoint and falls back to the requested range', async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse(200, { ok: true, data: { range: '30d', points: [] } }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await getDashboardSeries('30d', 'proj-2')
+    expect(result.range).toBe('30d')
+    const [url] = fetchMock.mock.calls[0] as unknown as [string]
+    expect(url).toBe('/api/v1/dashboard/series?range=30d&projectId=proj-2')
+  })
+})
