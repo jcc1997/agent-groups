@@ -371,6 +371,17 @@ describe('Settings 共享设计规范（settings-shell）', () => {
     const fixed = wrapper.get('[data-testid="prompt-fixed-layers"]')
     expect(fixed.classes()).toContain('ui-card')
   })
+
+  it('233: settings page shares the page measure so title and directory align left', () => {
+    const css = readFileSync(resolve(__dirname, '../../src/styles/settings.css'), 'utf8')
+    // A narrower max-width cap re-centred the 1000px shell, pushing the page
+    // title and directory off the far-left line used by Projects/Rooms.
+    expect(css).not.toContain('.settings-shell.settings-page { max-width: 1000px; }')
+    expect(css).toMatch(/\.settings-shell\.settings-page\s*\{\s*max-width:\s*var\(--layout-content-max\);/)
+    // The directory column starts on the page's left line (no extra left inset).
+    const indexRule = css.slice(css.indexOf('.settings-shell .ui-split__index {'), css.indexOf('.settings-shell .settings-content {'))
+    expect(indexRule).not.toMatch(/(?:margin-left|padding-left):/)
+  })
 })
 
 describe('Settings 提示词节：prompt-v10 固定层', () => {

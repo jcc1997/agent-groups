@@ -283,7 +283,7 @@ test('P1 F20 Niuma commits code: repo task is cloned, changed, committed in Nium
       title: '欢迎页改版',
       goal: '给欢迎页加一句欢迎语。',
       frame: '原始 Frame：欢迎页还没有欢迎语。',
-      status: 'open',
+      status: 'ready',
       ownerAgentId: leader.agentId,
       priority: 'medium',
     });

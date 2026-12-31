@@ -316,7 +316,7 @@ func seedIssueWorkChanged(t *testing.T, env *appEnv, recipientID string) (projec
 	issueID = "iss_notice_fields"
 	issue := shared.Issue{
 		ID: issueID, ProjectID: projectID, Number: 13, Title: "记账本",
-		Status: shared.IssueOpen,
+		Status: shared.IssueDiscussing,
 	}
 	env.app.bumpIssueNotice(context.Background(), recipientID, issue, "记账本",
 		"Boss 改了 issue #13『记账本』的优先级", []string{"priority"})
@@ -357,8 +357,8 @@ func TestNoticeWorkChangedStructuredFieldsReachableToAgent(t *testing.T) {
 			t.Fatalf("item structured fields = %v, want issueId=%s url=%s projectId=%s",
 				item, issueID, url, projectID)
 		}
-		if item["number"] != float64(13) || item["title"] != "记账本" || item["status"] != "open" {
-			t.Fatalf("item issue fields = %v, want number=13 title=记账本 status=open", item)
+		if item["number"] != float64(13) || item["title"] != "记账本" || item["status"] != shared.IssueDiscussing {
+			t.Fatalf("item issue fields = %v, want number=13 title=记账本 status=discussing", item)
 		}
 	})
 

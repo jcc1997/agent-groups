@@ -36,6 +36,7 @@ type SayBatch struct {
 	ReplyTo         string     `json:"reply_to,omitempty"`
 	ThreadRootID    string     `json:"threadRootId,omitempty"` // legacy alias of reply_to
 	Interrupt       bool       `json:"interrupt,omitempty"`
+	Announce        bool       `json:"announce,omitempty"` // notice/broadcast: skips the unread gate (#87 T1)
 	Messages        []SayInput `json:"messages"`
 	Mentions        []string   `json:"mentions,omitempty"`
 	ClientRequestID string     `json:"clientRequestId,omitempty"`

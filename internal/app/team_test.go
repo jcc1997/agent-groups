@@ -452,7 +452,7 @@ func TestIssueLifecycleBossEndpointsApp(t *testing.T) {
 		t.Fatalf("cancel = %+v err=%v", cancelled, err)
 	}
 	reopenedCancelled, err := env.app.BossReopenIssue(ctx, reqID)
-	if err != nil || reopenedCancelled.Status != shared.IssueOpen || reopenedCancelled.ClosedAt != "" {
+	if err != nil || reopenedCancelled.Status != shared.IssueReady || reopenedCancelled.ClosedAt != "" {
 		t.Fatalf("reopen cancelled = %+v err=%v", reopenedCancelled, err)
 	}
 	// accepted->reopen path.
@@ -461,7 +461,7 @@ func TestIssueLifecycleBossEndpointsApp(t *testing.T) {
 	}
 	before, _, _ := env.store.GetIssue(ctx, reqID)
 	reopened, err := env.app.BossReopenIssue(ctx, reqID)
-	if err != nil || reopened.Status != shared.IssueOpen || reopened.ClosedAt != "" {
+	if err != nil || reopened.Status != shared.IssueReady || reopened.ClosedAt != "" {
 		t.Fatalf("reopen = %+v err=%v", reopened, err)
 	}
 	if reopened.AcceptanceRound != before.AcceptanceRound+1 {

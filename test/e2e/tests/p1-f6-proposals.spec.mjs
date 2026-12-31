@@ -103,7 +103,7 @@ test('P1 F6: Leader sends two Proposals; CoS approves one and rejects the other 
       if (!leader || !niuma) return null;
       const detail = (await apiFetch(hub, `/api/v1/projects/${encodeURIComponent(project.id)}`)).body?.data;
       const issue = (detail?.issues || []).find((i) => i.title === '断网也能记账');
-      if (!issue || issue.status !== 'open' || issue.ownerAgentId !== leader.id) return null;
+      if (!issue || issue.status !== 'in_progress' || issue.ownerAgentId !== leader.id) return null;
       if (!String(issue.frame || '').includes('Frame：断网也能记账')) return null;
       return {
         project,
@@ -134,7 +134,7 @@ test('P1 F6: Leader sends two Proposals; CoS approves one and rejects the other 
     expect(proposalsPending.states[0].pendingWith?.name).toBe('CoS');
 
     const workInFlight = await issueDetail(hub, setup.issue1.id);
-    expect(workInFlight.issue.status).toBe('open');
+    expect(workInFlight.issue.status).toBe('in_progress');
     expect(workInFlight.issue.ownerAgentId).toBe(setup.leader.id);
     const inFlightTask = workInFlight.tasks.find((t) => t.title === '实现断网记账和本地存储');
     expect(inFlightTask).toBeTruthy();
@@ -179,13 +179,13 @@ test('P1 F6: Leader sends two Proposals; CoS approves one and rejects the other 
     const newIssue = await waitUntilApi(async () => {
       const detail = await issueDetail(hub, newIssueId);
       if (!detail?.issue) return null;
-      if (detail.issue.status !== 'open' || detail.issue.ownerAgentId !== setup.leader.id) return null;
+      if (detail.issue.status !== 'in_progress' || detail.issue.ownerAgentId !== setup.leader.id) return null;
       return detail;
     }, { timeout: 20_000, interval: 100, message: 'CoS 把批准新建的 issue 派给小周' });
 
     expect(newIssue.issue.number).toBe(2);
     expect(newIssue.issue.title).toBe('新增月度报表导出');
-    expect(newIssue.issue.status).toBe('open');
+    expect(newIssue.issue.status).toBe('in_progress');
     expect(newIssue.issue.ownerAgentId).toBe(setup.leader.id);
     expect(newIssue.issue.priority).toBe('medium');
     expect(newIssue.issue.goal).toContain('Boss 需要每月导出账目做对账。');
@@ -215,7 +215,7 @@ test('P1 F6: Leader sends two Proposals; CoS approves one and rejects the other 
     expect(handbackApproved.state.result?.label).toBe('task 已完成');
 
     const finalIssue1 = await issueDetail(hub, setup.issue1.id);
-    expect(finalIssue1.issue.status).toBe('open');
+    expect(finalIssue1.issue.status).toBe('in_progress');
     expect(finalIssue1.issue.ownerAgentId).toBe(setup.leader.id);
     expect(finalIssue1.issue.frame).toContain('Frame：断网也能记账');
     const finalTask = finalIssue1.tasks.find((t) => t.id === inFlightTask.id);

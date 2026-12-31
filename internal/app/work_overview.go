@@ -82,7 +82,7 @@ func (a *App) WorkOverview(ctx context.Context) (shared.WorkOverview, error) {
 				continue
 			}
 			displayStatus := work.DisplayIssueStatus(issue.Status)
-			if displayStatus == shared.IssueDraft || displayStatus == shared.IssueOpen {
+			if issueStatusIsLive(displayStatus) {
 				bucket.raw = append(bucket.raw, issue)
 				activeRaw = append(activeRaw, issue)
 			}
@@ -129,9 +129,9 @@ func (a *App) WorkOverview(ctx context.Context) (shared.WorkOverview, error) {
 			}
 			displayStatus := work.DisplayIssueStatus(issue.Status)
 			switch displayStatus {
-			case shared.IssueDraft:
+			case shared.IssueDraft, shared.IssueDiscussing, shared.IssueReady:
 				projectOut.Todo++
-			case shared.IssueOpen:
+			case shared.IssueInProgress:
 				projectOut.InProgress++
 			case shared.IssueAccepted:
 				projectOut.Done++
@@ -141,7 +141,7 @@ func (a *App) WorkOverview(ctx context.Context) (shared.WorkOverview, error) {
 			default:
 				continue
 			}
-			if displayStatus != shared.IssueDraft && displayStatus != shared.IssueOpen {
+			if !issueStatusIsLive(displayStatus) {
 				continue
 			}
 			decoratedIssue, ok := byIssueID[issue.ID]
