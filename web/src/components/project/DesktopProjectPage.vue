@@ -452,7 +452,7 @@ function selectKnowledgeFile(path: string): void {
       </EmptyState>
 
       <template v-else>
-        <ListToolbar title="项目" :count="projects.length" />
+        <ListToolbar title="列表" :count="projects.length" />
         <div class="project-list-filter">
           <ListFilterBar
             :items="projectFilterItems"
@@ -851,8 +851,21 @@ function selectKnowledgeFile(path: string): void {
 .project-pane {
   min-width: 0;
 }
+/* The project rail is a ListSurface now. app.css still has a legacy <=720px rule
+   that turns .project-list into a horizontal chip rail (display:flex; overflow-x),
+   which squeezes the group wrappers to ~20px. Rows stack like the issue list. */
 .project-list {
   min-width: 0;
+}
+.project-list.project-list-page {
+  border-right: 0;
+  padding: 0;
+  display: block;
+}
+@media (max-width: 720px) {
+  .project-list.project-list-page {
+    border-bottom: 0;
+  }
 }
 .project-list-filter {
   margin-bottom: var(--space-3);

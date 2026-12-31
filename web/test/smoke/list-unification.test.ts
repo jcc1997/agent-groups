@@ -52,7 +52,8 @@ describe('project list ↔ issue list shared components', () => {
     await nextTick()
 
     const toolbar = wrapper.get('.ui-list-toolbar')
-    expect(toolbar.text()).toContain('项目')
+    // Section title matches the issue list ("列表"); the page title already says 项目.
+    expect(toolbar.text()).toContain('列表')
     expect(toolbar.text()).toContain('2 个')
     expect(wrapper.get('[data-testid="project-filter"]').classes()).toContain('ui-list-filter')
     expect(wrapper.get('.ui-list-filter__label').text()).toBe('状态')
