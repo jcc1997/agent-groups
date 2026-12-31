@@ -16,7 +16,7 @@
 | 部署前备份 | `scripts/deploy.sh` 切换二进制前经 `scripts/backup-data.sh`（stdin 传到主机）生成 `/var/backups/agent-groups/data-<UTC>.tgz`：`sqlite3` 在线 `.backup` 的一致 `hub.db` 快照（单文件，无 WAL/SHM）+ `config.toml`、`knowledge/`、`projects/`、`agents/`、`.git/` 等文件型数据 + `backup-manifest.txt`（含 `schema_user_version`）；明确排除 `workspaces/`、`node-dist/`、`obs/`、`images/`、`logs/`、`tmp/`、`cache/`、DB sidecar、socket/lock/tmp 文件；目录 0700、`.tgz`/`.sha256` 0600，保留最近 10 对，输出归档路径/sha256/schema 版本；**备份失败在切换前阻断部署** | 剩余缺口：同机保留、无周期/异地备份、无自动恢复演练；`workspaces/` 与 `images/` 不在部署备份内（需要时另行备份） |
 | 健康检查失败 | `scripts/deploy.sh` 部署前记录 `PRAGMA user_version`，失败时重新读取：schema 未变则切回上一 release、重启并轮询验证旧版本健康；schema 已变（或无法读取）则**不自动回滚**，停止服务并输出备份路径、上一 release、`scripts/restore-backup.sh` 与 runbook 指引，非零退出 | — |
 | 节点升级 | Hub 托管 `<dataDir>/node-dist/<version>/`，Boss 在界面点「更新」下发 `node.update`；节点校验 sha256/size + `version` 预检、保留 `.prev`、原地 re-exec，30s 未连上 Hub/启动失败/崩溃重启（有界）自动回退 `.prev`，并可用 `agent-groups node update --rollback` 或 Hub rollback action 显式回退；早于 `node.update` 的旧节点需手工升级一次 | 首次从旧节点升级仍需手工一次；更早版本无 `.prev` 无法自动回退 |
-| 发布门禁 | `.github/workflows/release.yml` 的 `v*` 标签/手动触发经 `ancestry`（发布提交须是 `origin/main` 的祖先）→ `verify`（同 SHA 完整 `make verify`）→ `build`（同 SHA 调 `make release VERSION=<version>`，产物含 checksum 与 `dist/build-info.json`）→ `deploy`（`environment: production`）；`deploy` 只使用 build 产物并校验 checksum 与同 SHA（仓库文件已实现） | `production` 的 required reviewers、分支保护与 required checks 仍需 GitHub 管理员在远端 Settings 配置（未配置时无审批/保护；当前 private 仓库，Boss 已确认本轮不做这些远端配置，按本地同 SHA `make verify` 证据与 Boss 授权记录执行）；发布前同 SHA `make verify` 证据仍按 release.md 检查表人工留存 |
+| 发布门禁 | `.github/workflows/release.yml` 的 `v*` 标签/手动触发经 `ancestry`（发布提交须是 `origin/main` 的祖先）→ `verify`（同 SHA 完整 `make verify`）→ `build`（同 SHA 调 `make release VERSION=<version>`，产物含 checksum 与 `dist/build-info.json`）→ `deploy`（`environment: production`）；`deploy` 只使用 build 产物并校验 checksum 与同 SHA（仓库文件已实现） | `production` 的 required reviewers、分支保护与 required checks 仍需 GitHub 管理员在远端 Settings 配置（未配置时无审批/保护；当前 private 仓库，当前仓库为 private，这些远端配置暂不做，按本地同 SHA `make verify` 证据与 Boss 授权记录执行）；发布前同 SHA `make verify` 证据仍按 release.md 检查表人工留存 |
 | Boss token 找回 | 首次启动只打印一次；设置页可「刷新 token」；**没有 CLI 找回/重置** | — |
 | 监控/告警 | 无；看 `journalctl -u agent-groups-hub` 与 `<dataDir>/logs/hub.log` | 监控告警、周期健康检查未实现 |
 | 工具依赖 | `scripts/deploy.sh` / `backup-data.sh` / `restore-backup.sh` 通过 `scripts/lib/sha256.sh` 计算 sha256（`sha256sum` → `shasum -a 256` → `openssl dgst -sha256`，macOS 无需 GNU coreutils）；需要 `ssh`、`scp`；Hub 主机需要 `sqlite3` CLI（缺失时 deploy preflight 直接失败并提示安装，不回退活 tar） | — |
@@ -185,7 +185,7 @@ curl -fsS https://<domain>/api/v1/health
 
 ### 6.1 发布前（与 release.md 检查表一致）
 
-1. 固定候选完整 SHA，在**同一 SHA**、干净检出上跑 `make verify`（`umask 022`），保存日志与 SHA；`release.yml` 的 `verify` job 也会在同一 SHA 自动跑完整 `make verify` 并留存 `release-verify-log` artifact，但同 SHA 证据仍须按 release.md 检查表人工留存/核对，且部署需经过 `production` environment 审批（required reviewers 需管理员在 GitHub 远端配置；当前 private 仓库 Boss 已确认本轮不做这些远端配置，不能依赖远端审批/保护）。
+1. 固定候选完整 SHA，在**同一 SHA**、干净检出上跑 `make verify`（`umask 022`），保存日志与 SHA；`release.yml` 的 `verify` job 也会在同一 SHA 自动跑完整 `make verify` 并留存 `release-verify-log` artifact，但同 SHA 证据仍须按 release.md 检查表人工留存/核对，且部署需经过 `production` environment 审批（required reviewers 需管理员在 GitHub 远端配置；当前 private 仓库 当前仓库为 private，这些远端配置暂不做，不能依赖远端审批/保护）。
 2. 判断候选是否包含 SQLite schema migration：看 diff 是否改了 `internal/infra/sqlite/schema.sql` 或向 `internal/infra/sqlite/db.go` 的 `migrations` 追加了迁移（发布前改 `schema.sql`，发布后只追加 `db.go` 迁移；当前 `user_version = 104` = base v100 + 迁移 v101/v102/v103/v104）。有迁移时旧二进制打开新库会被拒绝。
 3. 确认退路：按 §7 校验备份可读，必要时另做一份一致快照；明确回退人和停止条件。
 4. 取得 Boss 对版本、环境和回退边界的授权；不能拿正式标签演练。
@@ -193,7 +193,7 @@ curl -fsS https://<domain>/api/v1/health
 
 ### 6.2 升级
 
-**常规升级只走 Actions**：推送 `v*` 标签或手动触发 `.github/workflows/release.yml`（唯一常规发布入口；两者都会在 ancestry 与同 SHA verify 通过后进入 `production` environment 再部署到默认主机；需要 `DEPLOY_SSH_KEY`/`DEPLOY_KNOWN_HOSTS` secrets，且管理员已在 GitHub 远端配置 `production` 的 required reviewers；当前 private 仓库 Boss 已确认本轮不做这些远端配置，此时以 Actions 同 SHA `make verify` 证据 + Boss 授权为准，**不因此改用本地 deploy.sh 做常规发布**）。本地 `scripts/deploy.sh` **仅作为紧急回退/事故路径**（需 Boss 授权，不用于常规发布，边界见 [release.md](release.md)「发布」）。紧急回退/事故时的本地命令（保留作为应急依据）：
+**常规升级只走 Actions**：推送 `v*` 标签或手动触发 `.github/workflows/release.yml`（唯一常规发布入口；两者都会在 ancestry 与同 SHA verify 通过后进入 `production` environment 再部署到默认主机；需要 `DEPLOY_SSH_KEY`/`DEPLOY_KNOWN_HOSTS` secrets，且管理员已在 GitHub 远端配置 `production` 的 required reviewers；当前 private 仓库 当前仓库为 private，这些远端配置暂不做，此时以 Actions 同 SHA `make verify` 证据 + Boss 授权为准，**不因此改用本地 deploy.sh 做常规发布**）。本地 `scripts/deploy.sh` **仅作为紧急回退/事故路径**（需 Boss 授权，不用于常规发布，边界见 [release.md](release.md)「发布」）。紧急回退/事故时的本地命令（保留作为应急依据）：
 
 **发布火车（main 不等发布）**：main 持续合并 PR，不被候选发布测试阻塞；授权后在合适节点对 main 的一个 SHA 打**不可变** `v*` tag（用户可见批次先过 preview / Boss 验收；infra/内部修复由 CoS 按同 SHA 证据验收），`release.yml` 自动 `ancestry → verify → build → deploy`，通过即自动发布。tag 失败或部署异常即**放弃该 tag**（不部署/不自动回滚、不复用：不重跑、不重打同名 tag）；修复合入 main 后对新 SHA 打新 tag。tag 与 `workflow_dispatch` 共用 `concurrency: agent-groups-deploy`（`cancel-in-progress: false`）并发锁，一次只允许一个生产部署。详见 [release.md](release.md)「发布火车」与 [ci.md](ci.md)「发布火车语义」。
 
@@ -431,7 +431,7 @@ rm -rf /opt/agent-groups
 - 仍待补：周期/异地备份与自动恢复演练；`workspaces/`、`images/` 的单独备份策略（§7.1）。
 - SEC-1：官方部署以 root 运行已接受（风险与限制见 [SECURITY.md](../../SECURITY.md#部署运行用户与-root-运行风险已接受决策)；runbook §1、§5 已对齐）；非 root 专用用户与 systemd 加固仅作可选运维缓解建议，未纳入默认部署。
 - 监控告警、日志轮转配置说明仍待补（§1、§5）。
-- CI/发布门禁：仓库文件已补 `.github/workflows/ci.yml`（PR/main CI）与 `release.yml` 门禁（ancestry → 同 SHA verify → build → deploy，`environment: production`）；仍需 GitHub 管理员在远端配置 `production` required reviewers、分支保护与 required checks，并完成首次运行及失败阻断演练（当前 private 仓库，Boss 已确认本轮不做这些远端配置）；同 SHA 证据仍按 release.md 检查表人工留存。
+- CI/发布门禁：仓库文件已补 `.github/workflows/ci.yml`（PR/main CI）与 `release.yml` 门禁（ancestry → 同 SHA verify → build → deploy，`environment: production`）；仍需 GitHub 管理员在远端配置 `production` required reviewers、分支保护与 required checks，并完成首次运行及失败阻断演练（当前 private 仓库，当前仓库为 private，这些远端配置暂不做）；同 SHA 证据仍按 release.md 检查表人工留存。
 - 真实 runtime 证据：真实 runtime smoke 默认 skip；受影响 runtime 的真实两轮+重启恢复证据按 [release.md](release.md) 检查表逐条记录，不能拿 fake runtime（e2e/distributed）代替。
 - Node 自更新已修核心项：Node 自更新保留 `.prev`、替换前 `version` 预检、30s 健康检查与自动回退（启动失败/超时/崩溃重启有界重试，避免坏版本循环）、`agent-groups node update --rollback` 与 Hub rollback action、失败 ack 日志/审计（§9.2）；首次从旧节点升级仍需手工一次、旧版本无 `.prev` 时无法自动回退。
 - 发布构建：已收敛为单一发布入口 `make release VERSION=<version>`（显式 linux/amd64、`CGO_ENABLED=0`、`-trimpath`、`-buildvcs=false`，与 `make build`/`build-linux`/`node-dist` 共用 `scripts/lib/gobuild.sh`；产出 checksum 与确定性 `dist/build-info.json`）；workflow actions 固定 commit SHA，Node/pnpm 版本取 `.nvmrc`/`packageManager`；`deploy.sh`/`preview.sh` 复用 `scripts/lib/sha256.sh`（macOS 无 `sha256sum` 可用 `shasum`/`openssl`）。

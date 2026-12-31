@@ -115,7 +115,7 @@ manifest 会脱敏后嵌入结果摘要并提取 `token_usage`。
 `--eval-dir`）与 `AG_FRAME_TMP`（或 `--tmp-root`）均为必填，不再有 `docs/stage5/evals/frame-v0`
 或 `/tmp/ag-frame-v0` 隐式默认；临时根做同样安全校验并创建 0700。新试跑请使用 `test/trials/`。
 
-## 已知差距（未在本任务完成）
+## 已知差距（尚未完成）
 
 - 历史试跑的实际驱动脚本（原 `/tmp/ag-trials/t3.mjs`、`/tmp/ag-trials/trial_lib.mjs`）仍不在仓库；
   `/tmp` 里的历史证据/二进制也未归档。后续应把驱动脚本的通用部分迁到 `test/trials/`，并在重跑后

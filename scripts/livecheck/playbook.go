@@ -8,11 +8,10 @@ import (
 )
 
 // provenancePrefix starts an optional HTML comment on the project-knowledge
-// Playbook copy. Since 2026-12-29 the Hub project Playbook is the single
-// authoritative source and the repo docs/project/playbook.md is only a short
-// pointer page (docs/information-architecture.md §3–§5.4), so provenance is no
-// longer required; if a live copy still carries one, its fields are
-// syntax-checked only (not compared against repo text).
+// Playbook copy. The Hub project Playbook is the single authoritative source
+// and the repo no longer carries a Playbook body or pointer page
+// (docs/information-architecture.md), so provenance is not required; if a live
+// copy still carries one, its fields are syntax-checked only.
 const provenancePrefix = "<!-- agent-groups:playbook-source"
 
 var (
@@ -71,24 +70,4 @@ func playbookVersion(content []byte) string {
 		return ""
 	}
 	return string(m[1])
-}
-
-// isPlaybookPointerPage reports whether the repo Playbook file is only a short
-// pointer page to the Hub project Playbook (the single authoritative source).
-// docs/information-architecture.md §3: repo docs/project/playbook.md must be a
-// pointer page and never carry the full Playbook body again.
-func isPlaybookPointerPage(content []byte) bool {
-	text := normalizePlain(string(content))
-	if !strings.Contains(text, "Hub 项目 Playbook") {
-		return false
-	}
-	if !strings.Contains(text, "唯一权威源") && !strings.Contains(text, "指针") {
-		return false
-	}
-	for _, bodyHeading := range []string{"\n## Track\n", "\n## Frame\n", "\n## Brief\n", "\n## Handback\n", "\n## Rollup\n", "\n## Proposal\n"} {
-		if strings.Contains(text, bodyHeading) {
-			return false
-		}
-	}
-	return true
 }
