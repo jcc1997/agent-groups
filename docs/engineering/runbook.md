@@ -365,6 +365,7 @@ scripts/install-node.sh --version <version> --hub-url https://<domain>
 - `--version` 走 Hub 的 `GET /api/v1/node-dist/<version>/<platform>`，该端点要求 node bearer token：脚本优先用 `--node-token`，否则读 `<data-dir>/node.json` 的 `token`；全新机器还没有 node token 时请先用 `--binary`。
 - 服务启动只带 `--data-dir`：`ag node run` 从 `node.json` 读取 join 时写入的 `workspaceRoot`，所以 unit/plist 里不必再写 `--workspace-root`（要改工作区就重新 `ag node join ... --workspace-root <dir>`）。
 - 自测：`bash scripts/test-install-node.sh`（临时 HOME + stub，不碰真实系统；已接入 `make test-helpers`）。
+- 端到端演练（可选）：`bash scripts/test-node-install-drill.sh` 起一个临时 Hub（临时数据目录 + 空闲端口）+ 临时 HOME，按本页跑 install（join → online → `ag node status`）→ uninstall（默认保留数据）→ 重装 → `--purge-data` → 再重装；不写真实 `~/.local/bin` / launchd / systemd，也不进 `make test-helpers`（它会起真 Hub）。
 - 卸载 / 重装见 §9.4；逐项检查清单见 §12。
 
 **手工方式（root/systemd 系统级或自定义路径）**
