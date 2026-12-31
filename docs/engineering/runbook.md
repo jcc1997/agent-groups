@@ -328,8 +328,31 @@ journalctl -u agent-groups-hub -n 100 --no-pager
 
 ### 9.1 接入远端 Node
 
-1. Hub「设置 → 执行节点 → 添加节点」生成一次性 join token 与命令（界面与 Hub 都写 `ag node join ...`；`ag` 与 `agent-groups` 是同一个二进制，`ag` 是它的 symlink——本地 `make build` 同时产出 `bin/agent-groups` 与 `bin/ag`，安装脚本把两个名字装到 `~/.local/bin`，PATH 需包含该目录）。
-2. 在 Node 主机（以将来要运行它的同一用户，或当前默认 root）执行：
+Hub「设置 → 执行节点 → 添加节点」生成一次性 join token 与命令（界面与 Hub 都写 `ag node join ...`）。`ag` 与 `agent-groups` 是同一个二进制，`ag` 是它的 symlink；本地 `make build` 同时产出 `bin/agent-groups` 与 `bin/ag`，安装脚本把两个名字装到 `~/.local/bin`。
+
+**安装脚本（用户级：macOS launchd / Linux systemd --user）**
+
+`scripts/install-node.sh` 一次做完：安装 `~/.local/bin/{agent-groups,ag}` → 写服务文件并加载 → 把 `~/.local/bin` 幂等加进 shell rc → 按需执行一次 `ag node join`，服务以 `ag node run --data-dir <dir>` 启动。非交互（不提问，合理默认值），可重复执行：已 join 的 `node.json`、内容相同的服务文件和已存在的 PATH 块都不动；内容不同的服务文件默认保留并告警（`--force` 才覆盖）；不删除任何节点数据。
+
+```bash
+# 新机器：用发布产物 dist/node/<version>/agent-groups-<platform>（或本机 make build 的 bin/agent-groups）
+scripts/install-node.sh \
+  --binary /path/to/agent-groups-darwin-arm64 \
+  --hub-url https://<domain> --join-token '<join-token>' --node-name '<node-name>'
+
+# 已 join 过的节点可从 Hub 的 node-dist 取同版本产物（用 --data-dir 下 node.json 里的 node token）
+scripts/install-node.sh --version <version> --hub-url https://<domain>
+```
+
+- 产物：macOS 写 `~/Library/LaunchAgents/com.agent-groups.node.plist`（`RunAtLoad`/`KeepAlive`，日志 `<data-dir>/logs/node.{out,err}.log`）并 `launchctl bootstrap`；Linux 默认写 `~/.config/systemd/user/agent-groups-node.service` 并 `systemctl --user enable --now`，`--system` 时改 `/etc/systemd/system/agent-groups-node.service`（需 root，`multi-user.target`）。服务环境 PATH 已含 `~/.local/bin`。
+- 数据目录默认 `$AG_NODE_HOME` 或 `~/.agent-groups-node`，工作区默认 `$AG_NODE_WORKSPACE_ROOT` 或 `~/.agent-groups-workspace`（`--data-dir`/`--workspace-root` 可改）。`--join-token` 只在 `node.json` 不存在（或 `--rejoin`）时 join 一次；不给 `--join-token` 就只装服务，之后再执行 `ag node join ...`。
+- 其它开关：`--install-dir`、`--no-path`（不改 shell rc，只打印 PATH 提示）、`--dry-run`（只打印计划，不落盘）、`--force`、`--yes`（脚本从不提问，接受该参数便于复制命令）。
+- `--version` 走 Hub 的 `GET /api/v1/node-dist/<version>/<platform>`，该端点要求 node bearer token：脚本优先用 `--node-token`，否则读 `<data-dir>/node.json` 的 `token`；全新机器还没有 node token 时请先用 `--binary`。
+- 自测：`bash scripts/test-install-node.sh`（临时 HOME + stub，不碰真实系统；已接入 `make test-helpers`）。
+
+**手工方式（root/systemd 系统级或自定义路径）**
+
+1. 在 Node 主机（以将来要运行它的同一用户，或当前默认 root）执行：
 
    ```bash
    install -d -m 0700 /var/lib/agent-groups-node /var/lib/agent-groups-workspace
@@ -340,7 +363,7 @@ journalctl -u agent-groups-hub -n 100 --no-pager
    ```
 
    `node join` 写入 `/var/lib/agent-groups-node/node.json`（0600，含长期 node token），只做注册；实际连接由 `ag node run` 建立（`wss(s)://<domain>/api/v1/nodes/ws`，Node 只出站，无入站端口）。同一台机器再次 join 会注册新节点，旧节点需撤销。
-3. 参考 Node systemd unit（仓库当前未内置 node unit，按本机用户/路径/运行时调整；示例从历史部署指南沿用）：
+2. 参考 Node systemd unit（按本机用户/路径/运行时调整；用户级 unit 可由上面的 `scripts/install-node.sh` 生成）：
 
    ```ini
    [Unit]

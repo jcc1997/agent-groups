@@ -22,6 +22,8 @@ var (
 	docsUITickRE      = regexp.MustCompile("`([^`]+)`")
 	docsUITokenNameRE = regexp.MustCompile(`^--[a-z0-9]+(?:-[a-z0-9]+)*$`)
 	docsUIPendingRE   = regexp.MustCompile("^\\s*[-*]\\s+`(--[a-z0-9]+(?:-[a-z0-9]+)*)`")
+	// Theme roots: `:root{`, `:root\n{` and `html[data-theme="dark"]{` all count.
+	docsUIThemeRootRE = regexp.MustCompile(`:root\s*\{|html\[data-theme="dark"\]\s*\{`)
 )
 
 const docsUIPendingHeading = "## 待补 token"
@@ -167,11 +169,12 @@ func docsUIReadTokensDoc(t *testing.T, root string) string {
 	return string(raw)
 }
 
-// TestDocsUITokensMatchCSS is the doc<->CSS single-source check: every system
-// custom property (tokens.css, the app.css base :root block and the
-// message-width.css :root block) must be documented with its exact value and,
-// for colours, its dark-theme value; every documented token must exist in CSS
-// or be on the explicit pending list.
+// TestDocsUITokensMatchCSS is the doc<->CSS single-source check: tokens.css is
+// the only place system custom properties are defined (its :root block and its
+// html[data-theme="dark"] override). Every one must be documented with its exact
+// value and, for colours, its dark-theme value; every documented token must
+// exist in CSS or be on the explicit pending list. Other stylesheets may only
+// consume tokens via var(), never define a :root or dark block of their own.
 func TestDocsUITokensMatchCSS(t *testing.T) {
 	root := repoRootForDocsIATest(t)
 	styles := filepath.Join(root, "web", "src", "styles")
@@ -190,25 +193,32 @@ func TestDocsUITokensMatchCSS(t *testing.T) {
 		t.Fatal("no CSS files under web/src/styles")
 	}
 
-	systemSources := []string{
-		filepath.Join(styles, "tokens.css"),
-		filepath.Join(styles, "app.css"),
-		filepath.Join(styles, "message-width.css"),
-	}
+	tokensCSS := filepath.Join(styles, "tokens.css")
 	required := map[string]string{}
 	origin := map[string]string{}
-	for _, path := range systemSources {
-		for name, value := range docsUICSSTokensInBlock(t, path, ":root") {
-			if prev, ok := required[name]; ok && prev != value {
-				t.Errorf("%s defines conflicting values across sources: %s vs %s", name, prev, value)
-				continue
-			}
-			required[name] = value
-			origin[name] = filepath.Base(path)
+	for name, value := range docsUICSSTokensInBlock(t, tokensCSS, ":root") {
+		required[name] = value
+		origin[name] = filepath.Base(tokensCSS)
+	}
+
+	// Single source: no other stylesheet may define a theme root or dark override
+	// (app.css and message-width.css included). Matched with a regex so `:root{`,
+	// a line break before `{`, or a dark block split across lines still count.
+	for _, path := range cssFiles {
+		if path == tokensCSS {
+			continue
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		src := docsUICSSComment.ReplaceAllString(string(raw), " ")
+		for _, m := range docsUIThemeRootRE.FindAllString(src, -1) {
+			t.Errorf("%s defines %q; system tokens belong in tokens.css only", filepath.Base(path), m)
 		}
 	}
 
-	dark := docsUICSSTokensInBlock(t, filepath.Join(styles, "app.css"), `html[data-theme="dark"]`)
+	dark := docsUICSSTokensInBlock(t, tokensCSS, `html[data-theme="dark"]`)
 	universe := docsUIAllCSSCustomProperties(t, root)
 
 	body := docsUIReadTokensDoc(t, root)
@@ -250,7 +260,7 @@ func TestDocsUITokensMatchCSS(t *testing.T) {
 			if !row.hasDarkCol {
 				t.Errorf("docs/ui/tokens.md:%d: %s has a dark-theme override but no 深色 column", row.line, name)
 			} else if docsUINormalizeCSSValue(row.dark) != darkValue {
-				t.Errorf("docs/ui/tokens.md:%d: %s dark value drifted from app.css: doc %q, css %q", row.line, name, row.dark, darkValue)
+				t.Errorf("docs/ui/tokens.md:%d: %s dark value drifted from tokens.css: doc %q, css %q", row.line, name, row.dark, darkValue)
 			}
 		} else if row.hasDarkCol && row.darkCell != "（同浅色）" {
 			t.Errorf("docs/ui/tokens.md:%d: %s has no dark override; 深色 cell must be （同浅色）, got %q", row.line, name, row.darkCell)

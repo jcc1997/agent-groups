@@ -43,7 +43,7 @@ function handleClick(event: MouseEvent) {
   height: 11px;
   border: 1.5px solid currentColor;
   border-right-color: transparent;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   animation: btn-spin 0.7s linear infinite;
   display: inline-block;
   margin-right: 5px;

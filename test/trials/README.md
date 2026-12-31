@@ -22,7 +22,7 @@ workspace / per-agent home）、`manifest.json`、脱敏归档、自动清理。
 ```bash
 node test/trials/run-trial.mjs \
   --id t3-attempt4 \
-  --out docs/project/trials/evidence/t3-attempt4 \
+  --out /tmp/trials/t3-attempt4 \
   --binary bin/agent-groups \
   --model opencode-go/deepseek-v4.1-flash \
   --runtime opencode \

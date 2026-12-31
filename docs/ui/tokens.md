@@ -1,32 +1,26 @@
 # UI tokens 参考
 
-Agent Groups Web UI 的设计 token 用 CSS 自定义属性表达。**权威定义是 CSS 本身**，本页只把它们逐项写清，不另起一套 token：
+Agent Groups Web UI 的设计 token 用 CSS 自定义属性表达。**唯一权威来源是 [`web/src/styles/tokens.css`](../../web/src/styles/tokens.css)**：它的 `:root` 块定义全部系统 token（颜色与 surface、字体、间距、圆角、阴影、动效、z-index、状态、布局几何、对话行宽、列表表面），`html[data-theme="dark"]` 块只覆盖颜色。其他样式文件只通过 `var()` 引用，不再定义 `:root` 或深色块。本页只把这些 token 逐项写清，不另起一套 token。
 
-| 来源 | 内容 |
-|---|---|
-| [`web/src/styles/tokens.css`](../../web/src/styles/tokens.css) | 间距、safe-area、外壳布局、页头、房间、设置页、看板几何 |
-| [`web/src/styles/app.css`](../../web/src/styles/app.css) 的 `:root` | 颜色与 surface（浅色）、字体栈、阴影、缓动、列表表面；深色模式在 `html[data-theme="dark"]` 里覆盖颜色 |
-| [`web/src/styles/message-width.css`](../../web/src/styles/message-width.css) 的 `:root` | 对话行宽（`--message-max`、`--chat-measure`、`--chat-gutter`） |
-
-同源检查：`go test ./internal/domain/agents -run TestDocsUI -count=1`。它解析上面三个 `:root` 块，要求本页逐项登记（值一致、深色覆盖一致），不许出现 CSS 里不存在的 token，并校验 `docs/ui` 里提到的每个自定义属性名都真实存在。改 token 时同一个 PR 改 CSS 和本页。
+同源检查：`go test ./internal/domain/agents -run TestDocsUI -count=1`。它解析 `tokens.css` 的 `:root` 与深色块，要求本页逐项登记（值一致、深色覆盖一致），不许出现 CSS 里不存在的 token，校验 `docs/ui` 里提到的每个自定义属性名都真实存在，并禁止其他样式文件再定义系统 token。改 token 时同一个 PR 改 `tokens.css` 和本页。
 
 ## 使用规则
 
 - 组件只用 `var()` 引用 token，不复制 token 的值；本页不定义第二套命名。
-- 新 token 先落进上面三个 CSS 源文件之一，再在本页登记；还没落地的计划 token 不写进表格，放在文末「待补 token」。
+- 新 token 先落进 `tokens.css`，再在本页登记；还没落地的计划 token 不写进表格，放在文末「待补 token」。
 - 颜色一律用语义 token（`--paper`、`--sheet`、`--ink`、`--muted`、`--hair`、`--copper` 等）。深色模式只通过 `html[data-theme="dark"]` 的覆盖生效，组件里不写深浅色分支。
 - 表头约定：第一列写反引号包裹的 token 名；值列放反引号原文。颜色表五列（浅色 / 深色），其余四列（值 / 用途 / 何时用）。
 - 字面量颜色（`rgba(...)` 焦点环等）和尚未 token 化的圆角/字号不在本页；见 [design principles](design-principles.md) 与全 UI 盘点。
 
 ## 现状说明
 
-- `tokens.css` 是从原型 1:1 还原来的，其中 23 个几何 token 目前没有任何 `var()` 引用（`--layout-page-bottom`、`--nav-pad-x`、`--nav-pad-top`、`--nav-pad-bottom`、`--nav-item-height`、`--room-head-px`、`--room-head-pt`、`--room-head-gap`、`--room-inner-max`、`--room-body-px`、`--room-body-pt`、`--room-body-pb`、`--room-tabs-gap`、`--room-tabs-mt`、`--room-tab-pad`、`--composer-px`、`--composer-pt`、`--composer-pb`、`--msg-gap`、`--board-block-pt`、`--board-block-pb`、`--space-13`、`--space-30`），对应样式仍以字面值写在 `app.css` 等文件里。本页照实登记其设计用途，接线与清理留给后续 UI 梳理。
-- 颜色、字体、阴影、缓动、列表表面定义在 `app.css` 的 `:root`，不在 `tokens.css`；这是当前单一权威的现状，不要在 `tokens.css` 里再造一组同名 token。
-- 字号、圆角、动效时长大多仍是直接值（见「圆角与形状约定」与「阴影与动效」）。
+- 系统 token 全部定义在 `tokens.css`，共 171 个。除 `tokens.css` 自身的派生引用外，每个 token 都至少被一处样式通过 `var()` 使用；未被引用的死 token 已删除。
+- 同名不同值的旧定义已统一为设置页实际生效的值：`--settings-head-num` 为 `18px`，`--settings-head-gap` 为 `6px`。
+- 字号、圆角、动效时长已有语义 token（见「字体」「圆角与形状约定」「阴影与动效」）；新代码优先用它们，而不是直接写 px。
 
 ## 颜色与 surface
 
-浅色是默认主题，深色由 `html[data-theme="dark"]` 整体替换；两列值必须与 `app.css` 一致。
+浅色是默认主题，深色由 `html[data-theme="dark"]` 整体替换；两列值必须与 `tokens.css` 一致。
 
 | Token | 浅色 | 深色 | 用途 | 何时用 |
 |---|---|---|---|---|
@@ -59,6 +53,32 @@ Agent Groups Web UI 的设计 token 用 CSS 自定义属性表达。**权威定�
 
 字号、行高的 token 分散在「页头 / 房间 / 设置 / 列表」各节的尺寸 token 里；没有全局字号阶梯，新增时优先复用已有尺寸 token。
 
+| Token | 值 | 用途 | 何时用 |
+|---|---|---|---|
+| `--font-size-2xs` | `9px` | 最小标签 | 等宽元信息、计数小字 |
+| `--font-size-xs` | `10px` | 小标签 | 状态字、标签 |
+| `--font-size-sm` | `11px` | 次要说明 | 说明文字、meta |
+| `--font-size-md` | `12px` | 次级正文 | 列表次级行、表格 |
+| `--font-size-lg` | `13px` | 正文 | 正文、表单 |
+| `--font-size-xl` | `14px` | 正文强调 | 小标题、强调正文 |
+| `--font-size-2xl` | `16px` | 卡片标题 | 卡片与分组标题 |
+| `--font-size-3xl` | `21px` | 页面副标题 | 页面内二级标题 |
+| `--font-size-4xl` | `28px` | 大数字 | 统计值、大标题 |
+
+| Token | 值 | 用途 | 何时用 |
+|---|---|---|---|
+| `--font-weight-regular` | `400` | 常规字重 | 正文 |
+| `--font-weight-medium` | `500` | 中等字重 | 列表行标题、按钮 |
+| `--font-weight-semibold` | `600` | 半粗 | 小标题、强调 |
+
+| Token | 值 | 用途 | 何时用 |
+|---|---|---|---|
+| `--line-height-tight` | `1.15` | 紧行高 | 大数字 |
+| `--line-height-snug` | `1.4` | 标题行高 | 标题、短标签 |
+| `--line-height-base` | `1.5` | 默认行高 | 正文 |
+| `--line-height-relaxed` | `1.6` | 宽松行高 | 长段落、引用 |
+| `--line-height-loose` | `1.7` | 阅读行高 | 长文阅读 |
+
 ## 间距
 
 4px 基准步进。整数 step（`--space-1` 到 `--space-14` 及以上）用于新布局；带小数后缀的是原型精确值，只在已有布局对齐时使用。
@@ -86,7 +106,6 @@ Agent Groups Web UI 的设计 token 用 CSS 自定义属性表达。**权威定�
 | `--space-5` | `20px` | 5 步 | 面板内边距、区块间距 |
 | `--space-5-5` | `22px` | 半步 | 房间头/体左右内边距（旧版式） |
 | `--space-6` | `24px` | 6 步 | 大区块间距、标签页间距 |
-| `--space-6-5` | `26px` | 半步 | 导航顶部内边距、房间体下边距 |
 | `--space-7` | `28px` | 7 步 | 房间左右内边距、设置页标题间距 |
 | `--space-7-5` | `30px` | 半步 | 大区块纵向间距 |
 | `--space-8` | `32px` | 8 步 | 页面级间距、弹窗边距 |
@@ -96,12 +115,10 @@ Agent Groups Web UI 的设计 token 用 CSS 自定义属性表达。**权威定�
 | `--space-11` | `44px` | 11 步 | 主区底部留白 |
 | `--space-11-5` | `46px` | 半步 | 大间距补位 |
 | `--space-12` | `48px` | 12 步 | 设置页目录与正文间距、大区块 |
-| `--space-13` | `52px` | 13 步 | 大留白 |
 | `--space-13-5` | `54px` | 半步 | 大留白补位 |
 | `--space-14` | `56px` | 14 步 | 大留白 |
 | `--space-16` | `64px` | 16 步 | 页面级大留白 |
 | `--space-18` | `72px` | 18 步 | Boss 气泡左缩进 |
-| `--space-30` | `120px` | 30 步 | 空状态 / 大留白 |
 | `--safe-bottom` | `env(safe-area-inset-bottom, 0px)` | 移动端底部安全区 | 底部吸附的弹窗与输入区 |
 
 ## 外壳与布局
@@ -145,9 +162,6 @@ Agent Groups Web UI 的设计 token 用 CSS 自定义属性表达。**权威定�
 | `--room-body-pb` | `26px` | 房间体底部内边距 | 时间线容器 |
 | `--room-name-size` | `21px` | 房间名字号 | 房间头标题 |
 | `--room-meta-size` | `10px` | 房间 meta 字号 | 房间头 meta、presence |
-| `--room-tabs-gap` | `24px` | 房间标签间距 | 房间头标签页 |
-| `--room-tabs-mt` | `14px` | 房间标签上边距 | 标签与标题之间 |
-| `--room-tab-pad` | `8px 0 12px` | 房间标签内边距 | 房间头标签项 |
 | `--composer-px` | `28px` | 输入区水平内边距 | 房间输入区 |
 | `--composer-pt` | `12px` | 输入区顶部内边距 | 房间输入区 |
 | `--composer-pb` | `14px` | 输入区底部内边距 | 房间输入区 |
@@ -156,7 +170,7 @@ Agent Groups Web UI 的设计 token 用 CSS 自定义属性表达。**权威定�
 
 ## 对话行宽
 
-定义在 `message-width.css`，加载顺序最后，压过房间样式里的旧上限。
+`--message-max` 与 `--chat-measure` 在 `tokens.css` 定义（默认 76%）；`message-width.css` 只在 `.cos-chat-timeline` 里把 `--message-max` 覆盖为 100%，其余房间保留 76%。
 
 | Token | 值 | 用途 | 何时用 |
 |---|---|---|---|
@@ -173,8 +187,8 @@ Agent Groups Web UI 的设计 token 用 CSS 自定义属性表达。**权威定�
 | `--settings-index` | `176px` | 设置页目录列宽 | `.settings-shell` 覆盖为 176px |
 | `--settings-gap` | `48px` | 目录与正文间距 | `.settings-shell` 覆盖为 48px |
 | `--settings-content` | `720px` | 正文列宽 | `.settings-shell` 覆盖为 720px |
-| `--settings-head-num` | `34px` | 设置分组编号字号 | `.settings-shell` 覆盖为 18px |
-| `--settings-head-gap` | `12px` | 分组编号与标题间距 | `.settings-shell` 覆盖为 6px |
+| `--settings-head-num` | `18px` | 设置分组编号列宽 | 设置分组头的编号列 |
+| `--settings-head-gap` | `6px` | 分组编号与标题间距 | 设置分组头 |
 | `--settings-title` | `22px` | 设置分组标题字号 | 设置分组头 |
 
 ## 看板
@@ -188,7 +202,7 @@ Agent Groups Web UI 的设计 token 用 CSS 自定义属性表达。**权威定�
 
 ## 列表表面
 
-项目导航与 issue/项目列表共用的行与标签表面（定义在 `app.css`）。
+项目导航与 issue/项目列表共用的行与标签表面（定义在 `tokens.css`）。
 
 | Token | 值 | 用途 | 何时用 |
 |---|---|---|---|
@@ -220,14 +234,25 @@ Agent Groups Web UI 的设计 token 用 CSS 自定义属性表达。**权威定�
 
 动效时长没有全局 token：房间切换 `260ms`，折叠/主题过渡 `180–280ms`，开关 `140ms`；一律用 `var(--ease)`。`prefers-reduced-motion` 尚未全局处理（见 [checklist](checklist.md)）。
 
-## 局部 token（组件 / 页面作用域）
-
-只在特定选择器里生效，不是全局系统 token；同源检查只要求本页登记、名称存在。
+| Token | 值 | 用途 | 何时用 |
+|---|---|---|---|
+| `--shadow-sm` | `0 1px 2px rgba(27, 26, 23, .22)` | 轻微抬起 | 按钮、标签 |
+| `--shadow-md` | `0 8px 28px -20px rgba(27, 26, 23, .3)` | 浮层阴影 | 弹出面板、菜单 |
 
 | Token | 值 | 用途 | 何时用 |
 |---|---|---|---|
-| `--r-xs` | `3px` | 设置页小圆角 | `.settings-page` 作用域内 |
-| `--r-sm` | `6px` | 设置页控件圆角 | `.settings-page` 作用域内 |
+| `--duration-fast` | `120ms` | 即时反馈 | 悬停、按下 |
+| `--duration-base` | `140ms` | 默认过渡 | 颜色、底色变化 |
+| `--duration-slow` | `180ms` | 较慢过渡 | 面积较大的变化 |
+| `--duration-enter` | `260ms` | 进入动画 | 浮层、面板出现 |
+| `--duration-slower` | `320ms` | 大面板过渡 | 抽屉、大面板 |
+
+## 局部 token（组件 / 页面作用域）
+
+这些 token 同样定义在 `tokens.css`，但只在特定选择器（设置页、看板、房间）里有意义，使用时限定在对应作用域内。
+
+| Token | 值 | 用途 | 何时用 |
+|---|---|---|---|
 | `--settings-label-col` | `88px` | 设置项左侧标签列宽 | `.settings-shell` 里标签+控件两列 |
 | `--settings-radius` | `10px` | 设置卡片圆角 | `.settings-shell` 里的卡片行 |
 | `--settings-control-radius` | `8px` | 设置控件圆角 | `.settings-shell` 里的输入/选择控件 |
@@ -235,7 +260,18 @@ Agent Groups Web UI 的设计 token 用 CSS 自定义属性表达。**权威定�
 
 ## 圆角与形状约定
 
-圆角大多还是直接值，token 化的只有 `--list-radius`、`--list-pill-radius`、`--list-badge-radius` 和设置页局部 token。当前约定：控件 6px（`--r-sm` / 按钮），面板 10–12px，胶囊 999px，头像 50%。新增组件优先复用这些既有取值，不要发明新圆角体系。
+| Token | 值 | 用途 | 何时用 |
+|---|---|---|---|
+| `--radius-xs` | `3px` | 小圆角 | 行内代码、标签 |
+| `--radius-sm` | `5px` | 控件圆角 | 输入、小控件 |
+| `--radius-md` | `6px` | 按钮圆角 | 按钮、代码块 |
+| `--radius-lg` | `8px` | 卡片圆角 | 卡片、设置控件 |
+| `--radius-xl` | `10px` | 面板圆角 | 面板、设置卡片 |
+| `--radius-2xl` | `12px` | 大面板圆角 | 大面板、弹窗 |
+| `--radius-pill` | `999px` | 胶囊 | 状态 chip、开关 |
+| `--radius-circle` | `50%` | 圆形 | 头像、圆形图标按钮 |
+
+列表表面另有 `--list-radius`、`--list-pill-radius`、`--list-badge-radius`。当前约定：控件 6px（`--radius-md`），面板 10–12px，胶囊 999px，头像 50%。新增组件优先复用这些既有取值，不要发明新圆角体系。
 
 ## 断点
 
@@ -246,6 +282,21 @@ Agent Groups Web UI 的设计 token 用 CSS 自定义属性表达。**权威定�
 | `720px` / `721px` | 移动端 / 桌面端分界 | 应用壳、房间、输入区、看板（`max-width: 720px` 移动，`min-width: 721px` 桌面） |
 | `900px` | 中等宽度分界 | CoS 浮窗单列切换；Leader 页布局在 `721–900px` 之间收窄 |
 | `980px` | 窄桌面分界 | Leader 页与看板三栏收窄 |
+
+## 层级（z-index）
+
+| Token | 值 | 用途 | 何时用 |
+|---|---|---|---|
+| `--z-base` | `1` | 基础层 | 普通定位元素 |
+| `--z-raised` | `2` | 抬起层 | 角标、浮于同级的元素 |
+| `--z-sticky` | `40` | 粘性层 | 粘性头部、固定工具条 |
+| `--z-dropdown` | `50` | 下拉层 | 下拉菜单 |
+| `--z-overlay` | `120` | 遮罩层 | 遮罩 |
+| `--z-modal` | `150` | 模态层 | 模态对话框 |
+| `--z-drawer` | `180` | 抽屉层 | 侧边抽屉 |
+| `--z-toast` | `200` | 提示层 | 轻提示 |
+| `--z-popover` | `300` | 弹出层 | 气泡、悬浮卡片 |
+| `--z-lightbox` | `1000` | 灯箱层 | 图片灯箱 |
 
 ## 状态（hover / active / focus / disabled / selected）
 
@@ -258,6 +309,14 @@ Agent Groups Web UI 的设计 token 用 CSS 自定义属性表达。**权威定�
 | focus-visible | 2px 铜色 outline（或 3px 焦点环 `rgba(160, 78, 44, .16)`） | `--copper` |
 | disabled | 降低不透明度、禁用指针 | `opacity: .5` |
 | 状态色 | 成功 / 进行中 / 错误 | `--green`、`--amber`、`--red`、`--red-soft` |
+
+| Token | 值 | 用途 | 何时用 |
+|---|---|---|---|
+| `--state-hover-bg` | `var(--sheet-2)` | 悬停底色 | 行与按钮 hover |
+| `--state-selected-bg` | `var(--sheet)` | 选中底色 | 选中项 |
+| `--focus-outline` | `2px solid var(--copper)` | 焦点描边 | `focus-visible` |
+| `--focus-ring` | `0 0 0 3px rgba(160, 78, 44, .16)` | 焦点环 | 按钮与输入的焦点光圈 |
+| `--disabled-opacity` | `.5` | 禁用透明度 | 禁用控件 |
 
 ## 待补 token（文档有、css 待补）
 
