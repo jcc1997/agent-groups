@@ -200,7 +200,8 @@ func TestAgentFacingPromptAndSkillGuidance(t *testing.T) {
 		"lead-niuma":        {"`task_create`", "`task_assign`", "ownerAgentId 填该 Niuma 的 agentId", "`mentions: [niumaAgentId]`", "空 = 全体 Niuma", "文本里的「@名字」不路由", "`worker_list`", "`lastError`", "`worker_config`", "`worker_restart`", "`worker_continue`", "`worker_reset_session`", "`worker_archive`", "换节点/权限找 CoS"},
 		"do-task":           {"`task_read`", "`playbook_read`", "taskId 填自己的任务"},
 		"kickoff-project":   {"`agent_start`", "Niuma 创建即启动"},
-		"advance-issue":     {"`issue_list`", "`hub_search`", "自检表", "交付范围", "字节数/sha"},
+		"advance-issue":     {"`issue_list`", "`hub_search`", "自检表", "交付范围", "字节数/sha", "不自行合 main", "按项目约定", "issue 验收请求"},
+		"review-frame":      {"验收请求", "沿用现有 request 卡", "不新增 kind", "项目侧合入成功后才", "不进 main"},
 		"write-frame":       {"`issue_update`", "只改 frame"},
 		"chat-requirements": {"`board_edit`", "`board_read`"},
 	}

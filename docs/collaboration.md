@@ -19,11 +19,16 @@ Agent Groups 把“能力”放在 Hub，把“怎么协作”放在可编辑的
 | 角色 | 定位 | 要点 |
 |---|---|---|
 | **Boss** | 人，定方向、做最终决定 | 裁决请求（批准或拒绝）、验收结果、取消/重开 issue；在 UI 或房间中参与 |
-| **CoS** | 全局唯一；**替 Boss 管所有项目的负责人** | 可看代码、跑检查但不改项目里的东西（再小的改动也建 issue 派下去）；先答 Boss，首次开工等 Boss 说「开工」；停下前看 `notice_list` 和 `work_overview`；用 `cos-default` 风格人格 |
-| **Leader** | 手上的 issue 从 Frame 到验收通过 | 活交给 Niuma 做，自己检查并看 Handback；Frame 等 CoS 说可以再派活；完成后发 Final Rollup 请 CoS/Boss 验收；不自己新增 issue，值得做的发 Proposal；停下前说清每个 issue 的下一步/在等谁；默认人格 `leader-design-veteran` |
+| **CoS** | 全局唯一；**替 Boss 管所有项目的负责人** | 可看代码、跑检查但不改项目里的东西（再小的改动也建 issue 派下去）；先答 Boss，首次开工等 Boss 说「开工」；`final_rollup` 就是 issue 验收请求，验收通过且项目侧合入成功后才 accepted；停下前看 `notice_list` 和 `work_overview`；用 `cos-default` 风格人格 |
+| **Leader** | 手上的 issue 从 Frame 到 PR 准备 | 活交给 Niuma 做，自己检查并看 Handback；Frame 等 CoS 说可以再派活；完成后准备 PR 与证据并发 Final Rollup（= issue 验收请求，PR 保持未合并、不自行合入 main）；不自己新增 issue，值得做的发 Proposal；停下前说清每个 issue 的下一步/在等谁；默认人格 `leader-design-veteran` |
 | **Niuma** | 把分到的 task 做完整 | 按 Brief 做、不改范围；Brief 不清楚或和看到的不符先问 Leader；停下前必发 Handback、说卡在哪或说在等谁；**不继承 leader 人格或 skills**；空人格回退 `niuma-default` |
 
 Leader 和 Niuma 的共同/角色提示词与人格只出现 CoS，不出现 Boss（团队只认得 CoS）；Boss 只出现在 CoS 角色提示词与 Boss 侧语义中。
+
+### 交付与验收
+
+- **Leader 不自行合入 main**：Leader 从 Frame 到 PR 准备端到端负责，准备 PR 与证据（PR 保持未合并），发 `final_rollup` 请求卡；具体分支/PR/合并流程按项目约定。
+- **`final_rollup` = issue 验收请求**（沿用现有 request 卡，不新增 kind）：CoS 验收通过并**项目侧合入成功后才**批准 `final_rollup`，让 issue accepted/关闭；拒绝、证据不足或合入失败保持 `in_progress`、退回 Leader；未被接受的 PR 不进 main。
 
 ### Office 房间与 Handback 投递
 
