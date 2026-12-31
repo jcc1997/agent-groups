@@ -1189,9 +1189,15 @@ describe('Message bubble corner radii (075) and skill tag label (071)', () => {
     const { resolve } = await import('node:path')
     const appCss = readFileSync(resolve(process.cwd(), 'src/styles/app.css'), 'utf8')
     const cosCss = readFileSync(resolve(process.cwd(), 'src/styles/cos.css'), 'utf8')
-    expect(appCss).toMatch(/\.msg\.boss \.msg-text \{[^}]*border-radius:\s*8px 2px 8px 8px;/)
-    expect(cosCss).toMatch(/\.msg\.cos \.msg-text \{[^}]*border-radius:\s*2px 7px 7px 7px;/)
-    expect(cosCss).toMatch(/\.boss-timeline \.msg\.cos \.msg-text \{[^}]*border-radius:\s*2px 8px 8px 8px;/)
+    expect(appCss).toMatch(
+      /\.msg\.boss \.msg-text \{[^}]*border-radius:\s*var\(--radius-lg\) var\(--radius-2\) var\(--radius-lg\) var\(--radius-lg\);/,
+    )
+    expect(cosCss).toMatch(
+      /\.msg\.cos \.msg-text \{[^}]*border-radius:\s*var\(--radius-2\) var\(--radius-7\) var\(--radius-7\) var\(--radius-7\);/,
+    )
+    expect(cosCss).toMatch(
+      /\.boss-timeline \.msg\.cos \.msg-text \{[^}]*border-radius:\s*var\(--radius-2\) var\(--radius-lg\) var\(--radius-lg\) var\(--radius-lg\);/,
+    )
   })
 })
 

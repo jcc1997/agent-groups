@@ -33,13 +33,13 @@ const props = defineProps<{
 .ui-list-toolbar__title {
   margin: 0;
   font-family: var(--serif);
-  font-size: 16px;
-  font-weight: 500;
+  font-size: var(--font-size-2xl);
+  font-weight: var(--font-weight-medium);
   color: var(--ink);
 }
 .ui-list-toolbar__count {
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: var(--font-size-2xs);
   color: var(--muted);
 }
 .ui-list-toolbar__actions {

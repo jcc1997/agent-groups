@@ -917,7 +917,7 @@ function selectKnowledgeFile(path: string): void {
 }
 .project-row-main {
   display: grid;
-  gap: 2px;
+  gap: var(--space-0-5);
   min-width: 0;
 }
 .project-row-title {
@@ -941,7 +941,7 @@ function selectKnowledgeFile(path: string): void {
 .project-row-counts {
   font-family: var(--mono);
   font-size: var(--list-badge-size);
-  line-height: 1.4;
+  line-height: var(--line-height-snug);
   color: var(--muted);
   white-space: nowrap;
 }
@@ -958,10 +958,10 @@ function selectKnowledgeFile(path: string): void {
   height: 40px;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--ink-2);
-  line-height: 1;
+  line-height: var(--line-height-1);
   cursor: pointer;
   transition:
     background 0.15s var(--ease),
@@ -984,20 +984,20 @@ function selectKnowledgeFile(path: string): void {
   min-width: 128px;
   padding: var(--space-1);
   border: 1px solid var(--hair-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--sheet);
   box-shadow: 0 8px 20px rgba(20, 18, 14, 0.12);
   display: grid;
-  gap: 2px;
+  gap: var(--space-0-5);
 }
 .project-menu-item {
   width: 100%;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: none;
   padding: var(--space-1-5) var(--space-2);
   text-align: left;
-  font-size: 11.5px;
+  font-size: var(--font-size-11-5);
   color: var(--ink-2);
   white-space: nowrap;
   cursor: pointer;
@@ -1029,7 +1029,7 @@ function selectKnowledgeFile(path: string): void {
   min-width: 0;
   padding: var(--space-3-5) var(--space-4);
   border: 1px solid var(--hair);
-  border-radius: 10px;
+  border-radius: var(--radius-xl);
   background: var(--sheet);
   text-align: left;
   cursor: pointer;
@@ -1043,16 +1043,16 @@ function selectKnowledgeFile(path: string): void {
 .project-entry-title {
   grid-area: title;
   font-family: var(--serif);
-  font-size: 18px;
-  font-weight: 500;
-  line-height: 1.25;
+  font-size: var(--font-size-18);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-1-25);
   color: var(--ink);
 }
 .project-entry-desc {
   grid-area: desc;
   min-width: 0;
-  font-size: 11.5px;
-  line-height: 1.55;
+  font-size: var(--font-size-11-5);
+  line-height: var(--line-height-1-55);
   color: var(--muted);
 }
 .project-entry-arrow {
@@ -1067,8 +1067,8 @@ function selectKnowledgeFile(path: string): void {
 }
 .issue-tree-hint {
   padding: var(--space-1-5) 0;
-  font-size: 11px;
-  line-height: 1.5;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-base);
   color: var(--muted);
 }
 .issue-tree-error {
@@ -1076,8 +1076,8 @@ function selectKnowledgeFile(path: string): void {
 }
 .project-settings-note {
   margin: var(--space-1) 0 var(--space-4);
-  font-size: 11px;
-  line-height: 1.6;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-relaxed);
   color: var(--muted);
 }
 .project-settings-list {
@@ -1095,15 +1095,15 @@ function selectKnowledgeFile(path: string): void {
 }
 .project-settings-list dt {
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: var(--font-size-2xs);
   letter-spacing: 0.04em;
   color: var(--muted);
-  padding-top: 2px;
+  padding-top: var(--space-0-5);
 }
 .project-settings-list dd {
   margin: 0;
-  font-size: 12.5px;
-  line-height: 1.65;
+  font-size: var(--font-size-12-5);
+  line-height: var(--line-height-1-65);
   color: var(--ink);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -1157,7 +1157,7 @@ function selectKnowledgeFile(path: string): void {
   height: 40px;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--ink-2);
   cursor: pointer;

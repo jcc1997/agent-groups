@@ -511,7 +511,7 @@ onBeforeUnmount(() => {
   min-width: 0;
   min-height: 0;
   border: 1px solid var(--hair-strong);
-  border-radius: 14px;
+  border-radius: var(--radius-14);
   background: var(--sheet);
   box-shadow: var(--shadow);
   overflow: hidden;
@@ -547,8 +547,8 @@ onBeforeUnmount(() => {
 .cos-chat-project-label {
   flex: 0 0 auto;
   color: var(--muted);
-  font-size: 10.5px;
-  line-height: 1.5;
+  font-size: var(--font-size-10-5);
+  line-height: var(--line-height-base);
   white-space: nowrap;
 }
 .cos-chat-project-select {
@@ -556,12 +556,12 @@ onBeforeUnmount(() => {
   min-width: 0;
   max-width: 100%;
   border: 1px solid var(--hair);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--sheet-2);
   color: var(--ink);
-  font-size: 11px;
-  line-height: 1.5;
-  padding: 2px var(--space-1-5);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-base);
+  padding: var(--space-0-5) var(--space-1-5);
   cursor: pointer;
 }
 .cos-chat-project-select:hover { border-color: var(--copper); }
@@ -583,34 +583,34 @@ onBeforeUnmount(() => {
   gap: var(--space-2);
   flex-wrap: wrap;
 }
-.cos-chat-error-copy { min-width: 0; display: grid; gap: 2px; flex: 1 1 140px; }
-.cos-chat-error-message { font-size: 11.5px; font-weight: 600; line-height: 1.5; color: var(--ink); }
-.cos-chat-error-detail { font-size: 10px; line-height: 1.5; color: var(--ink-2); overflow-wrap: anywhere; }
+.cos-chat-error-copy { min-width: 0; display: grid; gap: var(--space-0-5); flex: 1 1 140px; }
+.cos-chat-error-message { font-size: var(--font-size-11-5); font-weight: var(--font-weight-semibold); line-height: var(--line-height-base); color: var(--ink); }
+.cos-chat-error-detail { font-size: var(--font-size-xs); line-height: var(--line-height-base); color: var(--ink-2); overflow-wrap: anywhere; }
 .cos-chat-error-actions { display: flex; align-items: center; gap: var(--space-1-5); flex: 0 0 auto; }
-.cos-chat-error-action { font-size: 10.5px; line-height: 1.5; color: var(--red); }
+.cos-chat-error-action { font-size: var(--font-size-10-5); line-height: var(--line-height-base); color: var(--red); }
 .cos-chat-model-panel {
   display: grid;
   gap: var(--space-2);
   padding: var(--space-2-5);
   border: 1px solid var(--hair-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--sheet);
   box-shadow: var(--shadow);
 }
 .cos-chat-model-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-2); }
-.cos-chat-model-title { display: grid; gap: 2px; font-size: 12px; font-weight: 600; color: var(--ink); }
-.cos-chat-model-title small { font-size: 10px; font-weight: 400; color: var(--muted); }
+.cos-chat-model-title { display: grid; gap: var(--space-0-5); font-size: var(--font-size-md); font-weight: var(--font-weight-semibold); color: var(--ink); }
+.cos-chat-model-title small { font-size: var(--font-size-xs); font-weight: var(--font-weight-regular); color: var(--muted); }
 .cos-chat-model-close {
   border: 0;
   background: none;
   color: var(--muted);
-  font-size: 15px;
-  line-height: 1;
+  font-size: var(--font-size-15);
+  line-height: var(--line-height-1);
   padding: 0 var(--space-1);
   cursor: pointer;
 }
 .cos-chat-model-close:hover { color: var(--ink); }
-.cos-chat-model-busy { font-size: 11px; color: var(--amber); }
+.cos-chat-model-busy { font-size: var(--font-size-sm); color: var(--amber); }
 
 /* <=720 (issue #125 M6): the floating window becomes a bottom sheet so the
    page (room) composer no longer peeks out below it; a scrim blocks the page

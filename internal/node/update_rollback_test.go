@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -495,6 +496,118 @@ func TestNodeUpdateFrameRollbackAndInvalidAction(t *testing.T) {
 	}
 	assertFileContent(t, exe, nodeVersionScript("v1.0.1-m14fix2"))
 	assertNotExist(t, prevExecutablePath(exe))
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil && !errors.Is(err, context.Canceled) {
+			t.Fatalf("RunWS returned %v, want context.Canceled/nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for RunWS to stop")
+	}
+}
+
+// fakeUpdateAckWriter captures the node.update ack write so a test can inspect
+// the update slot state at the exact moment the ack is written.
+type fakeUpdateAckWriter struct {
+	writeFn func(ctx context.Context, frame nodewire.Frame) error
+}
+
+func (w *fakeUpdateAckWriter) write(ctx context.Context, frame nodewire.Frame) error {
+	if w.writeFn != nil {
+		return w.writeFn(ctx, frame)
+	}
+	return nil
+}
+
+// TestNodeUpdateReleasesBusyBeforeFailureAck pins the #131 ordering: the
+// single-update slot must already be free when the UPDATE_FAILED ack is
+// written, not after handleNodeUpdate returns. The fake writer observes the
+// slot from inside the ack write, so the assertion does not depend on
+// goroutine scheduling (unlike a black-box ack->next-frame round trip).
+func TestNodeUpdateReleasesBusyBeforeFailureAck(t *testing.T) {
+	var c Client
+	if !c.beginNodeUpdate() {
+		t.Fatal("beginNodeUpdate() = false, want true")
+	}
+	payload, _ := json.Marshal(nodewire.NodeUpdate{CommandID: "rb-bad", Action: "explode"})
+	ackSeen := false
+	writer := &fakeUpdateAckWriter{writeFn: func(_ context.Context, frame nodewire.Frame) error {
+		ackSeen = true
+		if frame.Type != nodewire.TypeNodeAck {
+			t.Errorf("frame type = %q, want %q", frame.Type, nodewire.TypeNodeAck)
+		}
+		var ack nodewire.Ack
+		if err := json.Unmarshal(frame.Payload, &ack); err != nil {
+			t.Errorf("decode ack: %v", err)
+			return nil
+		}
+		if ack.ErrorCode != shared.CodeUpdateFailed || !strings.Contains(ack.Error, "unsupported node.update action") {
+			t.Errorf("ack = %+v, want the unsupported action error", ack)
+		}
+		// A Hub that reacts to this ack immediately must be accepted: the slot
+		// has to be free now, not only after handleNodeUpdate returns.
+		if !c.beginNodeUpdate() {
+			t.Errorf("update slot still busy when the failure ack was written; a follow-up update would be rejected as already in progress")
+			return nil
+		}
+		c.endNodeUpdate()
+		return nil
+	}}
+	c.handleNodeUpdate(context.Background(), Config{}, nodewire.Frame{ID: "rb-bad", Type: nodewire.TypeNodeUpdate, Payload: payload}, writer)
+	if !ackSeen {
+		t.Fatal("handleNodeUpdate wrote no node.ack")
+	}
+	if !c.beginNodeUpdate() {
+		t.Fatal("update slot still busy after handleNodeUpdate returned")
+	}
+	c.endNodeUpdate()
+}
+
+// TestNodeUpdateFailureAckReleasesBusySlot pins the #131 contract: once the
+// node answers an update with UPDATE_FAILED, the single-update slot is already
+// free, so a frame sent immediately after that ack is accepted instead of
+// racing the update goroutine's cleanup and failing with "another node update
+// is already in progress". Repeating the failed-ack -> next-frame sequence
+// makes the order deterministic without relying on scheduling luck.
+func TestNodeUpdateFailureAckReleasesBusySlot(t *testing.T) {
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "agent-groups")
+	if err := os.WriteFile(exe, []byte(nodeVersionScript("v1.0.1-m14fix3")), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	prevExe := nodeExecutable
+	nodeExecutable = func() (string, error) { return exe, nil }
+	t.Cleanup(func() { nodeExecutable = prevExe })
+
+	hub := newFakeHub(t, &nodewire.Welcome{
+		NodeID:        "node-test",
+		Protocol:      nodewire.ProtocolVersion,
+		HubVersion:    "v1.0.1-m14fix3",
+		NodeCompatMin: version.NodeCompatMin,
+		NodeCompatMax: version.NodeCompatMax,
+	})
+	client := NewClient(hub.srv.URL)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- client.RunWS(ctx, Config{
+			HubURL: hub.srv.URL, NodeID: "node-test", Token: "node-token", Name: "node-test",
+		}, nil)
+	}()
+	hub.waitHello(t)
+
+	for i := 0; i < 20; i++ {
+		id := fmt.Sprintf("bad-%d", i)
+		payload, _ := json.Marshal(nodewire.NodeUpdate{CommandID: id, Action: "explode"})
+		hub.send(t, nodewire.Frame{ID: id, Type: nodewire.TypeNodeUpdate, Payload: payload})
+		ack := hub.waitAck(t, id)
+		if ack.ErrorCode != shared.CodeUpdateFailed || !strings.Contains(ack.Error, "unsupported node.update action") {
+			t.Fatalf("iteration %d: invalid action ack = %+v, want the action error (busy slot not released before the ack)", i, ack)
+		}
+	}
 
 	cancel()
 	select {

@@ -22,6 +22,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const fakeRuntimeName = "fake"
@@ -32,6 +33,12 @@ const fakeDeliveryMarker = "[agent-groups delivery]"
 
 // defaultFakeReplyTemplate is the built-in deterministic reply template.
 const defaultFakeReplyTemplate = "收到: {text}"
+
+// fakeReplyMaxBytes bounds one fake echo reply so it always fits the Hub's
+// per-message text limit (rooms.MaxTextBytes = 16384; the execution plane
+// cannot import the domain package, so the number is mirrored here). The
+// reserve leaves room for the reply prefix and the truncation marker.
+const fakeReplyMaxBytes = 16384 - 512
 
 var fakeEnvelopeMessageRe = regexp.MustCompile(`^#(\d+) \[[^\]]+\] ([^:\n]+): (.*)$`)
 
@@ -206,7 +213,29 @@ func fakeReplyTemplate() string {
 
 // fakeReplyTextFor renders one fake reply from a template and the delivered text.
 func fakeReplyTextFor(template, text string) string {
-	return strings.ReplaceAll(template, "{text}", text)
+	return truncateFakeReply(strings.ReplaceAll(template, "{text}", text), fakeReplyMaxBytes)
+}
+
+// truncateFakeReply shortens a fake echo reply to at most maxBytes bytes on a
+// UTF-8 rune boundary. A long delivery (e.g. one carrying a large
+// instruction-refresh block) would otherwise echo past the Hub's message text
+// limit and get rejected with BAD_ARG, leaving the turn without any reply.
+// Truncation drops the tail and keeps the front (template prefix + delivery
+// header/marker), ending with "…" so a cut reply is still recognisable.
+func truncateFakeReply(reply string, maxBytes int) string {
+	if maxBytes <= 0 || len(reply) <= maxBytes {
+		return reply
+	}
+	const ellipsis = "…"
+	budget := maxBytes - len(ellipsis)
+	if budget <= 0 {
+		return ellipsis[:0]
+	}
+	cut := budget
+	for cut > 0 && !utf8.RuneStart(reply[cut]) {
+		cut--
+	}
+	return reply[:cut] + ellipsis
 }
 
 // fakeReplyIsEcho reports whether a delivery would only echo fake replies, so

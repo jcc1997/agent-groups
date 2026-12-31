@@ -632,6 +632,35 @@ export const E2E_IMPACT_RULES = [
       /^internal\/node\/(?:models|node)\.go$/,
     ],
   },
+  // alpha.16 release verify failed in 28-reference-cards: #119 switched the
+  // file reference card from a popup to current-window navigation
+  // (window.location.assign(blobUrl)) and the e2e still waited for a popup.
+  // Map the card/open surfaces to the spec that pins them, so a future
+  // in-app link / file-open change cannot slip past pr-gate again.
+  {
+    key: 'reference-cards',
+    spec: 'tests/28-reference-cards.spec.mjs',
+    why: 'reference card open (knowledge/board/file) + authenticated file open',
+    patterns: [
+      /^web\/src\/components\/ui\/ReferenceCard\.vue$/,
+      /^web\/src\/components\/ui\/MessageImages\.vue$/,
+      /^web\/src\/lib\/referenceCards\.ts$/,
+      /^web\/src\/lib\/chatImages\.ts$/,
+      /^web\/src\/lib\/chatQuotes\.ts$/,
+    ],
+  },
+  {
+    key: 'request-card',
+    spec: 'tests/31-card-title-markdown.spec.mjs',
+    why: 'request card body/actions',
+    patterns: [/^web\/src\/components\/room\/RequestCard\.vue$/],
+  },
+  {
+    key: 'link-card',
+    spec: 'tests/p0-happy-flow.spec.mjs',
+    why: 'in-app link card open/navigation',
+    patterns: [/^web\/src\/components\/ui\/LinkCard\.vue$/],
+  },
 ];
 
 const E2E_SPEC_TOKEN_RE = /tests\/[^\s'"]+\.spec\.[cm]?[jt]sx?/g;

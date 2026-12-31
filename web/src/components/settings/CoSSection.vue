@@ -864,7 +864,7 @@ onBeforeUnmount(() => {
   font-family: var(--serif);
   font-size: var(--font-size-2xl);
   font-weight: var(--font-weight-medium);
-  line-height: 1.3;
+  line-height: var(--line-height-1-3);
   color: var(--ink);
 }
 .cos-form-grid { margin-bottom: var(--space-3); }
@@ -892,7 +892,7 @@ onBeforeUnmount(() => {
   color: var(--amber);
 }
 .settings-error {
-  font-size: 11.5px;
+  font-size: var(--font-size-11-5);
   line-height: var(--line-height-relaxed);
   color: var(--red);
 }
@@ -914,7 +914,7 @@ onBeforeUnmount(() => {
   color: var(--muted);
 }
 .cos-fixed-layer { margin-top: var(--space-2); }
-.cos-fixed-layer b { display: block; font-size: 11.5px; font-weight: var(--font-weight-semibold); color: var(--ink); }
+.cos-fixed-layer b { display: block; font-size: var(--font-size-11-5); font-weight: var(--font-weight-semibold); color: var(--ink); }
 .cos-fixed-layer p { margin: var(--space-0-5) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .cos-skill-head {
   display: flex;

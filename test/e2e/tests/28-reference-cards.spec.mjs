@@ -292,14 +292,29 @@ test('reference cards E2E: knowledge/whiteboard/file render+route, unknown ref f
     await expect(docPanel).toHaveAttribute('data-file-path', knowledgePath);
     await expect(page.getByTestId('knowledge-file-body')).toContainText(knowledgeMarker);
 
-    // 6) File card → authenticated image opened in a new tab.
+    // 6) File card → authenticated image opens in the CURRENT window (#119):
+    // the card resolves the bytes with the bearer token and navigates this page
+    // to the blob: URL (no popup/new tab under PWA standalone).
     await openRoom();
     await expect(card(fileLabel)).toBeVisible({ timeout: 20_000 });
-    const popupPromise = page.waitForEvent('popup');
+    let popupOpened = false;
+    page.once('popup', () => {
+      popupOpened = true;
+    });
     await card(fileLabel).getByTestId('reference-card-open').click();
-    const popup = await popupPromise;
-    await expect.poll(() => popup.url(), { timeout: 15_000 }).toMatch(/^blob:/);
-    await popup.close();
+    await page.waitForURL(/^blob:/, { timeout: 15_000 });
+    expect(popupOpened, 'file card must open in the current window (no popup)').toBe(false);
+    // The blob: document really decodes the uploaded 1x1 PNG (file open works).
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() => {
+            const img = document.querySelector('img');
+            return [document.contentType, img?.naturalWidth ?? 0, img?.naturalHeight ?? 0].join('|');
+          }),
+        { timeout: 15_000 },
+      )
+      .toBe('image/png|1|1');
   } finally {
     await iso.stop();
   }

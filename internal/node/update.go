@@ -157,12 +157,31 @@ func (c *Client) endNodeUpdate() {
 	c.updateMu.Unlock()
 }
 
-// handleNodeUpdate processes one node.update frame (update or rollback). On
-// failure it reports UPDATE_FAILED via node.ack and keeps serving on the
-// existing connection; on success it never returns (the process image is
-// replaced).
-func (c *Client) handleNodeUpdate(ctx context.Context, cfg Config, frame nodewire.Frame, writer *wsWriter) {
+// nodeUpdateAckWriter is the single-frame writer handleNodeUpdate needs
+// (*wsWriter in production). Tests pass a fake to pin the ack/slot ordering.
+type nodeUpdateAckWriter interface {
+	write(ctx context.Context, frame nodewire.Frame) error
+}
+
+// handleNodeUpdate processes one node.update frame (update or rollback). The
+// caller has reserved the single update slot with beginNodeUpdate; this
+// function always releases it. On failure it releases the slot BEFORE writing
+// the UPDATE_FAILED ack — the Hub may send the next update as soon as it sees
+// that ack, so it must find the slot free (#131). On success it never returns
+// (the process image is replaced).
+func (c *Client) handleNodeUpdate(ctx context.Context, cfg Config, frame nodewire.Frame, writer nodeUpdateAckWriter) {
+	released := false
+	release := func() {
+		if released {
+			return
+		}
+		released = true
+		c.endNodeUpdate()
+	}
+	// Safety net for unexpected exits: the slot can never stay stuck busy.
+	defer release()
 	ackFailure := func(reason string) {
+		release()
 		slog.Warn("node update failed", "commandId", frame.ID, "error", reason)
 		ackCtx, cancel := context.WithTimeout(context.Background(), wsWriteTimeout)
 		defer cancel()

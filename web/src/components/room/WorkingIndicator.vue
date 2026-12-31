@@ -90,7 +90,7 @@ const agents = computed(() => working.agentsInRoom(props.roomId))
   gap: var(--space-1-5);
   min-width: 0;
   font-size: var(--font-size-sm);
-  line-height: 1.45;
+  line-height: var(--line-height-1-45);
 }
 .working-name {
   min-width: 0;

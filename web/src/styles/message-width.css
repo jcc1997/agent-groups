@@ -150,12 +150,12 @@
   margin: var(--space-2) 0 var(--space-1);
   font-family: var(--serif);
   font-size: 14.5px;
-  font-weight: 600;
-  line-height: 1.4;
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-snug);
 }
 /* A long report needs a visible outline: h1 > h2 > h3 > body, not one size. */
 .msg-text h1,
-.msg-text-rich h1 { font-size: 17px; }
+.msg-text-rich h1 { font-size: var(--font-size-17); }
 .msg-text h2,
 .msg-text-rich h2 { font-size: 15.5px; }
 .msg-text h3,
@@ -166,7 +166,7 @@
 .msg-text-rich h4,
 .msg-text-rich h5,
 .msg-text-rich h6 {
-  font-size: 13.5px;
+  font-size: var(--font-size-13-5);
   color: var(--muted);
 }
 .msg-text hr,
@@ -195,10 +195,10 @@
   overscroll-behavior-x: contain;
   -webkit-overflow-scrolling: touch;
   border: 1px solid var(--hair);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--sheet-2);
-  font-size: 11.5px;
-  line-height: 1.55;
+  font-size: var(--font-size-11-5);
+  line-height: var(--line-height-1-55);
 }
 .msg-text pre code,
 .msg-text-rich pre code {
@@ -216,7 +216,7 @@
 .msg-text :not(pre) > code,
 .msg-text-rich :not(pre) > code {
   padding: 0 .3em;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: var(--sheet-2);
   font-family: var(--mono);
   font-size: .92em;
@@ -242,8 +242,8 @@
   width: max-content;
   min-width: 100%;
   border-collapse: collapse;
-  font-size: 12px;
-  line-height: 1.5;
+  font-size: var(--font-size-md);
+  line-height: var(--line-height-base);
 }
 .msg-text .md-table th,
 .msg-text .md-table td,
@@ -257,7 +257,7 @@
 .msg-text .md-table th,
 .msg-text-rich .md-table th {
   background: var(--sheet-2);
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
 }
 .msg-text .md-align-left,
 .msg-text-rich .md-align-left { text-align: left; }
@@ -277,7 +277,7 @@
 }
 .msg-card-title strong,
 .acceptance-title strong {
-  font-weight: 700;
+  font-weight: var(--font-weight-bold);
 }
 .msg-card-title em,
 .acceptance-title em {
@@ -286,7 +286,7 @@
 .msg-card-title code,
 .acceptance-title code {
   padding: 0 .3em;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: var(--sheet-2);
   font-family: var(--mono);
   font-size: .88em;
@@ -333,16 +333,16 @@
   min-width: 0;
   max-width: min(var(--message-max), 440px);
   margin-bottom: var(--space-1);
-  padding: 2px var(--space-2);
+  padding: var(--space-0-5) var(--space-2);
   border-left: 2px solid var(--hair-strong);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: var(--sheet-2);
   color: var(--muted);
-  font-size: 10.5px;
-  line-height: 1.6;
+  font-size: var(--font-size-10-5);
+  line-height: var(--line-height-relaxed);
   overflow: hidden;
 }
-.msg-quote-author { flex: 0 0 auto; color: var(--ink-2); font-family: var(--mono); font-size: 9px; }
+.msg-quote-author { flex: 0 0 auto; color: var(--ink-2); font-family: var(--mono); font-size: var(--font-size-2xs); }
 .msg-quote-text {
   min-width: 0;
   flex: 1 1 auto;

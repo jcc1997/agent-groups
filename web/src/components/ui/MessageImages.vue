@@ -273,7 +273,7 @@ onBeforeUnmount(() => {
   width: 96px;
   height: 72px;
   box-sizing: border-box;
-  padding: 0 6px;
+  padding: 0 var(--space-1-5);
   text-align: center;
   border-radius: var(--radius-lg);
   border: 1px dashed var(--red, #c0392b);
@@ -287,7 +287,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px;
+  padding: var(--space-6);
   background: rgba(12, 14, 20, 0.82);
   cursor: zoom-out;
 }
@@ -302,7 +302,7 @@ onBeforeUnmount(() => {
   width: 1px;
   height: 1px;
   padding: 0;
-  margin: -1px;
+  margin: calc(var(--space-0-25) * -1);
   overflow: hidden;
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
@@ -314,8 +314,8 @@ onBeforeUnmount(() => {
   left: 50%;
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 4px 10px;
+  gap: var(--space-3);
+  padding: var(--space-1) var(--space-2-5);
   border-radius: var(--radius-pill);
   background: rgba(0, 0, 0, 0.45);
   transform: translateX(-50%);
@@ -328,8 +328,8 @@ onBeforeUnmount(() => {
   border: 1px solid rgba(255, 255, 255, 0.35);
   background: rgba(0, 0, 0, 0.35);
   color: #fff;
-  font-size: 22px;
-  line-height: 1;
+  font-size: var(--font-size-22);
+  line-height: var(--line-height-1);
   cursor: pointer;
 }
 .msg-image-viewer-step:disabled {
@@ -358,8 +358,8 @@ onBeforeUnmount(() => {
   border: 1px solid rgba(255, 255, 255, 0.35);
   background: rgba(0, 0, 0, 0.35);
   color: #fff;
-  font-size: 20px;
-  line-height: 1;
+  font-size: var(--font-size-20);
+  line-height: var(--line-height-1);
   cursor: pointer;
 }
 /* issue #125 T125-3d (M7): phone lightbox controls get a 44px hit area. */

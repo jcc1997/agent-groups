@@ -562,7 +562,7 @@ function rowAria(row: RoomListRow): string {
   border: 0;
   background: transparent;
   padding: var(--space-1-5) 0;
-  font-size: 11.5px;
+  font-size: var(--font-size-11-5);
   line-height: var(--line-height-snug);
   color: var(--ink);
   outline: none;
@@ -575,7 +575,7 @@ function rowAria(row: RoomListRow): string {
   background: none;
   color: var(--muted);
   font-size: var(--font-size-xl);
-  line-height: 1;
+  line-height: var(--line-height-1);
   padding: 0 var(--space-0-5);
   cursor: pointer;
 }
@@ -586,7 +586,7 @@ function rowAria(row: RoomListRow): string {
   background: none;
   color: var(--muted);
   font-family: var(--mono);
-  font-size: 8.5px;
+  font-size: var(--font-size-8-5);
   letter-spacing: .06em;
   line-height: var(--line-height-relaxed);
   padding: 0 var(--space-1);

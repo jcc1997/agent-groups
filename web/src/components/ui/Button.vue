@@ -46,7 +46,7 @@ function handleClick(event: MouseEvent) {
   border-radius: var(--radius-circle);
   animation: btn-spin 0.7s linear infinite;
   display: inline-block;
-  margin-right: 5px;
+  margin-right: var(--space-1-25);
   vertical-align: -1px;
 }
 @keyframes btn-spin { to { transform: rotate(360deg); } }

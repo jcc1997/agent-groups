@@ -764,7 +764,7 @@ onBeforeUnmount(() => {
   overflow-wrap: anywhere;
 }
 .knowledge-dir-note {
-  font-size: 10.5px;
+  font-size: var(--font-size-10-5);
   line-height: var(--line-height-base);
   color: var(--muted);
 }
@@ -779,12 +779,12 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-md);
   background: var(--sheet-2);
   font-size: var(--font-size-sm);
-  line-height: 1.55;
+  line-height: var(--line-height-1-55);
   color: var(--ink-2);
 }
 .autogit-status-k {
   font-family: var(--mono);
-  font-size: 8.5px;
+  font-size: var(--font-size-8-5);
   letter-spacing: 0.05em;
   text-transform: uppercase;
   color: var(--muted);

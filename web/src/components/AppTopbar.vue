@@ -216,13 +216,13 @@ function goHome(): void {
   height: 32px;
   padding: 0 var(--space-2) 0 var(--space-1-75);
   border: 1px solid var(--hair);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--sheet);
   color: var(--ink);
   font-family: var(--sans);
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 1;
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-1);
   white-space: nowrap;
   cursor: pointer;
   transition: background-color .15s ease, border-color .15s ease;
@@ -248,7 +248,7 @@ function goHome(): void {
   gap: var(--space-2);
   min-width: 0;
   overflow: hidden;
-  line-height: 1;
+  line-height: var(--line-height-1);
   white-space: nowrap;
 }
 /* Keycap / site chip base. */
@@ -260,13 +260,13 @@ function goHome(): void {
   height: 20px;
   padding: 0 var(--space-1-75);
   border: 1px solid var(--hair-strong);
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: var(--sheet-2);
   color: var(--muted);
   font-family: var(--mono);
-  font-size: 10.5px;
-  font-weight: 500;
-  line-height: 1;
+  font-size: var(--font-size-10-5);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-1);
   white-space: nowrap;
 }
 .cos-status-shortcut {
@@ -277,15 +277,15 @@ function goHome(): void {
 .cos-status-name {
   flex: 0 0 auto;
   color: var(--ink);
-  font-size: 13px;
-  font-weight: 600;
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-semibold);
   letter-spacing: .01em;
 }
 .cos-status-sep {
   flex: 0 0 auto;
   color: var(--muted);
-  font-size: 13px;
-  line-height: 1;
+  font-size: var(--font-size-lg);
+  line-height: var(--line-height-1);
 }
 .cos-status-phase {
   display: inline-flex;
@@ -293,15 +293,15 @@ function goHome(): void {
   gap: var(--space-1-25);
   flex: 0 0 auto;
   color: var(--ink-2);
-  font-size: 12px;
-  font-weight: 600;
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
   letter-spacing: .01em;
 }
 .cos-status-dot {
   flex: 0 0 auto;
   width: 6px;
   height: 6px;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   background: var(--green);
 }
 .cos-status.is-thinking .cos-status-phase,
@@ -328,14 +328,14 @@ function goHome(): void {
   flex: 0 0 auto;
   min-width: 16px;
   height: 16px;
-  padding: 0 4px;
-  border-radius: 999px;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-pill);
   background: var(--red);
   color: var(--sheet);
   font-family: var(--mono);
-  font-size: 9.5px;
-  font-weight: 600;
-  line-height: 1;
+  font-size: var(--font-size-9-5);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-1);
   pointer-events: none;
 }
 /* Brand home link (issue #125 A-01): reset button chrome, keep .brand styling. */

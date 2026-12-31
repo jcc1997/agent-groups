@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import type { DashboardRange } from '../../api/dashboard'
 import { chartGeometry, chartTimeLabel, formatTokenTotal } from '../../lib/dashboard'
+import EmptyState from '../ui/EmptyState.vue'
 
 const props = defineProps<{
   title: string
@@ -81,9 +82,13 @@ const last = computed(() => props.points[props.points.length - 1])
       <span class="dash-chart__title">{{ props.title }}</span>
       <span class="dash-chart__total" :title="`合计 ${total}`">{{ totalLabel }}</span>
     </figcaption>
-    <p v-if="!hasData" class="dash-chart__empty" :data-testid="`${props.testId}-empty`">
-      暂无数据
-    </p>
+    <EmptyState
+      v-if="!hasData"
+      compact
+      class="dash-chart__empty"
+      title="暂无数据"
+      :data-testid="`${props.testId}-empty`"
+    />
     <template v-else>
       <svg
         class="dash-chart__svg"
@@ -138,7 +143,7 @@ const last = computed(() => props.points[props.points.length - 1])
   min-width: 0;
   padding: var(--space-3-5) var(--space-4);
   border: 1px solid var(--hair);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--sheet);
 }
 .dash-chart__head {
@@ -149,8 +154,8 @@ const last = computed(() => props.points[props.points.length - 1])
   min-width: 0;
 }
 .dash-chart__title {
-  font-size: 12.5px;
-  font-weight: 500;
+  font-size: var(--font-size-12-5);
+  font-weight: var(--font-weight-medium);
   color: var(--ink);
   min-width: 0;
   overflow: hidden;
@@ -160,16 +165,15 @@ const last = computed(() => props.points[props.points.length - 1])
 .dash-chart__total {
   flex: 0 0 auto;
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   color: var(--ink-2);
 }
 .dash-chart__empty {
   display: grid;
   place-items: center;
+  align-content: center;
   min-height: 96px;
   margin: 0;
-  font-size: 11px;
-  color: var(--muted);
 }
 .dash-chart__svg {
   display: block;
@@ -188,7 +192,7 @@ const last = computed(() => props.points[props.points.length - 1])
   justify-content: space-between;
   gap: var(--space-2);
   font-family: var(--mono);
-  font-size: 9.5px;
+  font-size: var(--font-size-9-5);
   color: var(--muted);
 }
 .dash-chart__max {
@@ -196,8 +200,8 @@ const last = computed(() => props.points[props.points.length - 1])
 }
 .dash-chart__note {
   margin: 0;
-  font-size: 10.5px;
-  line-height: 1.5;
+  font-size: var(--font-size-10-5);
+  line-height: var(--line-height-base);
   color: var(--muted);
 }
 

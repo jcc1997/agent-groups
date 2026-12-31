@@ -43,6 +43,7 @@ import { useEventsStore } from '../../stores/events'
 import { useProjectsStore } from '../../stores/projects'
 import Button from '../ui/Button.vue'
 import DashboardLineChart from './DashboardLineChart.vue'
+import EmptyState from '../ui/EmptyState.vue'
 import ErrorBanner from '../ui/ErrorBanner.vue'
 import Icon from '../ui/Icon.vue'
 import PageHeader from '../ui/PageHeader.vue'
@@ -433,11 +434,20 @@ onBeforeUnmount(() => {
       <div v-if="!loaded.leaders && !fieldErrors.leaders" class="dash-table-card">
         <Skeleton variant="row" :count="3" />
       </div>
-      <p v-else-if="loaded.leaders && !leaders.length" class="dash-empty" data-testid="dash-leaders-empty">
-        暂无 Leader
-      </p>
+      <EmptyState
+        v-else-if="loaded.leaders && !leaders.length"
+        compact
+        title="暂无 Leader"
+        description="到「房间」创建 Leader 后会在这里显示状态与运行时间。"
+        data-testid="dash-leaders-empty"
+      />
       <div v-else-if="loaded.leaders" class="dash-table-card">
-        <div class="dash-table-wrap">
+        <div
+          class="dash-table-wrap"
+          tabindex="0"
+          role="region"
+          aria-label="Leader 面板"
+        >
           <div class="dash-table" role="table" aria-label="Leader 面板">
             <div class="dash-table__row dash-table__row--head" role="row">
               <span role="columnheader">Leader</span>
@@ -456,7 +466,7 @@ onBeforeUnmount(() => {
               data-testid="dash-leader-row"
               :data-agent-id="leader.id"
             >
-              <span class="dash-cell dash-cell--name" role="cell">
+              <span class="dash-cell dash-cell--name" role="cell" :title="leader.name">
                 <span class="dash-leader-name">{{ leader.name }}</span>
               </span>
               <span class="dash-cell dash-cell--status" role="cell">
@@ -576,13 +586,13 @@ onBeforeUnmount(() => {
       <div v-if="!loaded.pending && !fieldErrors.pending" class="dash-table-card">
         <Skeleton variant="row" :count="2" />
       </div>
-      <p
+      <EmptyState
         v-else-if="loaded.pending && !pending.length"
-        class="dash-empty"
+        compact
+        title="没有待审批"
+        description="Leader 提交 Handback、Final Rollup 或 Proposal 时会出现在这里，点击即可打开。"
         data-testid="dash-pending-empty"
-      >
-        没有待审批
-      </p>
+      />
       <template v-else-if="loaded.pending">
         <p
           v-if="pendingTotalText"
@@ -604,8 +614,15 @@ onBeforeUnmount(() => {
                 <Tag :alert="item.kind === 'final_rollup'">{{ pendingKindLabel(item.kind) }}</Tag>
               </span>
               <span class="dash-pending-main">
-                <span class="dash-pending-title">{{ item.title || item.body || '待审批请求' }}</span>
-                <span v-if="pendingSummary(item)" class="dash-pending-summary">
+                <span
+                  class="dash-pending-title"
+                  :title="item.title || item.body || '待审批请求'"
+                >{{ item.title || item.body || '待审批请求' }}</span>
+                <span
+                  v-if="pendingSummary(item)"
+                  class="dash-pending-summary"
+                  :title="pendingSummary(item)"
+                >
                   {{ pendingSummary(item) }}
                 </span>
                 <span class="dash-pending-meta">
@@ -646,6 +663,8 @@ onBeforeUnmount(() => {
 .dash-page {
   display: grid;
   gap: var(--space-6);
+  max-width: var(--layout-content-max);
+  margin: 0 auto;
   min-width: 0;
 }
 .dash-head-actions {
@@ -677,7 +696,7 @@ onBeforeUnmount(() => {
   padding: var(--space-3-5) var(--space-4);
   border: 1px solid var(--hair);
   border-left-width: 3px;
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--sheet);
   min-width: 0;
 }
@@ -695,19 +714,19 @@ onBeforeUnmount(() => {
 }
 .dash-stat__value {
   font-family: var(--serif);
-  font-size: 28px;
-  line-height: 1.1;
+  font-size: var(--font-size-4xl);
+  line-height: var(--line-height-1-1);
   color: var(--ink);
 }
 .dash-stat__label {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: var(--font-size-xs);
   letter-spacing: 0.06em;
   color: var(--muted);
 }
 .dash-table-card {
   border: 1px solid var(--hair);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--sheet);
   padding: var(--space-2) var(--space-2);
   min-width: 0;
@@ -715,11 +734,15 @@ onBeforeUnmount(() => {
 .dash-table-wrap {
   overflow-x: auto;
 }
+.dash-table-wrap:focus-visible {
+  outline: 2px solid var(--copper);
+  outline-offset: -2px;
+}
 .dash-note {
   margin: 0;
   padding: var(--space-2) var(--space-2-5) var(--space-1);
-  font-size: 10.5px;
-  line-height: 1.5;
+  font-size: var(--font-size-10-5);
+  line-height: var(--line-height-base);
   color: var(--muted);
 }
 .dash-table {
@@ -740,7 +763,7 @@ onBeforeUnmount(() => {
 }
 .dash-table__row--head {
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: var(--font-size-2xs);
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--muted);
@@ -750,45 +773,49 @@ onBeforeUnmount(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: var(--font-size-md);
   color: var(--ink-2);
 }
 .dash-cell--name {
   color: var(--ink);
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
 }
 .dash-cell--status {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1-25);
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: var(--font-size-xs);
   color: var(--muted);
 }
 .dash-cell--resource {
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: var(--font-size-10-5);
   color: var(--muted);
 }
 .dash-range {
   display: inline-flex;
-  padding: 2px;
+  padding: var(--space-0-5);
   border: 1px solid var(--hair);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--sheet);
 }
 .dash-range__btn {
   border: 0;
   background: none;
-  border-radius: 4px;
+  border-radius: var(--radius-4);
   padding: var(--space-1) var(--space-2-5);
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: var(--font-size-xs);
   color: var(--muted);
   cursor: pointer;
 }
 .dash-range__btn:hover {
   color: var(--ink);
+}
+.dash-range__btn:focus-visible {
+  outline: 2px solid var(--copper);
+  outline-offset: -2px;
 }
 .dash-range__btn.is-active {
   background: var(--ink);
@@ -804,7 +831,7 @@ onBeforeUnmount(() => {
   margin: 0;
   padding: 0;
   border: 1px solid var(--hair);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--sheet);
   overflow: hidden;
 }
@@ -826,25 +853,29 @@ onBeforeUnmount(() => {
 .dash-pending-row:hover:not(:disabled) {
   background: var(--sheet-2);
 }
+.dash-pending-row:focus-visible {
+  outline: 2px solid var(--copper);
+  outline-offset: -2px;
+}
 .dash-pending-row:disabled {
   cursor: default;
-  opacity: 0.75;
+  opacity: var(--disabled-opacity);
 }
 .dash-pending-main {
   display: grid;
-  gap: 2px;
+  gap: var(--space-0-5);
   min-width: 0;
   flex: 1;
 }
 .dash-pending-title {
-  font-size: 12.5px;
-  font-weight: 500;
+  font-size: var(--font-size-12-5);
+  font-weight: var(--font-weight-medium);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .dash-pending-summary {
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   color: var(--ink-2);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -854,9 +885,9 @@ onBeforeUnmount(() => {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px var(--space-2);
+  gap: var(--space-0-5) var(--space-2);
   font-family: var(--mono);
-  font-size: 9.5px;
+  font-size: var(--font-size-9-5);
   color: var(--muted);
   min-width: 0;
 }
@@ -865,13 +896,6 @@ onBeforeUnmount(() => {
   flex: 0 0 96px;
   width: 96px;
   min-width: 0;
-}
-.dash-empty {
-  margin: 0;
-  padding: var(--space-3) var(--space-3);
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--muted);
 }
 .dash-pending-target {
   min-width: 0;
@@ -886,8 +910,8 @@ onBeforeUnmount(() => {
 .dash-pending-flag {
   padding: 0 var(--space-1-5);
   border: 1px solid var(--hair-strong);
-  border-radius: 3px;
-  font-size: 9px;
+  border-radius: var(--radius-xs);
+  font-size: var(--font-size-2xs);
   color: var(--ink-2);
 }
 @media (max-width: 720px) {
