@@ -322,25 +322,20 @@ func TestCIWorkflowRunsPRAndMainChecks(t *testing.T) {
 	if mapGet(on, "pull_request") == nil {
 		t.Errorf("%s: must trigger on pull_request", rel)
 	}
-	push := mapGet(on, "push")
-	if push == nil {
-		t.Fatalf("%s: must trigger on push", rel)
+	// #104: push-to-main must no longer auto-run the full main-verify. PRs are
+	// gated by pr-gate (with the branch required to be up to date with main)
+	// and releases run the full verify on the tag; workflow_dispatch keeps an
+	// opt-in manual full verify.
+	if mapGet(on, "push") != nil {
+		t.Errorf("%s: on.push must be removed (push-to-main must not auto-run main-verify; #104)", rel)
 	}
-	branches := stringList(mapGet(push, "branches"))
-	foundMain := false
-	for _, b := range branches {
-		if b == "main" {
-			foundMain = true
-		}
-	}
-	if !foundMain {
-		t.Errorf("%s: push.branches = %v, want main (release requires ancestry on main)", rel, branches)
+	if mapGet(on, "workflow_dispatch") == nil {
+		t.Errorf("%s: missing workflow_dispatch trigger (manual main-verify stays available)", rel)
 	}
 
-	// Concurrency: PR runs may cancel older runs of the same PR, but a main
-	// push must not cancel an in-flight main-verify (main must finish its full
-	// verify so tag candidates have a complete main-verify log). Scope the
-	// group by event + ref so pull_request and push runs never share a group.
+	// Concurrency: PR runs may cancel older runs of the same PR, but a manual
+	// main-verify (workflow_dispatch) must not be cancelled. Scope the group
+	// by event + ref so pull_request and workflow_dispatch never share a group.
 	concurrency := mapGet(doc, "concurrency")
 	if concurrency == nil {
 		t.Fatalf("%s: missing concurrency:", rel)
@@ -350,7 +345,7 @@ func TestCIWorkflowRunsPRAndMainChecks(t *testing.T) {
 	}
 	cancel := scalarString(mapGet(concurrency, "cancel-in-progress"))
 	if !strings.Contains(cancel, "github.event_name") || !strings.Contains(cancel, "pull_request") {
-		t.Errorf("%s: concurrency.cancel-in-progress = %q, want cancel only for pull_request events (a main push must not cancel main-verify)", rel, cancel)
+		t.Errorf("%s: concurrency.cancel-in-progress = %q, want cancel only for pull_request events (a manual main-verify dispatch must not be cancelled)", rel, cancel)
 	}
 
 	jobs := workflowJobs(t, doc)
@@ -361,7 +356,7 @@ func TestCIWorkflowRunsPRAndMainChecks(t *testing.T) {
 		if cond := scalarString(mapGet(job, "if")); strings.Contains(cond, "pull_request") {
 			prJob = job
 		}
-		if cond := scalarString(mapGet(job, "if")); strings.Contains(cond, "push") {
+		if cond := scalarString(mapGet(job, "if")); strings.Contains(cond, "workflow_dispatch") {
 			mainJob = job
 		}
 		_ = name
@@ -370,7 +365,7 @@ func TestCIWorkflowRunsPRAndMainChecks(t *testing.T) {
 		t.Fatalf("%s: no PR job (if: github.event_name == 'pull_request')", rel)
 	}
 	if mainJob == nil {
-		t.Fatalf("%s: no push/main job (if: github.event_name == 'push')", rel)
+		t.Fatalf("%s: no manual main-verify job (if: github.event_name == 'workflow_dispatch')", rel)
 	}
 
 	prSteps := decodeSteps(prJob)
@@ -451,10 +446,10 @@ func TestCIWorkflowRunsPRAndMainChecks(t *testing.T) {
 	assertE2EEnvironment(t, rel, "main", mainSteps)
 	mainScripts := jobRunScripts(mainJob)
 	if !strings.Contains(mainScripts, "make verify") {
-		t.Errorf("%s main push job: must run `make verify`", rel)
+		t.Errorf("%s main-verify job: must run `make verify`", rel)
 	}
 	if !strings.Contains(mainScripts, "umask 022") {
-		t.Errorf("%s main push job: must run verify with umask 022", rel)
+		t.Errorf("%s main-verify job: must run verify with umask 022", rel)
 	}
 }
 

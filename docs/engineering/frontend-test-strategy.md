@@ -73,7 +73,7 @@ T1 §2.2 列出 13 个 Vitest↔Playwright 主题；另 2 组来自 §4.2 的去
 ### 4.1 #72 T2：test-preview 按影响触发（最终方案）
 
 - **PR 门禁 `make gate`**（`scripts/gate.mjs` → `scripts/changed-checks.mjs`）：`preview` 模块的路径映射是 `^deploy/preview/`、`^test/preview/`、`^scripts/preview/`，命中才生成 `preview-test` 计划（`bash test/preview/preview_test.sh`）；`case 'preview'` 在 `scripts/changed-checks.mjs`，模块名在 `MODULE_ORDER` 里。普通 web/go/docs 改动不为无关的 preview 回归买单。
-- **全量 `make check` / `make verify` 保留 `test-preview`**（`Makefile` 的 `check` 依赖列表；`test/architecture/makefile_gates_test.go` 第 82 行断言 `check` 含 `test-preview`、第 193 行断言 `scripts/verify-parallel.sh` 的 check 阶段含 `test-preview`）。覆盖不弱化：main-verify / release 仍跑全量 25 例 preview 回归。
+- **全量 `make check` / `make verify` 保留 `test-preview`**（`Makefile` 的 `check` 依赖列表；`test/architecture/makefile_gates_test.go` 第 82 行断言 `check` 含 `test-preview`、第 193 行断言 `scripts/verify-parallel.sh` 的 check 阶段含 `test-preview`）。覆盖不弱化：release 的 verify（tag）与手动 main-verify（`workflow_dispatch`）仍跑全量 25 例 preview 回归。
 - **`make test-frontend`** 默认不跑 preview；`WITH_PREVIEW=1` 或改动 preview 路径时加入（见 `docs/engineering/ci.md`「preview 位置」）。
 - **契约/代码未改**：`test/architecture/**`、`Makefile`、`scripts/**`、`.github/workflows/**` 本轮不动——现网行为已满足「PR 按影响触发 + 全量保留」。
 
