@@ -163,7 +163,7 @@ CoS:
         track: 同步与存储
         priority: medium
       save: 议题2
-    - room_say: 白板你看过了，Playbook 我也写了一版。按它先建了两个 issue：「断网也能记账」和「同步不重复」，都在项目里，状态是待处理。你说「开工」，我就请一位 Leader 来做。
+    - room_say: 白板你看过了，Playbook 我也写了一版。按它先建了两个 issue：「断网也能记账」和「同步不重复」，都在项目里，状态是草稿。你说「开工」，我就请一位 Leader 来做。
 
   # 第 4 段（F3）：Boss 说「开工」。看机器和模型，建 Leader 小周、启动，派第一个 issue，并告诉 Boss。
   - - node_list: {}
@@ -179,7 +179,7 @@ CoS:
     - issue_update:
         issueId: $议题1.id
         ownerAgentId: $小周.agent.id
-        status: open
+        status: in_progress
     - room_say:
         roomId: $小周.roomId
         messages:
@@ -206,7 +206,7 @@ CoS:
     - issue_update:
         issueId: $议题2.id
         ownerAgentId: $小周.agent.id
-        status: open
+        status: in_progress
     - room_say:
         roomId: $小周.roomId
         messages:

@@ -56,6 +56,8 @@ const {
   externalUpdatePending,
   dirty,
   boardHighlightIds,
+  boardSaveState,
+  boardSaveError,
 } = session
 const content = computed(() => fileContent.value?.content ?? '')
 const bytes = computed(() => fileContent.value?.bytes ?? 0)
@@ -63,6 +65,15 @@ const kind = computed(() => projectDocKind(path.value))
 const isBoard = computed(() => kind.value === 'board')
 const isMarkdown = computed(() => kind.value === 'markdown')
 const kindLabel = computed(() => (isBoard.value ? '白板' : isMarkdown.value ? 'Markdown' : '文件'))
+const boardSaveLabel = computed(() =>
+  boardSaveState.value === 'saving'
+    ? '保存中…'
+    : boardSaveState.value === 'saved'
+      ? '已保存'
+      : boardSaveState.value === 'error'
+        ? '保存失败'
+        : '',
+)
 
 /** File-URL style breadcrumb segments: 根目录 / folder… / file. */
 const breadcrumbs = computed<Array<{ key: string; label: string }>>(() => {
@@ -181,6 +192,26 @@ function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
             <span class="docs-breadcrumb-size" data-testid="docs-size">{{ formatBytes(bytes) }}</span>
           </template>
         </nav>
+        <span
+          v-if="isBoard && boardSaveState !== 'idle'"
+          class="docs-save-state"
+          :class="`docs-save-state--${boardSaveState}`"
+          :title="boardSaveState === 'error' ? boardSaveError : undefined"
+          :data-save-state="boardSaveState"
+          data-testid="docs-save-state"
+          role="status"
+          aria-live="polite"
+        >
+          <Icon
+            v-if="boardSaveState === 'saving'"
+            name="spinner"
+            :size="12"
+            class="docs-save-spinner"
+          />
+          <Icon v-else-if="boardSaveState === 'saved'" name="check" :size="12" />
+          <Icon v-else name="warning" :size="12" />
+          <span>{{ boardSaveLabel }}</span>
+        </span>
       </div>
       <div class="docs-panel-actions">
         <Button
@@ -341,6 +372,10 @@ function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
   margin-bottom: var(--space-4);
 }
 .docs-panel-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
   min-width: 0;
 }
 .docs-kicker {
@@ -380,6 +415,35 @@ function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
   align-items: center;
   gap: var(--space-2);
   flex: 0 0 auto;
+}
+/* Board auto-save feedback (feedback 218): saving → saved (or failed). */
+.docs-save-state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: 11px;
+  line-height: 1.2;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.docs-save-state--saved {
+  color: var(--copper-ink);
+}
+.docs-save-state--error {
+  color: var(--red);
+}
+.docs-save-spinner {
+  animation: docs-save-spin 0.8s linear infinite;
+}
+@keyframes docs-save-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .docs-save-spinner {
+    animation: none;
+  }
 }
 /* 188: circular ghost copy button (hover shows the fill). */
 .docs-copy-button {

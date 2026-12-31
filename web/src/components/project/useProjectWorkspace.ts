@@ -692,7 +692,7 @@ export function useProjectWorkspace(props: PageProps, options: WorkspaceOptions 
     if (!issue || issueActionBusy.value) return
     const result = await ui.confirm({
       title: '重开 issue？',
-      body: '重开会开启新一轮验收（验收轮次 +1），issue 回到进行中；任务与知识库保留。',
+      body: '重开会开启新一轮验收（验收轮次 +1），issue 回到定稿待做（ready）；任务与知识库保留。',
       confirmLabel: '重开 issue',
       confirmTestId: 'issue-reopen-confirm',
       cancelTestId: 'issue-reopen-dismiss',

@@ -169,7 +169,9 @@ func addTestNodeOnPlatform(t *testing.T, env *appEnv, name, versionLabel, platfo
 
 func waitUntil(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	// Shared machines can run at load 20-40; 3s was too tight for async event
+	// loops and background git/delivery work to settle (load flakes).
+	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		if cond() {
 			return

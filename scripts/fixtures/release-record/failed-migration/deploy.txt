@@ -1,0 +1,10 @@
+deploying v0.2.0-alpha.4 (sha256=1187cf885bc659f67a5f151b798cb2c6487f368f7524d9faa1d84de6ba0f3cfd) to root@43.153.79.19:/opt/agent-groups/releases/20261229T101500Z-v0.2.0-alpha.4
+pre-deploy schema user_version=100
+backup: archive=/var/backups/agent-groups/data-20261229T101500Z.tgz sha256=34d7b21f1959537580bc9876990679accb9e2cbbb2823d5b80539135495f213e schema_user_version=100
+health check failed for v0.2.0-alpha.4
+DATA MIGRATED: database schema moved from v100 to v101 (or could not be read).
+ACTION REQUIRED - manual recovery (service stopped by deploy.sh):
+  - new release now at current: /opt/agent-groups/releases/20261229T101500Z-v0.2.0-alpha.4 (version v0.2.0-alpha.4)
+  - pre-deploy backup: /var/backups/agent-groups/data-20261229T101500Z.tgz (sha256 34d7b21f1959537580bc9876990679accb9e2cbbb2823d5b80539135495f213e)
+  - database schema: pre-deploy v100, now v101
+Do NOT switch current back to an old binary against this database and do NOT overwrite the DB automatically.

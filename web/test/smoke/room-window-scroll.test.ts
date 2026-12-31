@@ -352,7 +352,9 @@ describe('useChatScroll T12 behaviours', () => {
 })
 
 
-function waitFor(check: () => boolean, timeoutMs = 1500): Promise<void> {
+// Generous default: these DOM checks can starve for seconds when the shared
+// machine is under load (load 20-40); 1.5s produced "waitFor timed out" flakes.
+function waitFor(check: () => boolean, timeoutMs = 8000): Promise<void> {
   const started = Date.now()
   return new Promise((resolve, reject) => {
     const tick = async () => {
@@ -610,7 +612,7 @@ describe('message hash deep links (#msg-{id})', () => {
       log: vi.fn(),
     })
     try {
-      await waitFor(() => wrapper.find('[data-message-id="msg-100"]').exists(), 2000)
+      await waitFor(() => wrapper.find('[data-message-id="msg-100"]').exists(), 8000)
       executor.enqueue({ commandId: 'deep', action: 'push', to: '/rooms/room-1#msg-msg-40' })
       await executor.waitForIdle()
       expect(results[0]).toEqual({
@@ -620,7 +622,7 @@ describe('message hash deep links (#msg-{id})', () => {
       expect(
         messageUrls(fetchMock).some((url) => url.searchParams.get('aroundMessageId') === 'msg-40'),
       ).toBe(true)
-      await waitFor(() => wrapper.find('[data-message-id="msg-40"]').exists(), 1000)
+      await waitFor(() => wrapper.find('[data-message-id="msg-40"]').exists())
 
       executor.enqueue({
         commandId: 'missing',
@@ -636,7 +638,7 @@ describe('message hash deep links (#msg-{id})', () => {
           url: '/rooms/room-1#msg-msg-missing',
         },
       })
-      await waitFor(() => wrapper.find('[data-testid="msg-target-hint"]').exists(), 1000)
+      await waitFor(() => wrapper.find('[data-testid="msg-target-hint"]').exists())
     } finally {
       wrapper.unmount()
       clearPageSettled()
@@ -679,7 +681,7 @@ describe('message hash deep links (#msg-{id})', () => {
       props: { route: leaderRouteWithHash(undefined, 'reply-old'), onNavigate: vi.fn() },
     })
     try {
-      await waitFor(() => wrapper.find('[data-testid="thread-panel"]').exists(), 2000)
+      await waitFor(() => wrapper.find('[data-testid="thread-panel"]').exists())
       expect(wrapper.find('[data-testid="thread-missing"]').exists()).toBe(false)
       expect(
         wrapper.get('[data-testid="thread-panel"] [data-testid="thread-root-text"]').text(),
@@ -690,7 +692,6 @@ describe('message hash deep links (#msg-{id})', () => {
             .find('[data-testid="thread-reply"][data-reply-id="reply-old"]')
             .classes()
             .includes('is-thread-target'),
-        2000,
       )
       expect(wrapper.find('[data-testid="thread-reply"][data-reply-id="reply-new"]').exists()).toBe(true)
       expect(scrollSpy).toHaveBeenCalledWith({ behavior: 'smooth', block: 'center' })

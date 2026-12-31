@@ -11,9 +11,12 @@
 //     {"base","changedFiles":[...],"modules":[...],"fallback":null|"full",
 //      "skipped":bool,"skipReason":"","plan":[{"id","command","reason"}]}
 //
-// Safety net: >6 changed files, >=3 modules, or any unknown path falls back to
-// the full plan (`make check` + `make test-contract`). Docs-only changes
-// (docs/** or root *.md) are skipped with a skipReason and an empty plan.
+// Safety net: >6 changed (non-fixture) files, >=3 modules, or any unknown path
+// falls back to the full plan (`make check` + `make test-contract`). Pure
+// fixture/data files (fixtures/, testdata/, snapshots/ + a data extension) do
+// not count toward the >6 threshold so a single-module fixture batch stays on
+// its small plan; source files (even under testdata/) still count. Docs-only
+// changes (docs/** or root *.md) are skipped with a skipReason and an empty plan.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -27,6 +30,7 @@ export const MODULE_ORDER = [
   'node',
   'runtime-adapters',
   'knowledge',
+  'agent-guidance',
   'app',
   'sqlite-domain',
   'scripts-architecture-workflows',
@@ -35,6 +39,13 @@ export const MODULE_ORDER = [
 ];
 export const MAX_CHANGED_FILES = 6;
 export const MAX_MODULES = 3;
+
+// Fixture directories and the extensions that count as pure data. Code
+// (e.g. testdata/fake* adapters or architecture fixture packages) is never a
+// fixture file: changing it still counts toward the >6 threshold.
+const FIXTURE_DIR_RE = /(^|\/)(fixtures|__fixtures__|testdata|snapshots)\//;
+const FIXTURE_DATA_EXT_RE =
+  /\.(json|jsonl|ndjson|txt|csv|tsv|yaml|yml|sql|md|log|out|golden|snap|png|jpg|jpeg|gif|webp|svg)$/i;
 
 const FULL_PLAN = (why) => [
   { id: 'make-check', command: 'make check', reason: `fallback full (${why})` },
@@ -51,6 +62,17 @@ function normalize(file) {
     .trim()
     .replace(/\\/g, '/')
     .replace(/^\.\//, '');
+}
+
+// isFixtureFile reports whether a changed path is pure fixture/data content
+// that should not count toward the >6-file fallback threshold. It only looks
+// at the path (pure function, deterministic): the file must live under a
+// fixtures/testdata/snapshots directory AND have a data extension.
+export function isFixtureFile(rawFile) {
+  const f = normalize(rawFile);
+  if (!f) return false;
+  if (!FIXTURE_DIR_RE.test(f)) return false;
+  return FIXTURE_DATA_EXT_RE.test(f);
 }
 
 // classifyPath maps one repo-relative path to a module name from MODULE_ORDER,
@@ -74,6 +96,13 @@ export function classifyPath(rawFile) {
     /^internal\/domain\/(knowledge|whiteboard)\//.test(f)
   ) {
     return 'knowledge';
+  }
+  if (
+    /^internal\/domain\/agents\/prompts\/[^/]+\.md$/.test(f) ||
+    /^internal\/domain\/agents\/skills\/[^/]+\.md$/.test(f) ||
+    /^internal\/domain\/agents\/personas\//.test(f)
+  ) {
+    return 'agent-guidance';
   }
   if (/^internal\/hub\//.test(f)) return 'hub';
   if (/^internal\/node\//.test(f)) return 'node';
@@ -272,6 +301,28 @@ function planForModule(module, files, context) {
           reason: 'knowledge paths changed: app TestKnowledge',
         },
       ];
+    case 'agent-guidance':
+      // Built-in prompts/skills/personas are go:embed content: the domain
+      // package tests pin the embedded text directly, the app tests cover
+      // guidance, preview, role defaults and instruction refresh.
+      return [
+        {
+          id: 'go-test-agents-domain',
+          command: 'go test ./internal/domain/agents -count=1',
+          reason: 'built-in prompts/skills/personas changed',
+        },
+        {
+          id: 'go-test-agent-guidance-app',
+          command:
+            "go test ./internal/app -run 'TestAgentFacingPromptAndSkillGuidance|TestCommonPromptToolOverviewRegistered|TestPromptPreviewV10|TestRoleDefaultSkillSelections|TestInstructionRefresh|TestListSkillsRepoBuiltinOrder|TestSkillToolWordingUsesManagementNotBoss' -count=1",
+          reason: 'built-in prompts/skills guidance app tests',
+        },
+        {
+          id: 'arch-test',
+          command: 'go test ./test/architecture -count=1',
+          reason: 'architecture contract for changed guidance files',
+        },
+      ];
     case 'app': {
       const prefixes = [...new Set(files.map(appTestPrefix))].sort().join('|');
       return [
@@ -303,7 +354,19 @@ function planForModule(module, files, context) {
           reason: 'scripts/Makefile/architecture/workflow change',
         },
       ];
-      const selftests = files.filter((f) => /^scripts\/test-.+\.(sh|py|mjs)$/.test(f)).sort();
+      const selfTestSet = new Set(files.filter((f) => /^scripts\/test-.+\.(sh|py|mjs)$/.test(f)));
+      // A fixture change under scripts/fixtures/<name>/ exercises the matching
+      // scripts/test-<name>.{sh,py,mjs} helper self-test (when it exists), so
+      // keeping fixture batches on the small plan does not drop that coverage.
+      for (const f of files) {
+        const m = f.match(/^scripts\/fixtures\/([^/]+)\//);
+        if (!m) continue;
+        const match = (context?.scriptSelfTests || []).find((s) =>
+          [`scripts/test-${m[1]}.sh`, `scripts/test-${m[1]}.py`, `scripts/test-${m[1]}.mjs`].includes(s),
+        );
+        if (match) selfTestSet.add(match);
+      }
+      const selftests = [...selfTestSet].sort();
       if (selftests.length > 0) {
         const cmds = selftests.map((f) =>
           f.endsWith('.sh') ? `bash ${f}` : f.endsWith('.py') ? `python3 ${f}` : `node ${f}`,
@@ -400,10 +463,14 @@ export function buildPlan(rawChangedFiles, context = {}) {
   }
   const unknown = classified.filter((c) => c.module === 'unknown').map((c) => c.file);
   const modules = MODULE_ORDER.filter((m) => classified.some((c) => c.module === m));
+  const fixtureFiles = classified.filter((c) => isFixtureFile(c.file)).map((c) => c.file);
+  const countedFiles = changedFiles.length - fixtureFiles.length;
   const reasons = [];
   if (unknown.length > 0) reasons.push(`unknown path(s): ${unknown.join(', ')}`);
-  if (changedFiles.length > MAX_CHANGED_FILES) {
-    reasons.push(`changed files ${changedFiles.length} > ${MAX_CHANGED_FILES}`);
+  if (countedFiles > MAX_CHANGED_FILES) {
+    const excluded =
+      fixtureFiles.length > 0 ? ` (${fixtureFiles.length} fixture/data file(s) not counted)` : '';
+    reasons.push(`non-fixture changed files ${countedFiles} > ${MAX_CHANGED_FILES}${excluded}`);
   }
   if (modules.length >= MAX_MODULES) reasons.push(`modules ${modules.length} >= ${MAX_MODULES}`);
   if (reasons.length > 0) {
@@ -484,6 +551,21 @@ function discoverWebTestFiles() {
   return out.sort();
 }
 
+// discoverScriptSelfTests lists the helper self-tests under scripts/ so a
+// fixture change can pick up its matching scripts/test-<name>.* self-test.
+function discoverScriptSelfTests() {
+  let entries;
+  try {
+    entries = fs.readdirSync('scripts', { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  return entries
+    .filter((e) => e.isFile() && /^test-.+\.(sh|py|mjs)$/.test(e.name))
+    .map((e) => `scripts/${e.name}`)
+    .sort();
+}
+
 function parseArgs(argv) {
   const out = { base: '', json: false };
   for (let i = 0; i < argv.length; i += 1) {
@@ -537,7 +619,13 @@ async function main() {
   try {
     const base = resolveBase(opts.base);
     const changedFiles = gitChangedFiles(base);
-    out = { base, ...buildPlan(changedFiles, { webTestFiles: discoverWebTestFiles() }) };
+    out = {
+      base,
+      ...buildPlan(changedFiles, {
+        webTestFiles: discoverWebTestFiles(),
+        scriptSelfTests: discoverScriptSelfTests(),
+      }),
+    };
   } catch (err) {
     console.error(`changed-checks: ${err.message || err}`);
     process.exit(2);

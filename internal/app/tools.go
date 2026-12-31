@@ -52,15 +52,18 @@ func init() {
 			"limit":{"type":"integer","minimum":1,"maximum":100,"description":"分页大小，默认 10"}
 		},
 		"additionalProperties":false}`, toolRoomRead)
-	registerTool("room_say", "在房间发言；参数严格解码（未知参数返回 BAD_ARG+hint）；roomId 可用 room 别名，reply_to 可用 replyTo 别名。支持一次多条消息与卡片 kind（text|notice）。每条消息的内容用 content 数组：文字是字符串，卡片是带 type 的对象（image|link|request|decision）；不再使用 text 字段。请求/裁决卡片字段平铺在对象里（不要嵌套 request）：请求 {\"type\":\"request\",\"kind\":\"handback\",\"taskId\":\"task_…\",\"body\":\"…\"}、{\"type\":\"request\",\"kind\":\"final_rollup\",\"issueIds\":[\"iss_…\"],\"body\":\"…\",\"url\":\"可选\"}、{\"type\":\"request\",\"kind\":\"proposal\",\"title\":\"…\",\"background\":\"…\",\"desiredResult\":\"…\",\"body\":\"…\"}；裁决 {\"type\":\"decision\",\"request\":\"请求消息 id\",\"approve\":true|false}（拒绝须同一条消息附文字理由）。批准 final_rollup 后对应 issue 置 accepted（issue_update 不能直接设 accepted）；批准 handback 后 task 置 done。角色限制：notice 仅 Leader 在 Leader 房可发；handback 仅 Niuma 可发（团队房）；final_rollup、proposal 仅 Leader 可发（Leader 房）；decision 由请求接收方发。text 消息的 data.ref 可带知识库文档/文件引用卡片（项目白板 .board.jsonl 走 knowledge 引用；服务端校验目标存在与读权限并规范化，只存引用）；发送成功后 Leader 的 site=房间（CoS 固定 CoS Chat，Niuma 固定团队房间）；mentions 传 agentId 列表（文本「@名字」不参与路由，非成员忽略）：Leader 在团队房主对话用 mentions 选择接收的 Niuma（空 = 全体 Niuma）；CoS 的 mentions 仅触发强制召回房间里的 Leader。reply_to 回复消息并进入其 thread（兼容 threadRootId）；顶层参数 interrupt 仅 CoS 在 Leader 房或 Leader 在团队房可用，整批消息打标并强制召回对方。", `{
+	registerTool("room_say", "在房间发言；参数严格解码（未知参数返回 BAD_ARG+hint）；roomId 可用 room 别名，reply_to 可用 replyTo 别名。支持一次多条消息与卡片 kind（text|notice）。每条消息的内容用 content 数组：文字是字符串，卡片是带 type 的对象（image|link|request|decision）；不再使用 text 字段。请求/裁决卡片字段平铺在对象里（不要嵌套 request）：请求 {\"type\":\"request\",\"kind\":\"handback\",\"taskId\":\"task_…\",\"body\":\"…\"}、{\"type\":\"request\",\"kind\":\"final_rollup\",\"issueIds\":[\"iss_…\"],\"body\":\"…\",\"url\":\"可选\"}、{\"type\":\"request\",\"kind\":\"proposal\",\"title\":\"…\",\"background\":\"…\",\"desiredResult\":\"…\",\"body\":\"…\"}；裁决 {\"type\":\"decision\",\"request\":\"请求消息 id\",\"approve\":true|false}（拒绝须同一条消息附文字理由）。批准 final_rollup 后对应 issue 置 accepted（issue_update 不能直接设 accepted）；批准 handback 后 task 置 done。角色限制：notice 仅 Leader 在 Leader 房可发；handback 仅 Niuma 可发（团队房）；final_rollup、proposal 仅 Leader 可发（Leader 房）；decision 由请求接收方发。text 消息的 data.ref 可带知识库文档/文件引用卡片（项目白板 .board.jsonl 走 knowledge 引用；服务端校验目标存在与读权限并规范化，只存引用）；发送成功后 Leader 的 site=房间（CoS 固定 CoS Chat，Niuma 固定团队房间）；mentions 传 agentId 列表（文本「@名字」不参与路由，非成员忽略）：Leader 在团队房主对话用 mentions 选择接收的 Niuma（空 = 全体 Niuma）；CoS 的 mentions 仅触发强制召回房间里的 Leader。reply_to 回复消息并进入其 thread（兼容 threadRootId）；顶层参数 interrupt 仅 CoS 在 Leader 房或 Leader 在团队房可用，整批消息打标并强制召回对方。顶层参数 announce=true 标记整批为公告/广播：公告（含 kind=notice）不走未读门控、不被无关未读阻塞（不返回 NOT_CAUGHT_UP）；reply_to 回复 thread 仍受未读门控。批量广播：顶层 roomIds（房间 id 数组，也接受单个字符串）一次向多房发同一批消息，toLeaders=true 解析为所有 open 的 Leader 直聊房（仅 CoS 可用，可与 roomIds 叠加）；roomIds/toLeaders 与单房 roomId/room 互斥；逐房走同样的成员/角色/未读门控校验，返回 results:[{roomId,ok,messageIds?,error?}]（部分失败可区分、可重试）。", `{
 		"type":"object",
 		"properties":{
 			"roomId":{"type":"string","description":"房间 id；省略时用当前 site 房间"},
 			"room":{"type":"string","description":"roomId 的别名（同 room_read；roomId 优先）"},
+			"roomIds":{"type":"array","items":{"type":"string"},"description":"批量广播：一次向多个房间发同一批消息（roomId 数组，也接受单个字符串）；与 roomId/room 互斥；逐房校验成员/角色/未读门控并返回 results"},
+			"toLeaders":{"type":"boolean","description":"批量广播：解析为所有 open 的 Leader 直聊房（仅 CoS 可用；可与 roomIds 叠加）"},
 			"reply_to":{"type":"string","description":"回复哪条消息 id（根或 thread 内的回复均可，整批生效）；优先于 threadRootId 与 replyTo"},
 			"replyTo":{"type":"string","description":"reply_to 的兼容别名（reply_to 优先）"},
 			"threadRootId":{"type":"string","description":"兼容旧参数名（reply_to 优先，整批生效）"},
 			"interrupt":{"type":"boolean","description":"顶层参数：立刻打断对方（仅 CoS 在 Leader 房、Leader 在团队房可用；整批消息生效）"},
+			"announce":{"type":"boolean","description":"顶层参数：公告/广播标记（整批生效）；公告（含 kind=notice）不走未读门控、不被无关未读阻塞（不返回 NOT_CAUGHT_UP）；reply_to 回复 thread 仍受未读门控"},
 			"mentions":{"type":"array","items":{"type":"string"},"description":"agentId 列表（不是文本 @）：Leader 在团队房主对话用 mentions 选接收的 Niuma（空 = 全体 Niuma；文本「@名字」不路由）；CoS 的 mentions 强制召回房间里的 Leader；非成员忽略"},
 			"messages":{"type":"array","minItems":1,"maxItems":10,"items":{
 				"type":"object",
@@ -566,10 +569,13 @@ type roomSayMessageArgs struct {
 type roomSayArgs struct {
 	Room            string            `json:"room"`
 	RoomID          string            `json:"roomId"`
+	RoomIDs         []string          `json:"roomIds"`
+	ToLeaders       bool              `json:"toLeaders"`
 	ReplyTo         string            `json:"reply_to"`
 	ReplyToCamel    string            `json:"replyTo"`
 	ThreadRootID    string            `json:"threadRootId"`
 	Interrupt       bool              `json:"interrupt"`
+	Announce        bool              `json:"announce"`
 	Mentions        []string          `json:"mentions"`
 	Messages        []json.RawMessage `json:"messages"`
 	ClientRequestID string            `json:"clientRequestId"`
@@ -632,6 +638,40 @@ func parseRoomSayArgs(raw json.RawMessage) (rooms.SayBatch, *shared.Error) {
 		return batch, derr
 	}
 	batch.RoomID = firstNonEmpty(batch.RoomID, room)
+	if rawRoomIDs, ok := top["roomIds"]; ok && strings.TrimSpace(string(rawRoomIDs)) != "null" {
+		if strings.HasPrefix(strings.TrimSpace(string(rawRoomIDs)), `"`) {
+			var one string
+			if err := json.Unmarshal(rawRoomIDs, &one); err != nil {
+				return batch, roomSayBadArg("roomIds must be an array of roomId strings or one roomId string")
+			}
+			if one = strings.TrimSpace(one); one != "" {
+				batch.RoomIDs = []string{one}
+			}
+		} else {
+			if err := json.Unmarshal(rawRoomIDs, &batch.RoomIDs); err != nil {
+				return batch, roomSayBadArg("roomIds must be an array of roomId strings or one roomId string")
+			}
+			cleaned := make([]string, 0, len(batch.RoomIDs))
+			for _, rid := range batch.RoomIDs {
+				if rid = strings.TrimSpace(rid); rid != "" {
+					cleaned = append(cleaned, rid)
+				}
+			}
+			batch.RoomIDs = cleaned
+		}
+		if len(batch.RoomIDs) == 0 {
+			return batch, roomSayBadArg("roomIds must contain at least one room id")
+		}
+	}
+	if rawToLeaders, ok := top["toLeaders"]; ok && strings.TrimSpace(string(rawToLeaders)) != "null" {
+		if err := json.Unmarshal(rawToLeaders, &batch.ToLeaders); err != nil {
+			return batch, roomSayBadArg("toLeaders must be a boolean")
+		}
+	}
+	if batch.RoomID != "" && (len(batch.RoomIDs) > 0 || batch.ToLeaders) {
+		return batch, roomSayBadArg("use either roomId/room (single room) or roomIds/toLeaders (broadcast), not both").
+			WithHint(roomSayShapeHint)
+	}
 	replyTo, derr := roomSayDecodeString(top["reply_to"], "reply_to")
 	if derr != nil {
 		return batch, derr
@@ -652,6 +692,11 @@ func parseRoomSayArgs(raw json.RawMessage) (rooms.SayBatch, *shared.Error) {
 	if rawInterrupt, ok := top["interrupt"]; ok && strings.TrimSpace(string(rawInterrupt)) != "null" {
 		if err := json.Unmarshal(rawInterrupt, &batch.Interrupt); err != nil {
 			return batch, roomSayBadArg("interrupt must be a boolean")
+		}
+	}
+	if rawAnnounce, ok := top["announce"]; ok && strings.TrimSpace(string(rawAnnounce)) != "null" {
+		if err := json.Unmarshal(rawAnnounce, &batch.Announce); err != nil {
+			return batch, roomSayBadArg("announce must be a boolean")
 		}
 	}
 	if rawMentions, ok := top["mentions"]; ok && strings.TrimSpace(string(rawMentions)) != "null" {
@@ -721,10 +766,29 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	if derr != nil {
 		return nil, derr
 	}
+	if batch.ToLeaders || len(batch.RoomIDs) > 0 {
+		out, serr := a.broadcastRoomSay(ctx, agent, batch)
+		if serr != nil {
+			return nil, serr
+		}
+		return out, nil
+	}
 	room, rerr := a.resolveRoom(ctx, agent, batch.RoomID)
 	if rerr != nil {
 		return nil, rerr
 	}
+	out, serr := a.sendRoomSay(ctx, agent, room, batch, false)
+	if serr != nil {
+		return nil, serr
+	}
+	return out, nil
+}
+
+// sendRoomSay validates and posts one room_say batch into one room (the
+// single-room path). broadcast scopes the clientRequestId dedupe keys by room
+// so one broadcast call can target several rooms (#88 T1).
+func (a *App) sendRoomSay(ctx context.Context, agent shared.Agent, room shared.Room, batch rooms.SayBatch, broadcast bool) (map[string]any, *shared.Error) {
+	agentID := agent.ID
 	if merr := a.requireMember(ctx, room.ID, agentID); merr != nil {
 		return nil, merr
 	}
@@ -739,10 +803,14 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	clientIDs := make([]string, 0, len(batch.Messages))
 	if clientRequestID != "" {
 		for i := range batch.Messages {
-			clientIDs = append(clientIDs, scopedClientID(agentID, clientRequestID, i))
+			if broadcast {
+				clientIDs = append(clientIDs, broadcastScopedClientID(agentID, clientRequestID, room.ID, i))
+			} else {
+				clientIDs = append(clientIDs, scopedClientID(agentID, clientRequestID, i))
+			}
 		}
 		if existing, err := a.messagesByClientIDs(ctx, clientIDs); err != nil {
-			return nil, err
+			return nil, roomSayToolError(err)
 		} else if len(existing) == len(clientIDs) {
 			stripClientScope(existing, clientRequestID)
 			return map[string]any{"messages": a.DecorateMessagesForAgent(ctx, agent, existing)}, nil
@@ -808,12 +876,20 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 		}
 		return nil, internal(terr)
 	}
+	gateScopes := sayGateScopes(targets)
+	// The previous attempt with this clientRequestId was rejected by the gate
+	// (its blockers were already returned in details.messages and marked read).
+	// Let the first retry through once so newer unread messages cannot trap the
+	// caller in a NOT_CAUGHT_UP loop (#87 T2).
+	if a.consumeSayGateRetry(agentID, room.ID, clientRequestID, time.Now()) {
+		gateScopes = GateScopes{Threads: map[string]bool{}}
+	}
 	blocking, berr := a.inbox.BlockingUnread(ctx, a.store, Viewer{
 		Agent:    agent,
 		Room:     room,
 		Floor:    resolved,
 		Inflight: a.isInflight(agentID, room.ID),
-	}, sayGateScopes(targets))
+	}, gateScopes)
 	if berr != nil {
 		if e, ok := shared.AsError(berr); ok {
 			return nil, e
@@ -826,7 +902,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 		// gate; the losing decider must get CONFLICT with the actual result
 		// rather than NOT_CAUGHT_UP for the new decision message.
 		if cerr := a.requests.RecheckSayBatchDecisionConflicts(ctx, a.store, actor, decisionPlans); cerr != nil {
-			return nil, cerr
+			return nil, roomSayToolError(cerr)
 		}
 		// The whole batch is rejected (no inserts/site/recall/audit/notice),
 		// but the blocking new messages become read for this sender in their
@@ -834,7 +910,8 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 		if merr := a.markSayBlockersRead(ctx, agentID, room.ID, blocking.MainMaxSeq, blocking.ThreadMaxSeq); merr != nil {
 			return nil, internal(merr)
 		}
-		return nil, a.sayNotCaughtUpError(ctx, agent, blockers)
+		a.rememberSayGateRetry(agentID, room.ID, clientRequestID, time.Now())
+		return nil, a.sayNotCaughtUpError(ctx, agent, blockers, clientRequestID)
 	}
 
 	// Mentions are agentIds; non-members are ordinary text (never pulled into
@@ -1027,7 +1104,135 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	a.PublishSiteChanges(ctx, changes)
 	a.markTurnVisible(agentID, room.ID)
 	a.enqueueSendBatch(ctx, room.ID, agentID, createdMsgs, pendingInvite)
-	return map[string]any{"messages": createdMsgs}, nil
+	out := map[string]any{"messages": createdMsgs}
+	// Feedback #86: advisory-only warnings. Sending always succeeds; each
+	// warning keeps a likely bookkeeping mistake visible to the sender.
+	advisories := make([]string, 0, 2)
+	// A Niuma replying inside a task-anchored thread while their own
+	// in_progress task differs (T1).
+	if warning, werr := a.sayThreadTaskWarning(ctx, a.store, agent, room.ID, targets); werr == nil && warning != "" {
+		advisories = append(advisories, warning)
+	}
+	// One message/batch anchoring two or more tasks in one thread (T3).
+	if warning := a.sayMultiTaskAnchorWarning(ctx, a.store, createdMsgs); warning != "" {
+		advisories = append(advisories, warning)
+	}
+	if len(advisories) > 0 {
+		out["warning"] = strings.Join(advisories, "\n")
+	}
+	return out, nil
+}
+
+// roomSayToolError normalises a non-sentinel error into the structured domain
+// error shape shared by the room_say paths.
+func roomSayToolError(err error) *shared.Error {
+	if e, ok := shared.AsError(err); ok {
+		return e
+	}
+	return internal(err)
+}
+
+// broadcastRoomSay resolves the broadcast targets (roomIds and/or toLeaders)
+// and posts the same batch into each room, returning per-room results so
+// partial failures stay distinguishable and retryable (#88 T1). Each room goes
+// through the same membership, role, validation and unread-gate path as a
+// single-room room_say.
+func (a *App) broadcastRoomSay(ctx context.Context, agent shared.Agent, batch rooms.SayBatch) (any, *shared.Error) {
+	roomIDs, terr := a.resolveBroadcastTargets(ctx, agent, batch)
+	if terr != nil {
+		return nil, terr
+	}
+	results := make([]map[string]any, 0, len(roomIDs))
+	succeeded := 0
+	for _, roomID := range roomIDs {
+		room, found, err := a.store.GetRoom(ctx, roomID)
+		if err != nil {
+			return nil, internal(err)
+		}
+		if !found {
+			results = append(results, map[string]any{
+				"roomId": roomID,
+				"ok":     false,
+				"error":  shared.NotFound("room not found"),
+			})
+			continue
+		}
+		out, serr := a.sendRoomSay(ctx, agent, room, batch, true)
+		if serr != nil {
+			results = append(results, map[string]any{
+				"roomId": roomID,
+				"ok":     false,
+				"error":  serr,
+			})
+			continue
+		}
+		results = append(results, map[string]any{
+			"roomId":     roomID,
+			"ok":         true,
+			"messageIds": roomSayResultMessageIDs(out),
+		})
+		succeeded++
+	}
+	return map[string]any{
+		"ok":        succeeded == len(results),
+		"results":   results,
+		"succeeded": succeeded,
+		"failed":    len(results) - succeeded,
+	}, nil
+}
+
+// resolveBroadcastTargets resolves and dedupes the broadcast room ids: explicit
+// roomIds first (in the caller's order), then every open leader direct room
+// when toLeaders is set (CoS scheduling only).
+func (a *App) resolveBroadcastTargets(ctx context.Context, agent shared.Agent, batch rooms.SayBatch) ([]string, *shared.Error) {
+	out := make([]string, 0, len(batch.RoomIDs))
+	seen := map[string]bool{}
+	add := func(roomID string) {
+		if roomID == "" || seen[roomID] {
+			return
+		}
+		seen[roomID] = true
+		out = append(out, roomID)
+	}
+	for _, roomID := range batch.RoomIDs {
+		add(strings.TrimSpace(roomID))
+	}
+	if batch.ToLeaders {
+		if agent.Role != shared.RoleCoS {
+			return nil, shared.Forbidden("toLeaders is only available to the CoS").
+				WithHint(`toLeaders resolves every open leader room for CoS scheduling; other roles must pass explicit roomIds`)
+		}
+		roomsList, err := a.store.ListRooms(ctx)
+		if err != nil {
+			return nil, internal(err)
+		}
+		leaderRooms := make([]string, 0, len(roomsList))
+		for _, r := range roomsList {
+			if r.Kind == shared.RoomLeader && r.Status == shared.RoomOpen {
+				leaderRooms = append(leaderRooms, r.ID)
+			}
+		}
+		sort.Strings(leaderRooms)
+		for _, roomID := range leaderRooms {
+			add(roomID)
+		}
+	}
+	if len(out) == 0 {
+		return nil, shared.BadArg("no broadcast target rooms resolved").
+			WithHint(`pass roomIds (e.g. ["room_…"]) or toLeaders:true (CoS only)`)
+	}
+	return out, nil
+}
+
+// roomSayResultMessageIDs extracts the created message ids from one room's
+// room_say response.
+func roomSayResultMessageIDs(out map[string]any) []string {
+	msgs, _ := out["messages"].([]shared.Message)
+	ids := make([]string, 0, len(msgs))
+	for _, m := range msgs {
+		ids = append(ids, m.ID)
+	}
+	return ids
 }
 
 // scopedClientID namespaces the idempotency key by actor so two agents (or the
@@ -1038,6 +1243,16 @@ func scopedClientID(actorID, clientRequestID string, i int) string {
 		return ""
 	}
 	return actorID + ":" + clientRequestID + "#" + itoa(i)
+}
+
+// broadcastScopedClientID namespaces a broadcast batch's idempotency key by
+// actor, clientRequestId and target room so one call can hit several rooms
+// without the rooms sharing a dedupe key (D3 §1.5, #88 T1).
+func broadcastScopedClientID(actorID, clientRequestID, roomID string, i int) string {
+	if clientRequestID == "" {
+		return ""
+	}
+	return actorID + ":" + clientRequestID + "#" + roomID + ":" + itoa(i)
 }
 
 // stripClientScope rewrites the internal (actor-scoped) client id back to the

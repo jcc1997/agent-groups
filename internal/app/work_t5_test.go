@@ -367,13 +367,13 @@ func TestWorkT5WorkOverview(t *testing.T) {
 		i.Priority = shared.IssuePriorityHigh
 	})
 	issue2 := f.seedIssue(f.p1, f.leader, "issue two", func(i *shared.Issue) {
-		i.Status = shared.IssueOpen
+		i.Status = shared.IssueInProgress
 		i.WaitingOnIssueID = issue1.ID
 	})
 	taskDone := f.seedTask(issue2.ID, f.niuma, "done task", func(task *shared.Task) { task.Status = shared.TaskDone })
 	_ = taskDone
 	taskWorking := f.seedTask(issue2.ID, f.niuma, "working task", nil)
-	issue3 := f.seedIssue(f.p1, f.leader, "issue three", func(i *shared.Issue) { i.Status = shared.IssueOpen })
+	issue3 := f.seedIssue(f.p1, f.leader, "issue three", func(i *shared.Issue) { i.Status = shared.IssueInProgress })
 	issue4 := f.seedIssue(f.p1, f.leader, "issue four", func(i *shared.Issue) {
 		i.Status = shared.IssueAccepted
 		i.ClosedAt = "2026-01-04T00:00:00Z"
@@ -459,14 +459,14 @@ func TestWorkT5WorkOverview(t *testing.T) {
 		t.Fatalf("issue1 summary = %+v", p1Out.Issues[0])
 	}
 	summary2 := p1Out.Issues[1]
-	if summary2.ID != issue2.ID || summary2.Status != shared.IssueOpen || summary2.OwnerAgentID != f.leader ||
+	if summary2.ID != issue2.ID || summary2.Status != shared.IssueInProgress || summary2.OwnerAgentID != f.leader ||
 		summary2.OwnerName != "Leader" || summary2.WaitingOnIssueID != issue1.ID ||
 		summary2.TaskDone != 1 || summary2.TaskTotal != 2 {
 		t.Fatalf("issue2 summary = %+v", summary2)
 	}
 	workT5CheckPending(t, summary2.PendingRequest, reqFR1ID, f.leaderRoom, f.leader, "Leader", shared.RequestKindFinalRollup, "pending rollup", "")
 	summary3 := p1Out.Issues[2]
-	if summary3.ID != issue3.ID || summary3.Status != shared.IssueOpen {
+	if summary3.ID != issue3.ID || summary3.Status != shared.IssueInProgress {
 		t.Fatalf("issue3 summary = %+v", summary3)
 	}
 	workT5CheckPending(t, summary3.PendingRequest, reqFR1ID, f.leaderRoom, f.leader, "Leader", shared.RequestKindFinalRollup, "pending rollup", "")
@@ -636,7 +636,7 @@ func TestWorkT5BossWritesAndNotifications(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BossReopenIssue: %v", err)
 	}
-	if reopened.Status != shared.IssueOpen {
+	if reopened.Status != shared.IssueReady {
 		t.Fatalf("reopened status = %s", reopened.Status)
 	}
 	reopenAudits := workDecisionAudits(t, f.e, "issue.reopen", issue.ID)
@@ -1387,13 +1387,13 @@ func TestWorkT5BossSmallCases(t *testing.T) {
 			i.Status = shared.IssueAccepted
 			i.ClosedAt = "2026-01-01T00:00:00Z"
 		})
-		open := shared.IssueOpen
+		inProgress := shared.IssueInProgress
 		eventBefore := f.e.app.Bus().LastID()
-		updated, err := f.e.app.BossUpdateIssue(f.ctx, issue.ID, IssuePatchInput{Status: &open})
+		updated, err := f.e.app.BossUpdateIssue(f.ctx, issue.ID, IssuePatchInput{Status: &inProgress})
 		if err != nil {
 			t.Fatalf("PATCH reopen: %v", err)
 		}
-		if updated.Status != shared.IssueOpen {
+		if updated.Status != shared.IssueInProgress {
 			t.Fatalf("PATCH reopen status = %s", updated.Status)
 		}
 		cosNotices := workT5NoticePayloads(t, f.e, f.cosID)

@@ -16,13 +16,13 @@ CoS:
     - no_reply: { reason: 验收请求等 Boss 在同一页批，CoS 不先回复 }
 
   # 第 3 段：Boss 在 issue 页把目标 issue 的优先级调高，CoS 收到通知，
-  # 改同一个 issue 的标题（#1 是状态 open 的第一个 issue）。
+  # 改同一个 issue 的标题（#1 是状态 ready 的第一个 issue）。
   - - wait: 300ms
     - project_list: {}
       save: 项目列表
     - issue_list:
         projectId: $项目列表.projects.0.id
-        status: open
+        status: ready
       save: 议题列表
     - issue_update:
         issueId: $议题列表.issues.0.id

@@ -60,11 +60,17 @@ const (
 	// (playbookInfo + playbook_read instead), so this budget is spent on the
 	// task's own content.
 	taskReadInlineBytes = 8 * 1024
+	// roomSayInlineBytes is the inline budget for room_say. Every accepted
+	// send returns the created message(s) plus optional thread-task advisories
+	// (T1/T3); the 1KB generic cap would spill the advisory past the 512B
+	// preview so the sender would not see it. room_say has no pagination
+	// params.
+	roomSayInlineBytes = 4 * 1024
 )
 
 // toolInlineByteBudget returns the inline byte cap for one tool. Every tool
 // keeps the D3 §2.2 1KB default except the bounded member views, notice_list,
-// task_read and node_list.
+// task_read, room_say and node_list.
 func toolInlineByteBudget(tool string) int {
 	switch tool {
 	case "whoami", "room_members":
@@ -73,6 +79,8 @@ func toolInlineByteBudget(tool string) int {
 		return noticeListInlineBytes
 	case "task_read":
 		return taskReadInlineBytes
+	case "room_say":
+		return roomSayInlineBytes
 	case "node_list":
 		return nodeListInlineBytes
 	default:
