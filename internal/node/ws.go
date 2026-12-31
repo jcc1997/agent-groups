@@ -320,7 +320,8 @@ func (c *Client) readLoop(ctx context.Context, cfg Config, conn *websocket.Conn,
 		case nodewire.TypeNodeUpdate:
 			// Self-update runs off the read loop so heartbeats/agent frames keep
 			// flowing while the artifact downloads. A second update while one is
-			// in flight is rejected with UPDATE_FAILED.
+			// in flight is rejected with UPDATE_FAILED. handleNodeUpdate releases
+			// the slot before it writes the failure ack (#131).
 			if !c.beginNodeUpdate() {
 				payload, _ := json.Marshal(nodewire.Ack{
 					CommandID: frame.ID, ErrorCode: shared.CodeUpdateFailed,
@@ -331,7 +332,6 @@ func (c *Client) readLoop(ctx context.Context, cfg Config, conn *websocket.Conn,
 			}
 			updateFrame := frame
 			go func() {
-				defer c.endNodeUpdate()
 				c.handleNodeUpdate(ctx, cfg, updateFrame, writer)
 			}()
 
