@@ -114,7 +114,7 @@ const itemCount = computed(() => {
   width: 28px;
   height: 28px;
   border: 1px solid var(--hair);
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   background: var(--sheet-2);
 }
 .ui-skeleton__chat .ui-skeleton__dot {
@@ -131,7 +131,7 @@ const itemCount = computed(() => {
 .ui-skeleton__bubble {
   padding: var(--space-2) var(--space-2-5);
   border: 1px solid var(--hair);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--sheet);
 }
 .ui-skeleton__card {
@@ -140,7 +140,7 @@ const itemCount = computed(() => {
   min-height: 92px;
   padding: var(--space-3);
   border: 1px solid var(--hair);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--sheet);
   box-sizing: border-box;
 }

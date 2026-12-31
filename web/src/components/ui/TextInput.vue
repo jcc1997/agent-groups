@@ -29,8 +29,8 @@ function onInput(event: Event): void {
 .ui-input--sm {
   height: 28px;
   padding: 4px var(--space-2);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   font-size: 11.5px;
-  line-height: 1.4;
+  line-height: var(--line-height-snug);
 }
 </style>

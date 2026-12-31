@@ -36,7 +36,7 @@ const props = defineProps<{
   width: 100%;
   padding: var(--space-2-5) var(--space-3);
   border: 1px solid var(--red);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--red-soft);
   color: var(--ink);
 }
@@ -45,16 +45,16 @@ const props = defineProps<{
   width: 16px;
   height: 16px;
   margin-top: 1px;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   background: var(--red);
   color: var(--sheet);
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: var(--font-size-xs);
   display: grid;
   place-items: center;
 }
 .error-banner-copy { flex: 1; min-width: 0; }
-.error-banner-message { font-size: 12px; line-height: 1.55; }
-.error-banner-hint { margin-top: 2px; color: var(--muted); font-size: 10.5px; line-height: 1.5; }
+.error-banner-message { font-size: var(--font-size-md); line-height: 1.55; }
+.error-banner-hint { margin-top: 2px; color: var(--muted); font-size: 10.5px; line-height: var(--line-height-base); }
 .error-banner-retry { flex: 0 0 auto; align-self: center; }
 </style>

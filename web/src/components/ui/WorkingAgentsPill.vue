@@ -107,10 +107,10 @@ function openItem(item: WorkingAgentItem): void {
   border: 1px solid var(--hair);
   background: var(--sheet);
   color: var(--ink);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   padding: var(--space-1-5) var(--space-2-5);
-  font-size: 12px;
-  font-weight: 500;
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-medium);
   text-align: left;
   cursor: pointer;
 }
@@ -121,7 +121,7 @@ function openItem(item: WorkingAgentItem): void {
   flex: 0 0 auto;
   width: 6px;
   height: 6px;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   background: var(--green);
 }
 .working-pill__text {
@@ -133,7 +133,7 @@ function openItem(item: WorkingAgentItem): void {
 .working-pill__badge {
   display: none;
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   color: var(--ink);
 }
 .working-pill--zero .working-pill__button {
@@ -164,13 +164,13 @@ function openItem(item: WorkingAgentItem): void {
   display: grid;
   gap: 2px;
   border: 1px solid var(--hair);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--sheet);
   padding: var(--space-1);
 }
 .working-pill__empty {
   padding: var(--space-1-5) var(--space-2);
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   color: var(--muted);
 }
 .working-pill__item {
@@ -181,9 +181,9 @@ function openItem(item: WorkingAgentItem): void {
   min-width: 0;
   border: 0;
   background: none;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   padding: var(--space-1-5) var(--space-2);
-  font-size: 12px;
+  font-size: var(--font-size-md);
   color: var(--ink-2);
   text-align: left;
   cursor: pointer;
@@ -206,7 +206,7 @@ function openItem(item: WorkingAgentItem): void {
   flex: 0 0 auto;
   margin-left: auto;
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: var(--font-size-2xs);
   color: var(--muted);
 }
 </style>
