@@ -12,12 +12,12 @@ import {
   scrollMainToTop,
   scrollToHash,
 } from './lib/hashScroll'
+import { defaultHomePath } from './lib/dashboardAccess'
 
 export { hashTargetId, scrollToHash } from './lib/hashScroll'
 
 import {
   routeDescriptors,
-  routePath,
   SETUP_ROUTE,
   viewRouteFromLocation,
 } from './lib/routeTable'
@@ -39,7 +39,7 @@ const routes: RouteRecordRaw[] = [
   {
     path: '/',
     // Keep `?token=` and the `#hash` on the first load so auth can pick the token up and strip it.
-    redirect: (to) => ({ path: routePath({ name: 'leaders' }), query: to.query, hash: to.hash }),
+    redirect: (to) => ({ path: defaultHomePath(), query: to.query, hash: to.hash }),
   },
   // Every view route record is derived from the single route descriptor table.
   ...routeDescriptors().map(
