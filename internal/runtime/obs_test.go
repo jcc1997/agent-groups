@@ -242,8 +242,13 @@ func TestDSHDisconnectQueueOverflow(t *testing.T) {
 // §1; the agent dir keeps pid/ready/prompt files only.
 func TestRuntimeLogPaths(t *testing.T) {
 	installFakeCLI(t, fakeCodexBin, "codex")
-	m := newTestManager(t, nil)
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	// Spawn boots the fake codex/dsh CLIs; on a loaded machine (load 20-40)
+	// the ready handshake can take well past the 5s newTestManager default
+	// (READY_TIMEOUT load flake, #95 T95e). The product default is 90s.
+	m := newTestManager(t, func(deps *ManagerDeps) {
+		deps.ReadyTimeout = 30 * time.Second
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
 	if err := m.Spawn(ctx, specFor("codex", "ag-log-codex")); err != nil {

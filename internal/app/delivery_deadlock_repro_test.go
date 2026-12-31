@@ -90,6 +90,17 @@ func TestDeliveryDeadlockAfterTurnTimeoutErrorRepro(t *testing.T) {
 		(len(applied) == 1 && applied[0].ID != rowID) || (len(failed) == 1 && failed[0].ID != rowID) {
 		t.Fatalf("delivery outcome applied=%+v failed=%+v, want the original row %s resolved", applied, failed, rowID)
 	}
+	// An applied row advances the cursor in the same transaction as the
+	// terminal write, but a dead-lettered row (the other legal outcome here)
+	// is finalised first and only then writes the resolved watermark
+	// (failDeliveryRow: FinalizeDeliveryFailureCAS -> failure notice/audit ->
+	// advanceResolvedWatermarkLocked). Under load the row can leave
+	// pending/dispatched before the watermark is visible, so wait for the
+	// caught-up position (cursor or resolved watermark) instead of sampling
+	// once right after the row check.
+	waitUntil(t, "caught-up seq (cursor or resolved watermark) >= 1", func() bool {
+		return env.app.caughtUpSeq(ctx, agentID, roomID) >= 1
+	})
 	if got := env.app.caughtUpSeq(ctx, agentID, roomID); got < 1 {
 		t.Fatalf("caught-up seq = %d, want >= 1 (cursor or resolved watermark)", got)
 	}
