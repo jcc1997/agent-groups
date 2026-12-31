@@ -67,7 +67,10 @@ func TestAgentViewCompactFieldsProjection(t *testing.T) {
 	}
 
 	// agent_get (CoS -> Leader) exposes the same additive fields.
-	got, serr := env.callTool(cosID, "agent_get", map[string]any{"agentId": leaderID})
+	// agent_get's payload can exceed the 1KB inline tool-result cap, which
+	// wraps the response in {truncated,...}; callToolFull loads the complete
+	// JSON back from the tmp file.
+	got, serr := env.callToolFull(cosID, "agent_get", map[string]any{"agentId": leaderID})
 	if serr != nil {
 		t.Fatalf("agent_get: %v", serr)
 	}
@@ -86,7 +89,7 @@ func TestAgentViewCompactFieldsProjection(t *testing.T) {
 		Reason:      "boom aga_secret_token_123 while compacting",
 		UpdatedAt:   "2026-12-30T01:05:00Z",
 	})
-	workers, serr := env.callTool(leaderID, "worker_list", map[string]any{})
+	workers, serr := env.callToolFull(leaderID, "worker_list", map[string]any{})
 	if serr != nil {
 		t.Fatalf("worker_list: %v", serr)
 	}
