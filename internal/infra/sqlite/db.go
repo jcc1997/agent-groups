@@ -136,7 +136,8 @@ const BaseVersion = 100
 // migrations is append-only for versions after BaseVersion: never edit or
 // remove a released entry. v101 is the knowledge-doc-images migration (#60);
 // v102 is the platform-skill override marker (#58); v103 is the task dispatch
-// anchors migration (#85); v104 is the issue related docs migration (#73).
+// anchors migration (#85); v104 is the issue related docs migration (#73);
+// v105 is the watchdogs migration (#70).
 var migrations = []migration{
 	{
 		version: 101,
@@ -175,6 +176,31 @@ ALTER TABLE tasks ADD COLUMN dispatch_room_id TEXT;`,
   PRIMARY KEY (issue_id, path)
 );
 CREATE INDEX idx_issue_related_docs_issue ON issue_related_docs(issue_id, sort_order, added_at);`,
+	},
+	{
+		version: 105,
+		name:    "watchdogs",
+		sql: `CREATE TABLE watchdogs (
+  id                   TEXT PRIMARY KEY,
+  name                 TEXT NOT NULL DEFAULT '',
+  created_by           TEXT NOT NULL DEFAULT '',
+  target_agent_id      TEXT NOT NULL DEFAULT '',
+  trigger_kind         TEXT NOT NULL DEFAULT '',
+  schedule             TEXT NOT NULL DEFAULT '',
+  at_time              TEXT NOT NULL DEFAULT '',
+  after_seconds        INTEGER,
+  message              TEXT NOT NULL DEFAULT '',
+  status               TEXT NOT NULL DEFAULT '',
+  expires_at           TEXT NOT NULL DEFAULT '',
+  next_fire_at         TEXT,
+  last_fired_at        TEXT NOT NULL DEFAULT '',
+  fire_count           INTEGER NOT NULL DEFAULT 0,
+  callback_secret_hash TEXT NOT NULL DEFAULT '',
+  created_at           TEXT NOT NULL,
+  updated_at           TEXT NOT NULL
+);
+CREATE INDEX idx_watchdogs_status_next_fire ON watchdogs(status, next_fire_at);
+CREATE INDEX idx_watchdogs_target ON watchdogs(target_agent_id);`,
 	},
 }
 

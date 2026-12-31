@@ -858,6 +858,61 @@ type Notice struct {
 	DeliveredAt string          `json:"deliveredAt,omitempty"`
 }
 
+// Watchdog trigger kinds (#70, schema v105).
+const (
+	WatchdogTriggerSchedule = "schedule"
+	WatchdogTriggerDeadline = "deadline"
+	WatchdogTriggerCallback = "callback"
+)
+
+// Watchdog lifecycle statuses (#70).
+const (
+	WatchdogActive    = "active"
+	WatchdogPaused    = "paused"
+	WatchdogExpired   = "expired"
+	WatchdogCancelled = "cancelled"
+)
+
+// NoticeKindWatchdogFired is the Notice kind written when a watchdog fires
+// (#70). Payload: watchdogId/name/trigger/message/fireCount/targetId/at plus an
+// optional callback summary.
+const NoticeKindWatchdogFired = "watchdog.fired"
+
+// Watchdog is a scheduled/one-shot/callback reminder (#70, schema v105). A
+// watchdog fires a Notice to TargetAgentID and is then advanced (cron) or
+// retired (one-shot). CallbackSecretHash is store-only and never serialized;
+// CallbackURL is a read-path projection filled by the app layer for callback
+// watchdogs and is never persisted.
+type Watchdog struct {
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	CreatedBy     string `json:"createdBy"`
+	TargetAgentID string `json:"targetAgentId"`
+	// Trigger is schedule | deadline | callback.
+	Trigger string `json:"trigger"`
+	// Schedule is a 5-field UTC cron expression (schedule trigger, cron form).
+	Schedule string `json:"schedule,omitempty"`
+	// At is an RFC3339 one-shot time (schedule one-shot / deadline form).
+	At string `json:"at,omitempty"`
+	// AfterSeconds is the deadline delay from CreatedAt (deadline form).
+	AfterSeconds *int   `json:"afterSeconds,omitempty"`
+	Message      string `json:"message"`
+	// Status is active | paused | expired | cancelled.
+	Status      string `json:"status"`
+	ExpiresAt   string `json:"expiresAt,omitempty"`
+	NextFireAt  string `json:"nextFireAt,omitempty"`
+	LastFiredAt string `json:"lastFiredAt,omitempty"`
+	FireCount   int    `json:"fireCount"`
+	// CallbackSecretHash is only set for callback watchdogs; the plaintext
+	// secret is returned once on create and never stored or serialized.
+	CallbackSecretHash string `json:"-"`
+	// CallbackURL is a read-path projection for callback watchdogs, derived by
+	// the app layer (never persisted).
+	CallbackURL string `json:"callbackUrl,omitempty"`
+	CreatedAt   string `json:"createdAt"`
+	UpdatedAt   string `json:"updatedAt"`
+}
+
 // Delivery statuses (D8 §7.1, schema v8/M6.5). The legacy pre-M6.5 names
 // queued/sent are normalized by the store: queued→pending, sent→dispatched.
 const (
