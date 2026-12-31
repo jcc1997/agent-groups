@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { nextTick } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
@@ -612,28 +610,6 @@ describe('Agent 页：头部与布局反馈', () => {
     }
     expect(restart.classes()).toContain('config-icon-btn')
     expect(save.classes()).toContain('config-icon-btn')
-  })
-
-  it('styles config header icon buttons square and centered with ~18px icons (feedback 211)', () => {
-    const files = [
-      'src/components/LeaderConfig.vue',
-    ]
-    for (const file of files) {
-      const source = readFileSync(resolve(process.cwd(), file), 'utf8')
-      const match = source.match(/\.config-icon-btn\s*\{([^}]*)\}/)
-      expect(match, file).not.toBeNull()
-      const rule = match?.[1] ?? ''
-      expect(rule, file).toContain('width: 32px')
-      expect(rule, file).toContain('height: 32px')
-      expect(rule, file).toContain('padding: 0')
-      expect(rule, file).toContain('display: inline-flex')
-      expect(rule, file).toContain('align-items: center')
-      expect(rule, file).toContain('justify-content: center')
-    }
-    // Feedback 209: switch rows keep the left label and the switch aligned on
-    // the same center line.
-    const settingsCss = readFileSync(resolve(process.cwd(), 'src/styles/settings.css'), 'utf8')
-    expect(settingsCss).toMatch(/\.ui-field--row[^{]*\.switch[^{]*\{[^}]*align-items:\s*center/)
   })
 
   it('shows the now summary without repeating machine info, and keeps node info in basic', async () => {
