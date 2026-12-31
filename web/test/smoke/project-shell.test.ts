@@ -802,7 +802,8 @@ describe('project navigation hierarchy (feedback 067/091)', () => {
       // carries the settings menu on the far right.
       if (item.path === '/projects') {
         expect(header.find('[data-testid="project-menu"]').exists()).toBe(false)
-        expect(header.get('[data-testid="project-locator-actions"]').find('[data-testid="projects-create"]').exists()).toBe(true)
+        expect(wrapper.get('.ui-list-toolbar').find('[data-testid="projects-create"]').exists()).toBe(true)
+        expect(header.find('[data-testid="projects-create"]').exists()).toBe(false)
       } else {
         expect(wrapper.find('[data-testid="projects-create"]').exists()).toBe(false)
         const actions = header.get('[data-testid="project-locator-actions"]')
@@ -858,7 +859,7 @@ describe('project navigation hierarchy (feedback 067/091)', () => {
       'utf8',
     )
     expect(pageSource).toContain("import ProjectPageHeader from './ProjectPageHeader.vue'")
-    expect(pageSource).toMatch(/<Button\s+v-if="isProjectsRoot"[\s\S]*?projects-create/s)
+    expect(pageSource).toMatch(/<ListToolbar title="列表"[\s\S]*?<Button[\s\S]*?projects-create[\s\S]*?<\/ListToolbar>/)
   })
 
 

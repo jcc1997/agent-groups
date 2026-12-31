@@ -151,3 +151,38 @@ describe('project list ↔ issue list shared components', () => {
       .toContain('ui-status-pill--draft')
   })
 })
+
+// #212 follow-up: the create button sits on the 列表 toolbar row, like 新建 issue.
+describe('project list create button placement', () => {
+  it('sits on the toolbar row and survives an empty filter result', async () => {
+    localStorage.clear()
+    const hub = createProjectHub({
+      projects: [project({ id: 'proj-b', name: '只有归档', status: 'archived' })],
+    })
+    const { wrapper } = await mountProjectPage('/projects', hub)
+    await flushPromises()
+    await nextTick()
+
+    // Default filter hides archived projects, so the rail shows its empty state.
+    expect(wrapper.find('[data-testid="project-rail"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="project-rail-empty"]').exists()).toBe(true)
+    const toolbar = wrapper.get('.ui-list-toolbar')
+    const create = toolbar.get('[data-testid="projects-create"]')
+    expect(create.text()).toContain('新建项目')
+    // Only one create button on the page while the list exists.
+    expect(wrapper.findAll('[data-testid="projects-create"]')).toHaveLength(1)
+    expect(wrapper.find('[data-testid="project-locator-head"] [data-testid="projects-create"]').exists()).toBe(false)
+  })
+
+  it('with no projects, the empty state carries the only create button', async () => {
+    localStorage.clear()
+    const hub = createProjectHub({ projects: [] })
+    const { wrapper } = await mountProjectPage('/projects', hub)
+    await flushPromises()
+    await nextTick()
+
+    expect(wrapper.find('.ui-list-toolbar').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="projects-create"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-testid="projects-create-empty"]')).toHaveLength(1)
+  })
+})

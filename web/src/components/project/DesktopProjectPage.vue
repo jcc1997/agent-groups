@@ -377,13 +377,6 @@ function selectKnowledgeFile(path: string): void {
       :archived="!isProjectsRoot && Boolean(project) && isArchivedProject(project)"
       :description="isOverviewRoute && project ? headerDescription : undefined"
     >
-      <Button
-        v-if="isProjectsRoot"
-        size="sm"
-        variant="solid"
-        data-testid="projects-create"
-        :on-click="openCreate"
-      >＋ 新建项目</Button>
       <div v-if="!isProjectsRoot && project" ref="menuWrapRef" class="project-menu-wrap">
         <button
           type="button"
@@ -452,7 +445,14 @@ function selectKnowledgeFile(path: string): void {
       </EmptyState>
 
       <template v-else>
-        <ListToolbar title="列表" :count="projects.length" />
+        <ListToolbar title="列表" :count="projects.length">
+          <Button
+            size="sm"
+            variant="solid"
+            data-testid="projects-create"
+            :on-click="openCreate"
+          >＋ 新建项目</Button>
+        </ListToolbar>
         <div class="project-list-filter">
           <ListFilterBar
             :items="projectFilterItems"
