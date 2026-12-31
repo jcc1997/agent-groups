@@ -62,14 +62,17 @@ function rowIds(wrapper: Awaited<ReturnType<typeof mountProjectPage>>['wrapper']
 }
 
 describe('issueList pure helpers (URL filters, sort, labels)', () => {
-  it('maps legacy statuses onto the four states and filters statuses/archive', () => {
-    expect(issueListStatusLabel('draft')).toBe('待处理')
-    expect(issueListStatusLabel('open')).toBe('进行中')
+  it('maps legacy statuses onto the issue lifecycle and filters statuses/archive', () => {
+    expect(issueListStatusLabel('draft')).toBe('草稿')
+    expect(issueListStatusLabel('discussing')).toBe('需求讨论 / 定稿中')
+    expect(issueListStatusLabel('ready')).toBe('定稿待做')
+    expect(issueListStatusLabel('in_progress')).toBe('进行中')
+    expect(issueListStatusLabel('open')).toBe('需求讨论 / 定稿中')
     expect(issueListStatusLabel('accepting')).toBe('进行中')
     expect(issueListStatusLabel('rejected')).toBe('进行中')
-    expect(issueListStatusLabel('accepted')).toBe('完成')
-    expect(issueListStatusLabel('closed')).toBe('完成')
-    expect(issueListStatusLabel('cancelled')).toBe('取消')
+    expect(issueListStatusLabel('accepted')).toBe('已完成')
+    expect(issueListStatusLabel('closed')).toBe('已完成')
+    expect(issueListStatusLabel('cancelled')).toBe('已取消')
 
     const items = [
       listIssue('draft', 'draft'),
@@ -84,10 +87,11 @@ describe('issueList pure helpers (URL filters, sort, labels)', () => {
     const ids = (status: IssueListFilters['status']) =>
       filterIssuesByFilters(items, filters({ status })).map((item) => item.id)
 
-    // Default 未完成 = draft + open (legacy accepting/rejected count as open), archived excluded.
+    // Default 未完成 = draft/discussing/ready/in_progress; legacy open/accepting/rejected count as live.
     expect(ids('incomplete')).toEqual(['draft', 'open', 'accepting', 'rejected'])
     expect(ids('draft')).toEqual(['draft'])
-    expect(ids('open')).toEqual(['open', 'accepting', 'rejected'])
+    expect(ids('discussing')).toEqual(['open'])
+    expect(ids('in_progress')).toEqual(['accepting', 'rejected'])
     expect(ids('accepted')).toEqual(['closed', 'accepted'])
     expect(ids('cancelled')).toEqual(['cancelled'])
     expect(ids('archived')).toEqual(['archived'])
@@ -179,9 +183,9 @@ describe('issueList pure helpers (URL filters, sort, labels)', () => {
 
     const next = withIssueListFilters(
       { keep: '1', status: 'all', track: 'old', page: ['2'] },
-      filters({ status: 'open', track: '前端', priority: 'high' }),
+      filters({ status: 'in_progress', track: '前端', priority: 'high' }),
     )
-    expect(next).toEqual({ keep: '1', page: ['2'], status: 'open', track: '前端', priority: 'high' })
+    expect(next).toEqual({ keep: '1', page: ['2'], status: 'in_progress', track: '前端', priority: 'high' })
     expect(withIssueListFilters({ keep: '1', status: 'open' }, filters())).toEqual({ keep: '1' })
     expect(
       withoutIssueListFilters({
@@ -299,10 +303,12 @@ describe('IssueFilterBar.vue', () => {
       ).map((option) => [option.value, option.text]),
     ).toEqual([
       ['incomplete', '未完成'],
-      ['draft', '待处理'],
-      ['open', '进行中'],
-      ['accepted', '完成'],
-      ['cancelled', '取消'],
+      ['draft', '草稿'],
+      ['discussing', '需求讨论 / 定稿中'],
+      ['ready', '定稿待做'],
+      ['in_progress', '进行中'],
+      ['accepted', '已完成'],
+      ['cancelled', '已取消'],
       ['archived', '已归档'],
       ['all', '全部'],
     ])
@@ -412,11 +418,11 @@ describe('desktop project issue list URL filters', () => {
     const statusSelect = wrapper.get('[data-testid="issue-filter-status"]')
     expect((statusSelect.element as HTMLSelectElement).value).toBe('incomplete')
 
-    await statusSelect.setValue('open')
+    await statusSelect.setValue('discussing')
     await flushPromises()
     await nextTick()
-    expect(router.currentRoute.value.query).toEqual({ keep: '1', status: 'open' })
-    expect(rowIds(wrapper)).toEqual(['iss-open', 'iss-accepting'])
+    expect(router.currentRoute.value.query).toEqual({ keep: '1', status: 'discussing' })
+    expect(rowIds(wrapper)).toEqual(['iss-open'])
 
     await wrapper.get('[data-testid="issue-filter-status"]').setValue('accepted')
     await flushPromises()
