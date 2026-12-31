@@ -116,22 +116,26 @@ func jobSteps(job *yaml.Node) []*yaml.Node {
 }
 
 type workflowStep struct {
-	uses string
-	name string
-	run  string
-	env  *yaml.Node
-	with *yaml.Node
+	uses            string
+	name            string
+	run             string
+	ifCond          string
+	continueOnError string
+	env             *yaml.Node
+	with            *yaml.Node
 }
 
 func decodeSteps(job *yaml.Node) []workflowStep {
 	var out []workflowStep
 	for _, s := range jobSteps(job) {
 		out = append(out, workflowStep{
-			uses: scalarString(mapGet(s, "uses")),
-			name: scalarString(mapGet(s, "name")),
-			run:  scalarString(mapGet(s, "run")),
-			env:  mapGet(s, "env"),
-			with: mapGet(s, "with"),
+			uses:            scalarString(mapGet(s, "uses")),
+			name:            scalarString(mapGet(s, "name")),
+			run:             scalarString(mapGet(s, "run")),
+			ifCond:          scalarString(mapGet(s, "if")),
+			continueOnError: scalarString(mapGet(s, "continue-on-error")),
+			env:             mapGet(s, "env"),
+			with:            mapGet(s, "with"),
 		})
 	}
 	return out
@@ -318,19 +322,30 @@ func TestCIWorkflowRunsPRAndMainChecks(t *testing.T) {
 	if mapGet(on, "pull_request") == nil {
 		t.Errorf("%s: must trigger on pull_request", rel)
 	}
-	push := mapGet(on, "push")
-	if push == nil {
-		t.Fatalf("%s: must trigger on push", rel)
+	// #104: push-to-main must no longer auto-run the full main-verify. PRs are
+	// gated by pr-gate (with the branch required to be up to date with main)
+	// and releases run the full verify on the tag; workflow_dispatch keeps an
+	// opt-in manual full verify.
+	if mapGet(on, "push") != nil {
+		t.Errorf("%s: on.push must be removed (push-to-main must not auto-run main-verify; #104)", rel)
 	}
-	branches := stringList(mapGet(push, "branches"))
-	foundMain := false
-	for _, b := range branches {
-		if b == "main" {
-			foundMain = true
-		}
+	if mapGet(on, "workflow_dispatch") == nil {
+		t.Errorf("%s: missing workflow_dispatch trigger (manual main-verify stays available)", rel)
 	}
-	if !foundMain {
-		t.Errorf("%s: push.branches = %v, want main (release requires ancestry on main)", rel, branches)
+
+	// Concurrency: PR runs may cancel older runs of the same PR, but a manual
+	// main-verify (workflow_dispatch) must not be cancelled. Scope the group
+	// by event + ref so pull_request and workflow_dispatch never share a group.
+	concurrency := mapGet(doc, "concurrency")
+	if concurrency == nil {
+		t.Fatalf("%s: missing concurrency:", rel)
+	}
+	if group := scalarString(mapGet(concurrency, "group")); !strings.Contains(group, "github.ref") || !strings.Contains(group, "github.event_name") {
+		t.Errorf("%s: concurrency.group = %q, want an event+ref scoped group", rel, group)
+	}
+	cancel := scalarString(mapGet(concurrency, "cancel-in-progress"))
+	if !strings.Contains(cancel, "github.event_name") || !strings.Contains(cancel, "pull_request") {
+		t.Errorf("%s: concurrency.cancel-in-progress = %q, want cancel only for pull_request events (a manual main-verify dispatch must not be cancelled)", rel, cancel)
 	}
 
 	jobs := workflowJobs(t, doc)
@@ -341,7 +356,7 @@ func TestCIWorkflowRunsPRAndMainChecks(t *testing.T) {
 		if cond := scalarString(mapGet(job, "if")); strings.Contains(cond, "pull_request") {
 			prJob = job
 		}
-		if cond := scalarString(mapGet(job, "if")); strings.Contains(cond, "push") {
+		if cond := scalarString(mapGet(job, "if")); strings.Contains(cond, "workflow_dispatch") {
 			mainJob = job
 		}
 		_ = name
@@ -350,20 +365,47 @@ func TestCIWorkflowRunsPRAndMainChecks(t *testing.T) {
 		t.Fatalf("%s: no PR job (if: github.event_name == 'pull_request')", rel)
 	}
 	if mainJob == nil {
-		t.Fatalf("%s: no push/main job (if: github.event_name == 'push')", rel)
+		t.Fatalf("%s: no manual main-verify job (if: github.event_name == 'workflow_dispatch')", rel)
 	}
 
 	prSteps := decodeSteps(prJob)
 	assertSetupHarness(t, rel, "pr", prSteps)
 	prScripts := jobRunScripts(prJob)
-	if !strings.Contains(prScripts, "make check") {
-		t.Errorf("%s PR job: must run `make check`", rel)
+
+	// The PR gate selects checks from changed paths: it computes a plan with
+	// scripts/changed-checks.mjs --json and runs the unified `make gate` entry
+	// instead of unconditionally running the full `make check` +
+	// `make test-contract` ladder (main-verify keeps the full `make verify`).
+	if !strings.Contains(prScripts, "changed-checks.mjs") || !strings.Contains(prScripts, "--json") {
+		t.Errorf("%s PR job: must compute the changed-path check plan with `scripts/changed-checks.mjs --json`", rel)
+	}
+	if !strings.Contains(prScripts, "make gate") {
+		t.Errorf("%s PR job: must run the unified `make gate` entry", rel)
+	}
+	if strings.Contains(prScripts, "make check") {
+		t.Errorf("%s PR job: must not unconditionally run the full `make check` (the changed-path plan runs via `make gate`)", rel)
+	}
+	if strings.Contains(prScripts, "make test-contract") {
+		t.Errorf("%s PR job: must not unconditionally run `make test-contract` (the changed-path plan runs via `make gate`)", rel)
+	}
+	if strings.Contains(prScripts, "make verify") {
+		t.Errorf("%s PR job: must not run the full `make verify` (that is main-verify)", rel)
 	}
 	if !strings.Contains(prScripts, "umask 022") {
 		t.Errorf("%s PR job: must run checks with umask 022", rel)
 	}
-	// `make check` now runs sqlite3-backed helper self-tests (bootstrap-watch
-	// and deploy backup/restore), so the PR job must provision sqlite3 too.
+
+	// make gate diffs the PR against origin/main, so the checkout needs full
+	// history (fetch-depth: 0).
+	prCheckout, ok := findStep(prSteps, func(s workflowStep) bool { return usesAction(s, "actions/checkout") })
+	if !ok {
+		t.Errorf("%s PR job: missing actions/checkout@v4", rel)
+	} else if fd := scalarString(mapGet(prCheckout.with, "fetch-depth")); fd != "0" {
+		t.Errorf("%s PR job: checkout fetch-depth = %q, want 0 (make gate diffs against origin/main)", rel, fd)
+	}
+
+	// The changed-path plan can still select `make check`, whose helper
+	// self-tests need sqlite3; keep the sqlite3 CLI provisioned for every PR.
 	prHasSQLite := false
 	for _, s := range prSteps {
 		if strings.Contains(s.run, "sqlite3") {
@@ -371,13 +413,32 @@ func TestCIWorkflowRunsPRAndMainChecks(t *testing.T) {
 		}
 	}
 	if !prHasSQLite {
-		t.Errorf("%s PR job: must install sqlite3 CLI (make check runs sqlite3-backed helper tests)", rel)
+		t.Errorf("%s PR job: must install sqlite3 CLI (a planned make check runs sqlite3-backed helper tests)", rel)
 	}
-	// Architecture contract: either make test-contract (which runs
-	// `go test ./test/architecture -count=1`) or the go test directly.
-	if !strings.Contains(prScripts, "make test-contract") &&
-		!strings.Contains(prScripts, "go test ./test/architecture") {
-		t.Errorf("%s PR job: must run the architecture contract (`make test-contract` or `go test ./test/architecture -count=1`)", rel)
+
+	// e2e dependencies (npm ci + Playwright Chromium) and the hub binary build
+	// are prepared only when the plan includes an e2e check, keyed off the plan
+	// step output (e2e PR gates need bin/agent-groups, not just browsers).
+	e2eNPM, e2ePlaywright, e2eBuild := false, false, false
+	for _, s := range prSteps {
+		if !strings.Contains(s.ifCond, "steps.plan.outputs.needs_e2e") {
+			continue
+		}
+		if strings.Contains(s.run, "npm ci") {
+			e2eNPM = true
+		}
+		if strings.Contains(s.run, "playwright install") && strings.Contains(s.run, "chromium") {
+			e2ePlaywright = true
+		}
+		if strings.Contains(s.run, "make build") {
+			e2eBuild = true
+		}
+	}
+	if !e2eNPM || !e2ePlaywright {
+		t.Errorf("%s PR job: e2e dependency install (npm ci + Playwright Chromium) must be conditional on the plan (steps.plan.outputs.needs_e2e)", rel)
+	}
+	if !e2eBuild {
+		t.Errorf("%s PR job: hub binary build (make build) must run when the plan includes an e2e check (conditional on steps.plan.outputs.needs_e2e)", rel)
 	}
 
 	mainSteps := decodeSteps(mainJob)
@@ -385,10 +446,10 @@ func TestCIWorkflowRunsPRAndMainChecks(t *testing.T) {
 	assertE2EEnvironment(t, rel, "main", mainSteps)
 	mainScripts := jobRunScripts(mainJob)
 	if !strings.Contains(mainScripts, "make verify") {
-		t.Errorf("%s main push job: must run `make verify`", rel)
+		t.Errorf("%s main-verify job: must run `make verify`", rel)
 	}
 	if !strings.Contains(mainScripts, "umask 022") {
-		t.Errorf("%s main push job: must run verify with umask 022", rel)
+		t.Errorf("%s main-verify job: must run verify with umask 022", rel)
 	}
 }
 
@@ -396,6 +457,34 @@ func TestReleaseWorkflowGatesDeploy(t *testing.T) {
 	const rel = ".github/workflows/release.yml"
 	doc, _ := loadWorkflowYAML(t, rel)
 	assertReadOnlyPermissions(t, rel, doc)
+
+	// Release train (#3): a v* tag push and a manual workflow_dispatch both run
+	// the pipeline automatically, and every release run shares one non-cancelling
+	// deploy lock so at most one production deploy is in flight at a time.
+	onNode := mapGet(doc, "on")
+	if onNode == nil {
+		t.Fatalf("%s: missing on: trigger", rel)
+	}
+	if mapGet(onNode, "workflow_dispatch") == nil {
+		t.Errorf("%s: missing workflow_dispatch trigger (manual dispatch shares the release train)", rel)
+	}
+	pushNode := mapGet(onNode, "push")
+	if pushNode == nil {
+		t.Fatalf("%s: missing on.push (v* tag trigger)", rel)
+	}
+	if tags := stringList(mapGet(pushNode, "tags")); len(tags) == 0 || tags[0] != "v*" {
+		t.Errorf("%s: on.push.tags = %v, want [v*]", rel, tags)
+	}
+	conc := mapGet(doc, "concurrency")
+	if conc == nil {
+		t.Fatalf("%s: missing top-level concurrency (one production deploy at a time)", rel)
+	}
+	if g := scalarString(mapGet(conc, "group")); g != "agent-groups-deploy" {
+		t.Errorf("%s: concurrency.group = %q, want agent-groups-deploy (tag and workflow_dispatch share one deploy lock)", rel, g)
+	}
+	if c := scalarString(mapGet(conc, "cancel-in-progress")); c != "false" {
+		t.Errorf("%s: concurrency.cancel-in-progress = %q, want false (never cancel an in-flight production deploy)", rel, c)
+	}
 
 	jobs := workflowJobs(t, doc)
 	assertJobsHaveTimeout(t, rel, jobs)
@@ -560,5 +649,124 @@ func TestReleaseWorkflowGatesDeploy(t *testing.T) {
 	if !jobContainsSubstring(deploy, "${{ secrets.DEPLOY_SSH_KEY }}") ||
 		!jobContainsSubstring(deploy, "${{ secrets.DEPLOY_KNOWN_HOSTS }}") {
 		t.Errorf("%s deploy job: must configure deploy SSH from repository secrets", rel)
+	}
+
+	// A failed tag is spent: ancestry/verify/build failures must say so on the
+	// run summary so nobody reruns or re-pushes the same tag.
+	for _, name := range []string{"ancestry", "verify", "build"} {
+		steps := decodeSteps(jobs[name])
+		if _, ok := findStep(steps, func(s workflowStep) bool {
+			return s.ifCond == "failure()" &&
+				strings.Contains(s.run, "GITHUB_STEP_SUMMARY") &&
+				strings.Contains(s.run, "不复用")
+		}); !ok {
+			t.Errorf("%s %s job: missing failure() step that marks the failed tag as not reusable on the run summary", rel, name)
+		}
+	}
+	// The deploy job records the release-train outcome even when the deploy
+	// failed: success means the tag auto-deployed, failure means the tag is
+	// spent (do not reuse it) while the release record artifact is still saved.
+	if _, ok := findStep(deploySteps, func(s workflowStep) bool {
+		return s.ifCond == "always()" &&
+			strings.Contains(s.run, "GITHUB_STEP_SUMMARY") &&
+			strings.Contains(s.run, "不复用")
+	}); !ok {
+		t.Errorf("%s deploy job: missing if: always() release-train outcome step (success summary / failed tag not reusable)", rel)
+	}
+}
+
+// TestReleaseWorkflowRetainsReleaseRecord guards the release-record wiring
+// added for issue #3 (T3c):
+//   - the deploy step tees scripts/deploy.sh output to deploy.log with
+//     pipefail so a failed deploy still leaves the log and its exit code;
+//   - an `if: always()` step runs scripts/release-record.sh, appends the
+//     Markdown to $GITHUB_STEP_SUMMARY and uploads a release-record-<version>
+//     artifact;
+//   - version/commit/runUrl are passed via env: (no ${{ }} in run:);
+//   - the verify log is downloaded best-effort (continue-on-error), so a
+//     missing artifact degrades verify evidence to 未知/未验证 without
+//     blocking the deploy.
+func TestReleaseWorkflowRetainsReleaseRecord(t *testing.T) {
+	const rel = ".github/workflows/release.yml"
+	doc, _ := loadWorkflowYAML(t, rel)
+	jobs := workflowJobs(t, doc)
+
+	deploy, ok := jobs["deploy"]
+	if !ok {
+		t.Fatalf("%s: missing deploy job", rel)
+	}
+	steps := decodeSteps(deploy)
+
+	// Deploy step: tee output to deploy.log and keep deploy.sh's exit code.
+	deployStep, ok := findStep(steps, func(s workflowStep) bool {
+		return strings.Contains(s.run, "scripts/deploy.sh")
+	})
+	if !ok {
+		t.Fatalf("%s deploy job: missing step running scripts/deploy.sh", rel)
+	}
+	for _, want := range []string{"pipefail", "tee deploy.log"} {
+		if !strings.Contains(deployStep.run, want) {
+			t.Errorf("%s deploy job: deploy step must contain %q (tee deploy.log with pipefail keeps log + exit code)", rel, want)
+		}
+	}
+
+	// Release record step: always() runs the generator and writes the summary.
+	recordStep, ok := findStep(steps, func(s workflowStep) bool {
+		return strings.Contains(s.run, "scripts/release-record.sh")
+	})
+	if !ok {
+		t.Fatalf("%s deploy job: missing step running scripts/release-record.sh", rel)
+	}
+	if recordStep.ifCond != "always()" {
+		t.Errorf("%s deploy job: release-record step if = %q, want always()", rel, recordStep.ifCond)
+	}
+	for _, want := range []string{
+		"--deploy-log deploy.log",
+		"--build-info dist/build-info.json",
+		"--run-url \"$RUN_URL\"",
+		"--out-dir dist/release-record",
+		"GITHUB_STEP_SUMMARY",
+	} {
+		if !strings.Contains(recordStep.run, want) {
+			t.Errorf("%s deploy job: release-record step script must contain %q", rel, want)
+		}
+	}
+	// Version/commit/runUrl must come through env:, never ${{ }} in run:.
+	for _, key := range []string{"VERSION_LABEL", "TARGET_SHA", "RUN_URL"} {
+		if scalarString(mapGet(recordStep.env, key)) == "" {
+			t.Errorf("%s deploy job: release-record step must pass %s via env:", rel, key)
+		}
+	}
+
+	// Verify log is best-effort: downloaded but must not block the deploy.
+	verifyLogDownload, ok := findStep(steps, func(s workflowStep) bool {
+		return usesAction(s, "actions/download-artifact") &&
+			scalarString(mapGet(s.with, "name")) == "release-verify-log"
+	})
+	if !ok {
+		t.Errorf("%s deploy job: must download release-verify-log for verify.logSha256", rel)
+	} else if verifyLogDownload.continueOnError != "true" {
+		t.Errorf("%s deploy job: release-verify-log download must set continue-on-error: true so a missing log cannot block deploy", rel)
+	}
+	if !strings.Contains(recordStep.run, "--verify-log") {
+		t.Errorf("%s deploy job: release-record step must pass --verify-log when the verify log is available", rel)
+	}
+
+	// Release record artifact must be uploaded even when the deploy failed.
+	uploadStep, ok := findStep(steps, func(s workflowStep) bool {
+		return usesAction(s, "actions/upload-artifact") &&
+			strings.Contains(scalarString(mapGet(s.with, "name")), "release-record")
+	})
+	if !ok {
+		t.Fatalf("%s deploy job: must upload release-record artifact", rel)
+	}
+	if uploadStep.ifCond != "always()" {
+		t.Errorf("%s deploy job: release-record upload if = %q, want always()", rel, uploadStep.ifCond)
+	}
+	if name := scalarString(mapGet(uploadStep.with, "name")); !strings.Contains(name, "release-record-") {
+		t.Errorf("%s deploy job: release-record artifact name = %q, want release-record-<version>", rel, name)
+	}
+	if path := scalarString(mapGet(uploadStep.with, "path")); !strings.Contains(path, "dist/release-record") {
+		t.Errorf("%s deploy job: release-record upload path = %q, want dist/release-record/", rel, path)
 	}
 }

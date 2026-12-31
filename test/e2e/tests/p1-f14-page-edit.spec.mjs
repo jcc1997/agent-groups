@@ -130,7 +130,7 @@ test('P1 F14 Boss edits + approves on pages: status filter, priority + live CoS 
       title: TARGET_TITLE,
       goal: '把错题本页面按钮位置和文案整理清楚。',
       frame: '原始 Frame：按钮在顶部。',
-      status: 'open',
+      status: 'ready',
       ownerAgentId: leader.agentId,
       priority: 'medium',
     });
@@ -138,7 +138,7 @@ test('P1 F14 Boss edits + approves on pages: status filter, priority + live CoS 
       title: ROLLUP_TITLE,
       goal: '整理错题本后端接口和返回结构。',
       frame: '接口清单整理完，返回结构统一。',
-      status: 'open',
+      status: 'ready',
       ownerAgentId: leader.agentId,
       priority: 'medium',
     });
@@ -162,7 +162,7 @@ test('P1 F14 Boss edits + approves on pages: status filter, priority + live CoS 
       title: ACCEPT_TITLE,
       goal: '验收相关的页面检查。',
       frame: '验收项逐条检查并交回。',
-      status: 'open',
+      status: 'ready',
       ownerAgentId: leader.agentId,
       priority: 'medium',
     });
@@ -268,7 +268,7 @@ test('P1 F14 Boss edits + approves on pages: status filter, priority + live CoS 
     await expect(page.getByTestId('project-title')).toHaveText(PROJECT_NAME, { timeout: 15_000 });
     await hideCosChat(page);
 
-    // Default (未完成): draft + open issues show; cancelled and archived do not.
+    // Default (未完成): draft + ready issues show; cancelled and archived do not.
     await expect(page.getByTestId('issue-filter-status')).toHaveValue('incomplete');
     await expect(issueRow(page, TARGET_TITLE)).toBeVisible({ timeout: 15_000 });
     await expect(issueRow(page, ROLLUP_TITLE)).toBeVisible();
@@ -277,9 +277,9 @@ test('P1 F14 Boss edits + approves on pages: status filter, priority + live CoS 
     await expect(issueRow(page, CANCELLED_TITLE)).toHaveCount(0);
     await expect(issueRow(page, ARCHIVED_TITLE)).toHaveCount(0);
 
-    // Filter 进行中: exactly the three open issues.
-    await page.getByTestId('issue-filter-status').selectOption('open');
-    await expect(page).toHaveURL(/[?&]status=open/);
+    // Filter 定稿待做: exactly the three ready issues.
+    await page.getByTestId('issue-filter-status').selectOption('ready');
+    await expect(page).toHaveURL(/[?&]status=ready/);
     await expect(page.getByTestId('issue-row')).toHaveCount(3, { timeout: 10_000 });
     await expect(issueRow(page, TARGET_TITLE)).toBeVisible();
     await expect(issueRow(page, ROLLUP_TITLE)).toBeVisible();
@@ -372,14 +372,36 @@ test('P1 F14 Boss edits + approves on pages: status filter, priority + live CoS 
     // the Vue handler + Boss HTTP decision immediately) racing CoS's MCP
     // room_say decision. The DOM click avoids Playwright's actionability wait
     // so an SSE card update cannot make the two requests sequential.
-    const [, cosRace] = await Promise.all([
-      page.evaluate((reqId) => {
-        const card = document.querySelector(
+    const [bossClicked, cosRace] = await Promise.all([
+      page.evaluate(async (reqId) => {
+        // The card can re-render between the visibility assert and this click;
+        // wait (rAF loop) for an enabled approve button before clicking.
+        const findCard = () => document.querySelector(
           `.room-body [data-testid="request-card"][data-request-message-id="${reqId}"]`,
         );
-        const button = card?.querySelector('[data-testid="request-approve"]');
-        if (!button) throw new Error('approve button not found on the pending request card');
+        const alreadyApproved = () => {
+          const card = findCard();
+          return card?.getAttribute('data-request-status') === 'approved';
+        };
+        const findButton = () => {
+          const card = findCard();
+          const button = card?.querySelector('[data-testid="request-approve"]');
+          return button && !button.disabled ? button : null;
+        };
+        const deadline = performance.now() + 5_000;
+        let button = findButton();
+        while (!button && !alreadyApproved() && performance.now() < deadline) {
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+          button = findButton();
+        }
+        // The concurrent CoS decision can land first and remove the button —
+        // a legal race outcome (the card then already shows approved).
+        if (!button) {
+          if (alreadyApproved()) return false;
+          throw new Error('approve button not found on the pending request card');
+        }
         button.click();
+        return true;
       }, finalReqId),
       mcpToolError(hub, cos.token, 'room_say', {
         roomId: leaderRoomId,
@@ -432,8 +454,14 @@ test('P1 F14 Boss edits + approves on pages: status filter, priority + live CoS 
       expect(reqState.decidedBy?.id).toBe(cos.agentId);
       expect(reqState.decidedBy?.name).toBe('CoS');
       expect(reqState.decidedBy?.isBoss).not.toBe(true);
-      await expect(finalCard.getByTestId('request-notice')).toContainText('CoS 已经通过了', { timeout: 10_000 });
-      await expect(finalCard.getByTestId('request-decided-by')).toContainText('CoS 通过了');
+      if (bossClicked) {
+        // Boss's click raced CoS and lost: the conflict notice explains it.
+        await expect(finalCard.getByTestId('request-notice')).toContainText('CoS 已经通过了', { timeout: 10_000 });
+        await expect(finalCard.getByTestId('request-decided-by')).toContainText('CoS 通过了');
+      } else {
+        // CoS decided before Boss's click landed (button already gone).
+        await expect(finalCard.getByTestId('request-decided-by')).toContainText('CoS 通过了', { timeout: 10_000 });
+      }
     } else {
       // Boss won; CoS's conflict error carries who decided and the result.
       expect(reqState.decidedBy?.id).toBe('boss');
@@ -539,7 +567,7 @@ test('P1 F14 Boss edits + approves on pages: status filter, priority + live CoS 
     await expect(page.getByTestId('project-title')).toHaveText(PROJECT_NAME, { timeout: 15_000 });
     await expect(page.getByTestId('issue-filter-status')).toHaveValue('incomplete');
 
-    // Default view: open + draft only (rollup accepted, cancelled and archived hidden).
+    // Default view: ready + draft only (rollup accepted, cancelled and archived hidden).
     await expect(issueRow(page, NEW_TITLE)).toBeVisible({ timeout: 15_000 });
     await expect(issueRow(page, ACCEPT_TITLE)).toBeVisible();
     await expect(issueRow(page, DRAFT_TITLE)).toBeVisible();
@@ -553,8 +581,8 @@ test('P1 F14 Boss edits + approves on pages: status filter, priority + live CoS 
     await expect(archivedRow).toBeVisible({ timeout: 10_000 });
     await expect(archivedRow.getByTestId('issue-row-archived')).toBeVisible();
 
-    await page.getByTestId('issue-filter-status').selectOption('open');
-    await expect(page).toHaveURL(/[?&]status=open/);
+    await page.getByTestId('issue-filter-status').selectOption('ready');
+    await expect(page).toHaveURL(/[?&]status=ready/);
     await expect(page.getByTestId('issue-row')).toHaveCount(2, { timeout: 10_000 });
     await expect(issueRow(page, NEW_TITLE)).toBeVisible();
     await expect(issueRow(page, ACCEPT_TITLE)).toBeVisible();
@@ -566,12 +594,12 @@ test('P1 F14 Boss edits + approves on pages: status filter, priority + live CoS 
     // Refresh keeps CoS Chat hidden (076); nothing to close here.
     await hideCosChat(page);
     await expect(page.getByTestId('project-title')).toHaveText(PROJECT_NAME, { timeout: 15_000 });
-    expect(new URL(page.url()).searchParams.get('status')).toBe('open');
-    await expect(page.getByTestId('issue-filter-status')).toHaveValue('open');
+    expect(new URL(page.url()).searchParams.get('status')).toBe('ready');
+    await expect(page.getByTestId('issue-filter-status')).toHaveValue('ready');
     await expect(page.getByTestId('issue-row')).toHaveCount(2, { timeout: 10_000 });
     const targetRowAfter = issueRow(page, NEW_TITLE);
     await expect(targetRowAfter).toBeVisible();
-    await expect(targetRowAfter.getByTestId('issue-row-status-label')).toHaveText('进行中');
+    await expect(targetRowAfter.getByTestId('issue-row-status-label')).toHaveText('定稿待做');
     await expect(targetRowAfter.getByTestId('issue-row-priority')).toHaveText('高');
     await expect(issueRow(page, ACCEPT_TITLE)).toBeVisible();
     await expect(issueRow(page, ARCHIVED_TITLE)).toHaveCount(0);

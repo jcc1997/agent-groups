@@ -5,6 +5,7 @@
 package work
 
 import (
+	_ "embed"
 	"strings"
 
 	"agent-groups/internal/domain/shared"
@@ -16,12 +17,16 @@ const (
 	DescriptionMaxLen = 16384
 )
 
-// ValidIssueStatus reports whether status is a valid issue state.
+// ValidIssueStatus reports whether status is a valid issue state. It accepts
+// the #71 lifecycle (draft/discussing/ready/in_progress/accepted/cancelled)
+// plus every legacy stored value (open/accepting/rejected/closed) so old rows
+// and wire payloads keep parsing. Write paths use ValidIssueCreateStatus /
+// ValidIssueUpdateStatus / ValidateIssueStatusTransition instead.
 func ValidIssueStatus(status string) bool {
 	switch status {
-	case shared.IssueDraft, shared.IssueOpen, shared.IssueAccepting,
-		shared.IssueAccepted, shared.IssueRejected, shared.IssueClosed,
-		shared.IssueCancelled:
+	case shared.IssueDraft, shared.IssueDiscussing, shared.IssueReady,
+		shared.IssueInProgress, shared.IssueAccepted, shared.IssueCancelled,
+		shared.IssueOpen, shared.IssueAccepting, shared.IssueRejected, shared.IssueClosed:
 		return true
 	}
 	return false
@@ -82,32 +87,14 @@ func ValidateProjectLocation(repoURL, defaultBranch, nodeID, directory string) *
 	return nil
 }
 
+//go:embed templates/starter.md
+var starterPlaybookTemplate string
+
 // StarterPlaybook is the initial six-section Playbook for every project
-// (PRD 8.7). Track starts unpartitioned: no placeholder Track item is emitted.
+// (PRD 8.7), loaded from the embedded markdown template. Track starts
+// unpartitioned: no placeholder Track item is emitted.
 func StarterPlaybook() string {
-	return `## Track
-还没有分。做过两三个 issue、看得出分几条线之后再分。
-
-## Frame
-- 怎样算完成：每条能答「是」或「否」，写明用什么证明
-- 动哪里，不动哪里
-- 拆成哪些 task，谁先谁后
-
-## Brief
-- 要什么结果，只改哪里，不能动什么
-- 要过哪些检查，交回什么
-- 先问再做：发布、删除、花钱、对外发消息
-
-## Handback
-- 没做到和没验证的写在最前
-- 对着 Brief 逐条写结果，附上打得开的链接
-
-## Rollup
-- 有变化就说：做完了什么、卡在哪、接下来做什么
-- 请验收时，对着 Frame 逐条写结果和证据
-
-## Proposal
-- 背景、几个方案和代价、推荐哪个`
+	return strings.TrimSpace(starterPlaybookTemplate)
 }
 
 // ApplyStarterPlaybook returns project with the starter Playbook when its
@@ -153,15 +140,26 @@ func ValidateIssuePriority(priority string) *shared.Error {
 	return nil
 }
 
-// DisplayIssueStatus maps legacy acceptance-only states onto the four issue
-// states shown by new tools/pages: accepting/rejected -> open, closed ->
-// accepted. Stored values remain unchanged for legacy acceptance code.
+// DisplayIssueStatus maps legacy stored statuses onto the #71 issue lifecycle
+// shown by tools/pages (stored values stay unchanged for legacy code):
+//
+//	accepting / rejected -> in_progress (work is still underway; acceptance
+//	                        pending or rejected means the work resumes)
+//	closed               -> accepted (pre-#71 synonym)
+//	open                 -> discussing (unmigrated planning item; the #71 data
+//	                        migration splits open by data into
+//	                        discussing/ready/in_progress)
+//
+// The lifecycle statuses draft/discussing/ready/in_progress/accepted/cancelled
+// display as themselves. See issue_status.go for the full new/old table.
 func DisplayIssueStatus(status string) string {
 	switch status {
 	case shared.IssueAccepting, shared.IssueRejected:
-		return shared.IssueOpen
+		return shared.IssueInProgress
 	case shared.IssueClosed:
 		return shared.IssueAccepted
+	case shared.IssueOpen:
+		return shared.IssueDiscussing
 	default:
 		return status
 	}
@@ -173,11 +171,18 @@ func IssueArchivable(status string) bool {
 	return status == shared.IssueAccepted || status == shared.IssueClosed || status == shared.IssueCancelled
 }
 
-// ValidIssueUpdateStatus reports whether issue_update/PATCH may set status.
-// accepted is produced only by Final Rollup/acceptance and is rejected with
-// CONFLICT by callers; legacy accepting/rejected/closed are not writable.
+// ValidIssueUpdateStatus reports whether issue_update/PATCH may name status as
+// a target. accepted is produced only by an approved Final Rollup request and
+// is rejected with CONFLICT by callers; legacy accepting/rejected/closed (and
+// the retired open) are not writable targets. The allowed from -> to moves are
+// defined in issue_status.go (AllowedIssueStatusTransition).
 func ValidIssueUpdateStatus(status string) bool {
-	return status == shared.IssueDraft || status == shared.IssueOpen || status == shared.IssueCancelled
+	switch status {
+	case shared.IssueDraft, shared.IssueDiscussing, shared.IssueReady,
+		shared.IssueInProgress, shared.IssueCancelled:
+		return true
+	}
+	return false
 }
 
 // PlaybookTracks parses the Track names from a project's Playbook

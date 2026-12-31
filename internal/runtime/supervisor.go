@@ -1178,7 +1178,19 @@ func (s *agentSupervisor) handleRuntimeEvent(name string, data map[string]any, f
 		}
 		s.mu.Unlock()
 		usage, _ := data["usage"].(map[string]any)
-		s.emit(Event{Type: EventTurnFinished, AgentID: s.spec.AgentID, TurnID: turnID, Status: reason, Usage: usage})
+		finish := Event{Type: EventTurnFinished, AgentID: s.spec.AgentID, TurnID: turnID, Status: reason, Usage: usage}
+		// A timed-out turn end carries the same retryable timeout
+		// classification as the preceding status=stalled event, so downstream
+		// consumers can tell an interrupted turn.finished from a healthy idle
+		// without changing the adapter-reported Status. Keep this additive:
+		// non-timeout finishes leave the classification fields at their zero
+		// values.
+		if timedOut {
+			finish.ErrorCode = "TURN_TIMEOUT"
+			finish.ErrorRetryable = true
+			finish.ErrorRecoverable = true
+		}
+		s.emit(finish)
 	case "status":
 		status := dataString(data, "status")
 		if status == "" {

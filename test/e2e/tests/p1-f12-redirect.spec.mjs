@@ -133,7 +133,7 @@ test('P1 F12 redirect: Boss redirects on the issue page while CoS/Leader are wor
     }, { timeout: 20_000, message: '剧本已建好项目/Leader/issue 且小周写了第一版 Frame' });
     const { project, issue, leader, bossRoomId } = prep;
     const cosId = prep.cos.agent.id;
-    expect(issue.status).toBe('open');
+    expect(issue.status).toBe('in_progress');
     expect(issue.ownerAgentId).toBe(leader.id);
     expect(issue.frame).not.toContain('已按 Boss 新方向修改');
 

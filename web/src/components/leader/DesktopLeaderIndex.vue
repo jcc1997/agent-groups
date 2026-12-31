@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Agent, Room } from '../../api/types'
 import type { Leader } from '../../types'
 import { leaderLastMessage } from '../../lib/leader'
@@ -12,6 +12,15 @@ import {
   type RoomListRow,
 } from '../../lib/roomList'
 import { useWorkingStore } from '../../stores/working'
+import {
+  ROOM_SIDEBAR_WIDTH_MAX,
+  ROOM_SIDEBAR_WIDTH_MIN,
+  clampRoomSidebarWidth,
+  readRoomListCollapsed,
+  readRoomSidebarWidth,
+  writeRoomListCollapsed,
+  writeRoomSidebarWidth,
+} from '../../lib/sidebarPrefs'
 import Avatar from '../ui/Avatar.vue'
 import Button from '../ui/Button.vue'
 import EmptyState from '../ui/EmptyState.vue'
@@ -65,6 +74,95 @@ const workingIds = computed<ReadonlySet<string>>(() => {
   for (const id of Object.keys(working.byAgent ?? {})) ids.add(id)
   return ids
 })
+
+/* --------------------------- room sidebar prefs --------------------------- */
+
+const rootEl = ref<HTMLElement | null>(null)
+const sidebarWidth = ref<number>(readRoomSidebarWidth())
+let resizing = false
+let resizeStartX = 0
+let resizeStartWidth = 0
+
+/** Push the persisted width into the room layout's CSS custom property. */
+function applySidebarWidth(): void {
+  const px = `${sidebarWidth.value}px`
+  rootEl.value?.style.setProperty('--room-sidebar-width', px)
+  const layout = rootEl.value?.closest?.('.leader-layout') as HTMLElement | null | undefined
+  layout?.style.setProperty('--room-sidebar-width', px)
+}
+
+function setSidebarWidth(next: number): void {
+  const clamped = clampRoomSidebarWidth(next)
+  if (clamped !== sidebarWidth.value) {
+    sidebarWidth.value = clamped
+    applySidebarWidth()
+  }
+  writeRoomSidebarWidth(clamped)
+}
+
+function currentRenderedWidth(): number {
+  const aside = rootEl.value?.closest?.('.leader-index') as HTMLElement | null | undefined
+  const rendered = aside?.getBoundingClientRect?.().width ?? 0
+  return rendered > 0 ? Math.round(rendered) : sidebarWidth.value
+}
+
+function stopResizing(): void {
+  if (!resizing) return
+  resizing = false
+  document.body.style.userSelect = ''
+  document.body.style.cursor = ''
+  window.removeEventListener('pointermove', onResizerPointerMove)
+  window.removeEventListener('pointerup', onResizerPointerUp)
+  window.removeEventListener('pointercancel', onResizerPointerUp)
+  writeRoomSidebarWidth(sidebarWidth.value)
+}
+
+function onResizerPointerDown(event: PointerEvent): void {
+  if (typeof event.button === 'number' && event.button !== 0) return
+  event.preventDefault()
+  resizing = true
+  resizeStartX = event.clientX
+  resizeStartWidth = currentRenderedWidth()
+  document.body.style.userSelect = 'none'
+  document.body.style.cursor = 'col-resize'
+  window.addEventListener('pointermove', onResizerPointerMove)
+  window.addEventListener('pointerup', onResizerPointerUp)
+  window.addEventListener('pointercancel', onResizerPointerUp)
+}
+
+function onResizerPointerMove(event: PointerEvent): void {
+  if (!resizing) return
+  setSidebarWidth(resizeStartWidth + (event.clientX - resizeStartX))
+}
+
+function onResizerPointerUp(): void {
+  stopResizing()
+}
+
+function onResizerKeydown(event: KeyboardEvent): void {
+  if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+  event.preventDefault()
+  const delta = event.key === 'ArrowRight' ? 16 : -16
+  setSidebarWidth(sidebarWidth.value + delta)
+}
+
+onMounted(() => {
+  applySidebarWidth()
+  // The parent owns the pane state and defaults to a collapsed rail on a room
+  // route. After a reload, expand it again when the user's last choice was
+  // expanded; wait a tick so the parent's own mount pass cannot undo it.
+  void nextTick(() => {
+    if (readRoomListCollapsed() === false && props.collapsed) props.onSearchExpand?.()
+  })
+})
+
+onBeforeUnmount(() => stopResizing())
+
+// Only changes are stored: first-time visitors keep the route default.
+watch(
+  () => props.collapsed,
+  (collapsed) => writeRoomListCollapsed(collapsed),
+)
 
 /** Legacy direct-mount callers (no rooms prop) synthesize rows from leaders. */
 function legacyRows(): RoomListRow[] {
@@ -225,6 +323,7 @@ function rowAria(row: RoomListRow): string {
 
 <template>
   <div
+    ref="rootEl"
     class="leader-index-inner"
     :class="{ 'is-collapsed': props.collapsed }"
     data-testid="leader-index"
@@ -237,7 +336,7 @@ function rowAria(row: RoomListRow): string {
       <span class="index-head-title">房间</span>
       <span class="index-head-right">
         <button
-          v-if="(props.archivedCount ?? 0) > 0"
+          v-if="!props.collapsed && (props.archivedCount ?? 0) > 0"
           type="button"
           class="archived-toggle"
           :class="{ 'is-on': props.showArchived }"
@@ -382,14 +481,45 @@ function rowAria(row: RoomListRow): string {
         <span class="leader-rail-name" :title="row.name">{{ row.name }}</span>
       </span>
     </div>
+    <button
+      v-if="!props.collapsed"
+      type="button"
+      class="leader-index-resizer"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="调整房间列表宽度"
+      data-testid="room-sidebar-resizer"
+      :aria-valuenow="sidebarWidth"
+      :aria-valuemin="ROOM_SIDEBAR_WIDTH_MIN"
+      :aria-valuemax="ROOM_SIDEBAR_WIDTH_MAX"
+      @pointerdown.stop="onResizerPointerDown"
+      @keydown="onResizerKeydown"
+      @click.stop
+    ></button>
   </div>
 </template>
 
 <style scoped>
 .index-head { display: flex; align-items: center; gap: var(--space-2); }
-.index-head-title { font-family: var(--mono); font-size: 9px; letter-spacing: .08em; color: var(--muted); }
-.index-head-right { margin-left: auto; display: inline-flex; align-items: center; gap: var(--space-2); font-family: var(--mono); font-size: 9px; color: var(--muted); }
-.leader-index-inner { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.index-head-title { font-family: var(--mono); font-size: var(--font-size-2xs); letter-spacing: .08em; color: var(--muted); }
+.index-head-right { margin-left: auto; display: inline-flex; align-items: center; gap: var(--space-2); font-family: var(--mono); font-size: var(--font-size-2xs); color: var(--muted); }
+.leader-index-inner {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  /* Room list scrolls without showing the system scrollbar (issue #37): a
+     classic scrollbar would steal width from the narrow rail and force a
+     horizontal scrollbar over the room names. Do not clamp max-width here
+     (issue #96): app.css pulls the scrollport 12px left with a -12px
+     margin-left + 12px padding-left gutter so the active row's ::before bar
+     stays visible; clamping the margin box to the aside width left the inner
+     12px short on the right and clipped rows and the rail meta. */
+  overflow-x: hidden;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.leader-index-inner::-webkit-scrollbar { display: none; width: 0; height: 0; }
+/* Rail labels must never widen the sidebar; keep them clipped with ellipsis. */
+:global(.leader-layout.is-open .leader-rail-meta) { max-width: 100%; }
 .leader-list-skeleton { padding: var(--space-2) 0; }
 .index-head, .index-search { flex: 0 0 auto; }
 .index-search {
@@ -399,7 +529,7 @@ function rowAria(row: RoomListRow): string {
   margin: var(--space-1-5) 0 var(--space-2);
   padding: 0 var(--space-2);
   border: 1px solid var(--hair);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--sheet-2);
   transition: border-color .15s var(--ease), background .15s var(--ease);
 }
@@ -418,7 +548,7 @@ function rowAria(row: RoomListRow): string {
   height: 30px;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--muted);
   cursor: pointer;
@@ -433,7 +563,7 @@ function rowAria(row: RoomListRow): string {
   background: transparent;
   padding: var(--space-1-5) 0;
   font-size: 11.5px;
-  line-height: 1.4;
+  line-height: var(--line-height-snug);
   color: var(--ink);
   outline: none;
 }
@@ -444,44 +574,89 @@ function rowAria(row: RoomListRow): string {
   border: 0;
   background: none;
   color: var(--muted);
-  font-size: 14px;
+  font-size: var(--font-size-xl);
   line-height: 1;
-  padding: 0 2px;
+  padding: 0 var(--space-0-5);
   cursor: pointer;
 }
 .index-search-clear:hover { color: var(--ink); }
 .archived-toggle {
   border: 1px solid var(--hair);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: none;
   color: var(--muted);
   font-family: var(--mono);
   font-size: 8.5px;
   letter-spacing: .06em;
-  line-height: 1.6;
+  line-height: var(--line-height-relaxed);
   padding: 0 var(--space-1);
   cursor: pointer;
 }
 .archived-toggle:hover { color: var(--ink-2); border-color: var(--muted); }
 .archived-toggle.is-on { color: var(--copper); border-color: currentColor; }
+/* Narrow sidebar: in the collapsed rail the toggle squeezes into a vertical
+   sliver and breaks the header, so drop it instead (issue #62, feedback #235). */
+@media (max-width: 720px) {
+  .archived-toggle { display: none; }
+}
 .room-row { display: flex; align-items: flex-start; gap: var(--space-2-75); cursor: pointer; min-width: 0; }
-.room-row-main { display: grid; gap: 2px; min-width: 0; flex: 1 1 auto; overflow: hidden; align-self: flex-start; }
+.room-row-main { display: grid; gap: var(--space-0-5); min-width: 0; flex: 1 1 auto; overflow: hidden; align-self: flex-start; }
 .room-row-top { display: flex; align-items: center; gap: var(--space-1-5); min-width: 0; }
 .room-name-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; line-height: 18px; }
-.room-row-meta { display: block; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: 9px; line-height: 14px; color: var(--muted); }
+.room-row-meta { display: block; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); font-size: var(--font-size-2xs); line-height: 14px; color: var(--muted); }
 .room-row-latest { display: flex; align-items: baseline; gap: var(--space-1-5); min-width: 0; max-width: 100%; overflow: hidden; }
-.room-row-time { flex: 0 0 auto; font-family: var(--mono); font-size: 9px; line-height: 16px; color: var(--muted); }
-.room-row-latest-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 16px; color: var(--muted); }
+.room-row-time { flex: 0 0 auto; font-family: var(--mono); font-size: var(--font-size-2xs); line-height: 16px; color: var(--muted); }
+.room-row-latest-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-size-sm); line-height: 16px; color: var(--muted); }
 .room-status-dot {
   position: absolute;
   right: -1px;
   bottom: -1px;
   width: 8px;
   height: 8px;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   border: 1.5px solid var(--sheet);
   box-sizing: border-box;
 }
 .room-status-dot.is-working { background: var(--copper); }
 .room-status-dot.is-error { background: var(--red); }
+
+/* Resizable room list (issue #43). The handle sits on the column's right
+   edge and is anchored to `.leader-index` (not the scrolling inner list) so
+   it stays visible while the list scrolls. */
+:global(.leader-index) { position: relative; }
+@media (min-width: 721px) {
+  :global(.leader-layout.is-narrow > aside.leader-index) {
+    width: min(var(--room-sidebar-width, 420px), 42%);
+    flex-basis: min(var(--room-sidebar-width, 420px), 42%);
+  }
+}
+.leader-index-resizer {
+  position: absolute;
+  z-index: 4;
+  top: 0;
+  bottom: 0;
+  right: -4px;
+  width: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: col-resize;
+  touch-action: none;
+}
+.leader-index-resizer::after {
+  content: "";
+  position: absolute;
+  inset: 0 3px;
+  background: transparent;
+  transition: background .12s var(--ease);
+}
+.leader-index-resizer:hover::after,
+.leader-index-resizer:focus-visible::after { background: var(--copper); }
+/* Hide the handle outside the list-focused desktop state. The whole selector
+   must sit inside :global(...): Vue's scoped compiler mangles `:global(A) B`
+   into `A { ... }` (dropping B), which once hid the entire leader layout. */
+:global(.leader-layout:not(.is-narrow) .leader-index-resizer) { display: none; }
+@media (max-width: 720px) {
+  .leader-index-resizer { display: none; }
+}
 </style>

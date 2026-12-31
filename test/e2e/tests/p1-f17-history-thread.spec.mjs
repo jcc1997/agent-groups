@@ -132,6 +132,43 @@ async function collapseCosChat(page) {
   await hideCosChat(page);
 }
 
+// Clicks the transient "load earlier/later" control without hanging when the
+// message list re-renders or something overlays the button mid-click: retries
+// briefly and then invokes the current DOM node's own click handler.
+async function clickLoadMore(page, testId) {
+  const deadline = Date.now() + 15_000;
+  let lastErr;
+  while (Date.now() < deadline) {
+    const locator = page.getByTestId(testId);
+    if ((await locator.count()) === 0) return false;
+    const btn = locator.first();
+    if (await btn.isDisabled().catch(() => true)) {
+      await page.waitForTimeout(50);
+      continue;
+    }
+    try {
+      await btn.click({ timeout: 2_500 });
+      return true;
+    } catch (err) {
+      lastErr = err;
+      // Re-render/overlay raced the pointer click; click the live DOM node.
+      // Use a bare DOM lookup (no locator auto-wait): the control may already
+      // be gone because the click landed and the page loaded to the start.
+      const clicked = await page.evaluate((id) => {
+        const el = document.querySelector(`[data-testid="${id}"]`);
+        if (!el || el.disabled) return false;
+        el.click();
+        return true;
+      }, testId);
+      if (clicked) return true;
+      await page.waitForTimeout(50);
+    }
+  }
+  // The control vanishing mid-click means there is nothing more to load.
+  if ((await page.getByTestId(testId).count()) === 0) return false;
+  throw new Error(`click ${testId} failed: ${lastErr?.message || lastErr}`);
+}
+
 async function roomScrollMetrics(page) {
   return page.evaluate(() => {
     const body = document.querySelector('.room-body');
@@ -251,14 +288,18 @@ test('P1 F17 history paging, thread rich content, Hub restart deep link and live
     await openApp(page, { hub, path: '/rooms' });
     await page.goto(
       `${hub.baseURL}/rooms/${encodeURIComponent(officeId)}#msg-${encodeURIComponent(msg100.id)}`,
-      { waitUntil: 'domcontentloaded' },
+      { waitUntil: 'commit' },
     );
-    await expect(page.getByTestId('chat-composer').filter({ visible: true }).first()).toBeVisible({ timeout: 25_000 });
-    await collapseCosChat(page);
     const roomBody = page.locator('.room-body');
     const target100 = page.locator(`.room-body [data-message-id="${msg100.id}"]`);
+    // The #msg-<id> deep-link flash class lasts only ~1.4s and can expire
+    // while the shell loads and the CoS chat collapses; start waiting for it
+    // right away instead of after those awaits.
+    const targetFlash = expect(target100).toHaveClass(/is-msg-target/, { timeout: 25_000 });
+    await expect(page.getByTestId('chat-composer').filter({ visible: true }).first()).toBeVisible({ timeout: 25_000 });
+    await collapseCosChat(page);
     await expect(target100).toBeVisible({ timeout: 25_000 });
-    await expect(target100).toHaveClass(/is-msg-target/, { timeout: 15_000 });
+    await targetFlash;
 
     const items = await mainMessages(page);
     await expect(items).toHaveCount(51, { timeout: 15_000 });
@@ -315,10 +356,8 @@ test('P1 F17 history paging, thread rich content, Hub restart deep link and live
 
     // Newer direction: load later pages until the room end.
     for (let guard = 0; guard < 10; guard += 1) {
-      const loadLater = page.getByTestId('load-later');
-      if ((await loadLater.count()) === 0) break;
       const beforeCount = await items.count();
-      await loadLater.click();
+      if (!(await clickLoadMore(page, 'load-later'))) break;
       await expect
         .poll(async () => (await items.count()) > beforeCount || (await page.getByTestId('load-later').count()) === 0, { timeout: 15_000 })
         .toBeTruthy();
@@ -461,14 +500,19 @@ test('P1 F17 history paging, thread rich content, Hub restart deep link and live
       `${hub.baseURL}/rooms/${encodeURIComponent(officeId)}?thread=${encodeURIComponent(targetReply.id)}`,
       { waitUntil: 'domcontentloaded' },
     );
+    // The thread-target highlight is transient (~1.4s) and can appear while
+    // the CoS chat is still being collapsed, so start waiting immediately.
+    const focusedReply = page.locator(
+      `[data-testid="thread-panel"] [data-reply-id="${targetReply.id}"]`,
+    );
+    const threadTargetHighlight = expect(focusedReply).toHaveClass(/is-thread-target/, { timeout: 25_000 });
     await collapseCosChat(page);
     const thread2 = page.getByTestId('thread-panel');
     await expect(thread2).toBeVisible({ timeout: 25_000 });
     await expect(thread2.getByTestId('thread-missing')).toHaveCount(0);
     await expect(thread2.getByTestId('thread-root-text')).toContainText('历史消息 #100');
     await expect(thread2.locator('[data-testid="thread-reply"]')).toHaveCount(4, { timeout: 20_000 });
-    const focusedReply = thread2.locator(`[data-reply-id="${targetReply.id}"]`);
-    await expect(focusedReply).toHaveClass(/is-thread-target/, { timeout: 15_000 });
+    await threadTargetHighlight;
     await expect(focusedReply.getByTestId('thread-reply-text')).toContainText('F17-LEADER-RICH');
     await expect(thread2.locator('[data-testid="thread-reply"]').filter({ hasText: 'F17-BOSS-THREAD' })).toBeVisible();
     await expect(thread2.locator('[data-testid="thread-reply"]').filter({ hasText: 'F17-NIUMA-RICH' })).toBeVisible();
@@ -493,19 +537,15 @@ test('P1 F17 history paging, thread rich content, Hub restart deep link and live
     const items2 = await mainMessages(page);
     await expect.poll(async () => items2.count(), { timeout: 15_000 }).toBeGreaterThan(0);
     for (let guard = 0; guard < 10; guard += 1) {
-      const btn = page.getByTestId('load-earlier');
-      if ((await btn.count()) === 0) break;
       const before = await items2.count();
-      await btn.click();
+      if (!(await clickLoadMore(page, 'load-earlier'))) break;
       await expect
         .poll(async () => (await items2.count()) > before || (await page.getByTestId('load-earlier').count()) === 0, { timeout: 15_000 })
         .toBeTruthy();
     }
     for (let guard = 0; guard < 10; guard += 1) {
-      const btn = page.getByTestId('load-later');
-      if ((await btn.count()) === 0) break;
       const before = await items2.count();
-      await btn.click();
+      if (!(await clickLoadMore(page, 'load-later'))) break;
       await expect
         .poll(async () => (await items2.count()) > before || (await page.getByTestId('load-later').count()) === 0, { timeout: 15_000 })
         .toBeTruthy();

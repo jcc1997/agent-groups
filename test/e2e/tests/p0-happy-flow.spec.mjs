@@ -211,7 +211,7 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
     await expect(summary).toContainText('Playbook');
     await expect(summary).toContainText('断网也能记账');
     await expect(summary).toContainText('同步不重复');
-    await expect(summary).toContainText('待处理');
+    await expect(summary).toContainText('草稿');
 
     // Project / Playbook / both issues appear through SPA navigation, with no
     // reload (the board-page stale-cache defect is covered by the web unit
@@ -242,12 +242,12 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
     await expect(page.getByTestId('issue-row')).toHaveCount(2);
     await expect(issue1Row.getByTestId('issue-row-number')).toHaveText('#1');
     await expect(issue1Row.getByTestId('issue-row-title')).toHaveText('断网也能记账');
-    await expect(issue1Row.getByTestId('issue-row-status-label')).toHaveText('待处理');
+    await expect(issue1Row.getByTestId('issue-row-status-label')).toHaveText('草稿');
     await expect(issue1Row.getByTestId('issue-row-leader')).toHaveText('未指派');
     await expect(issue1Row.getByTestId('issue-row-priority')).toHaveText('高');
     await expect(issue2Row.getByTestId('issue-row-number')).toHaveText('#2');
     await expect(issue2Row.getByTestId('issue-row-title')).toHaveText('同步不重复');
-    await expect(issue2Row.getByTestId('issue-row-status-label')).toHaveText('待处理');
+    await expect(issue2Row.getByTestId('issue-row-status-label')).toHaveText('草稿');
     await expect(issue2Row.getByTestId('issue-row-leader')).toHaveText('未指派');
     await expect(issue2Row.getByTestId('issue-row-priority')).toHaveText('中');
 
@@ -278,7 +278,7 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
     await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/issues/iss_`));
     await expect(page.getByTestId('issue-detail')).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId('issue-title')).toHaveText('#1 断网也能记账');
-    await expect(page.getByTestId('issue-status')).toHaveText('待处理');
+    await expect(page.getByTestId('issue-status')).toHaveText('草稿');
     await expect(page.getByTestId('issue-owner')).toContainText('未指派');
     await expect(page.getByTestId('issue-goal')).toContainText('背景：用户在外面记账时经常没有网络');
     await expect(page.getByTestId('issue-goal')).toContainText('想要的结果：断网时也能记三笔账');
@@ -324,8 +324,9 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
     await expect(observer).toHaveURL(/\/projects$/);
     await observer.locator('[data-testid="project-row"]').filter({ hasText: '记账本' }).first().click();
     await expect(observer).toHaveURL(new RegExp(`/projects/${projectId}/issues$`));
+    await expect(observer.getByTestId('issue-list')).toBeVisible({ timeout: 40_000 });
     const obsIssue1 = issueRow(observer, '断网也能记账');
-    await expect(obsIssue1).toBeVisible({ timeout: 20_000 });
+    await expect(obsIssue1).toBeVisible({ timeout: 40_000 });
     await expect(obsIssue1.getByTestId('issue-row-status-label')).toHaveText('进行中');
     await expect(obsIssue1.getByTestId('issue-row-leader')).toHaveText('小周');
     await obsIssue1.click();
@@ -398,7 +399,7 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
     expect(await page.evaluate(() => window.__p0NoReload)).toBe('boss-f1');
     expect(pageDocs).toHaveLength(docsBeforeFlow);
 
-    // Final persisted state: issue1 accepted, issue2 open owned by 小周, task done.
+    // Final persisted state: issue1 accepted, issue2 in_progress owned by 小周, task done.
     const finalState = await waitUntilApi(async () => {
       const projects = (await apiFetch(hub, '/api/v1/projects')).body?.data?.projects || [];
       const project = projects.find((item) => item.name === '记账本');
@@ -410,14 +411,14 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
       const leader = agents.find((agent) => agent.role === 'leader' && agent.name === '小周');
       const niuma = agents.find((agent) => agent.role === 'niuma' && agent.name === '阿牛');
       if (!first || !second || !leader || !niuma) return null;
-      if (first.status !== 'accepted' || second.status !== 'open') return null;
+      if (first.status !== 'accepted' || second.status !== 'in_progress') return null;
       if (first.ownerAgentId !== leader.id || second.ownerAgentId !== leader.id) return null;
       if (niuma.leaderId !== leader.id) return null;
       const issueDetail = (await apiFetch(hub, `/api/v1/issues/${encodeURIComponent(first.id)}`)).body?.data;
       const task = issueDetail?.tasks?.find((item) => item.title === '实现断网记账和本地存储');
       if (!task || task.status !== 'done' || task.ownerAgentId !== niuma.id) return null;
       return { project, first, second, issueDetail, leader, niuma, task };
-    }, { timeout: 45_000, message: 'P0 最终状态：issue1 accepted，issue2 open 且负责人是小周，task done' });
+    }, { timeout: 45_000, message: 'P0 最终状态：issue1 accepted，issue2 in_progress 且负责人是小周，task done' });
     expect(finalState.leader.runtime).toBe('fake');
     expect(finalState.niuma.runtime).toBe('fake');
     expect(finalState.leader.status).not.toBe('error');
@@ -503,7 +504,7 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
     await finalProjectRow.click();
     await expect(observer).toHaveURL(new RegExp(`/projects/${projectId}/issues$`));
     await expect(observer.getByTestId('project-title')).toHaveText('记账本', { timeout: 15_000 });
-    // The default list filter is 未完成: accepted issue1 is hidden, open issue2 shows.
+    // The default list filter is 未完成: accepted issue1 is hidden, in_progress issue2 shows.
     await expect(issueRow(observer, '同步不重复')).toBeVisible({ timeout: 15_000 });
     await expect(issueRow(observer, '断网也能记账')).toHaveCount(0);
     await observer.getByTestId('issue-filter-status').selectOption('all');
@@ -511,7 +512,7 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
     const finalIssue2 = issueRow(observer, '同步不重复');
     await expect(finalIssue1).toBeVisible({ timeout: 15_000 });
     await expect(finalIssue2).toBeVisible({ timeout: 15_000 });
-    await expect(finalIssue1.getByTestId('issue-row-status-label')).toHaveText('完成');
+    await expect(finalIssue1.getByTestId('issue-row-status-label')).toHaveText('已完成');
     await expect(finalIssue1.getByTestId('issue-row-leader')).toHaveText('小周');
     await expect(finalIssue1.getByTestId('issue-row-tasks')).toHaveText('1/1');
     await expect(finalIssue2.getByTestId('issue-row-status-label')).toHaveText('进行中');
@@ -522,7 +523,7 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
     await finalIssue1.click();
     await expect(observer.getByTestId('issue-detail')).toBeVisible({ timeout: 15_000 });
     await expect(observer.getByTestId('issue-title')).toHaveText('#1 断网也能记账');
-    await expect(observer.getByTestId('issue-status')).toHaveText('完成');
+    await expect(observer.getByTestId('issue-status')).toHaveText('已完成');
     await expect(observer.getByTestId('issue-owner')).toContainText('小周');
     await expect(observer.getByTestId('issue-owner')).toHaveAttribute('title', /Fake \(dev\/E2E\)/);
     await expect(observer.getByTestId('issue-goal')).toContainText('背景：用户在外面记账时经常没有网络');

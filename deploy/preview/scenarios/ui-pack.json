@@ -1,0 +1,14 @@
+{
+  "name": "ui-pack",
+  "description": "统一 UI 预览体验包：seed onboarding、1 个项目、prd.board.jsonl 5 节点（多段 Markdown / Mermaid / Markdown 表格 / Link）与项目知识文件；消息房间 / 请求卡 / 活动行由 fake script p0 演出（不 seed）。",
+  "script": "p0",
+  "covers": [
+    "seed: 设置页与首启 onboarding（CoS fake + onboarding.completed）",
+    "seed: 项目页（项目「ui-pack 体验项目」+ 描述）",
+    "seed: 白板 prd.board.jsonl 5 节点（多段 Markdown、Mermaid、Markdown 表格、Link）",
+    "seed: 知识树 / 文档页（docs/ui-pack-guide.md、docs/notes/knowledge-tree.md）",
+    "fake script (p0): 消息房间 / 请求卡（Handback、Final Rollup）/ 活动行（Boss 对话驱动，或 test/e2e/preplay-p0.mjs 一步到位）",
+    "not covered: Proposal、权限拒绝、离线/重连等 p1 流程（见各自 p1-f*.yaml 场景）"
+  ],
+  "seed": "deploy/preview/scenarios/seed-ui-pack.mjs"
+}

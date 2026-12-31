@@ -71,25 +71,10 @@ function isOpen(node: KnowledgeTreeNode): boolean {
   return searching.value || expanded.value[node.id] !== false
 }
 
-const ROOT_ID = 'dir:'
-const ROOT_NODE: KnowledgeTreeNode = {
-  id: ROOT_ID,
-  kind: 'folder',
-  name: '根目录',
-  path: '',
-  depth: 0,
-  children: [],
-}
-
-/** Every project tree hangs off an explicit expandable 根目录 folder. */
+/** 239: no synthetic 根目录 row; top-level folders/files are the first level. */
 const visibleNodes = computed<KnowledgeTreeNode[]>(() => {
   if (!filteredFiles.value.length) return []
-  const root: KnowledgeTreeNode = {
-    ...ROOT_NODE,
-    meta: `${filteredFiles.value.length} 个文件`,
-  }
-  if (!isOpen(root)) return [root]
-  return [root, ...flattenKnowledgeTree(tree.value, isOpen)]
+  return flattenKnowledgeTree(tree.value, isOpen)
 })
 
 const TREE_INDENT = 10
@@ -97,7 +82,7 @@ const TREE_DEPTH_STEP = 18
 const TREE_ICON_SIZE = 15
 
 function displayDepth(node: KnowledgeTreeNode): number {
-  return node.id === ROOT_ID ? 0 : node.depth + 1
+  return node.depth
 }
 
 function indentForDepth(depth: number): number {
@@ -309,7 +294,6 @@ watch(
           class="knowledge-node"
           :class="{
             folder: node.kind === 'folder',
-            'root-folder': node.id === ROOT_ID,
             nested: displayDepth(node) > 0,
             selected: node.kind === 'file' && node.path === props.selectedPath,
             'board-file': node.kind === 'file' && fileKind(node.path) === 'board',
@@ -322,11 +306,10 @@ watch(
           :aria-level="displayDepth(node) + 1"
           :aria-expanded="node.kind === 'folder' ? isOpen(node) : undefined"
           :aria-selected="node.kind === 'file' ? node.path === props.selectedPath : undefined"
-          :data-testid="node.id === ROOT_ID ? 'knowledge-root' : node.kind === 'folder' ? 'knowledge-folder' : 'knowledge-file-link'"
+          :data-testid="node.kind === 'folder' ? 'knowledge-folder' : 'knowledge-file-link'"
           :data-file-path="node.kind === 'file' ? node.path : undefined"
-          :data-folder-path="node.kind === 'folder' && node.id !== ROOT_ID ? node.path : undefined"
-          :data-root="node.id === ROOT_ID ? 'true' : undefined"
-          :title="node.kind === 'file' ? node.path : node.id === ROOT_ID ? '根目录' : undefined"
+          :data-folder-path="node.kind === 'folder' ? node.path : undefined"
+          :title="node.kind === 'file' ? node.path : undefined"
           @focus="activeId = node.id"
           @click="selectNode(node)"
         >
@@ -364,16 +347,16 @@ watch(
 .knowledge-tree-panel {
   position: relative;
   min-width: 0;
-  padding: 4px;
+  padding: var(--space-1);
   border: 1px solid var(--hair);
-  border-radius: 10px;
+  border-radius: var(--radius-xl);
   background: var(--sheet);
   box-shadow: 0 1px 2px rgba(20, 18, 14, 0.04);
 }
 .knowledge-tree {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: var(--space-0-25);
   min-height: 40px;
   margin-top: 0;
   border-top: 0;
@@ -382,21 +365,21 @@ watch(
   position: relative;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-1-5);
   width: 100%;
   min-height: 32px;
-  padding-top: 4px;
-  padding-bottom: 4px;
+  padding-top: var(--space-1);
+  padding-bottom: var(--space-1);
   padding-right: var(--space-2);
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--ink-2);
   text-align: left;
-  font-size: 12px;
+  font-size: var(--font-size-md);
   line-height: 1.35;
   cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease;
+  transition: background var(--duration-fast) ease, color var(--duration-fast) ease;
 }
 .knowledge-node::after {
   display: none;
@@ -411,13 +394,13 @@ watch(
 }
 .knowledge-node.folder {
   color: var(--ink);
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
 }
 /* 184: selected rows use a rounded tinted fill, never a left highlight bar. */
 .knowledge-node.selected {
   background: color-mix(in srgb, var(--copper) 12%, var(--sheet));
   color: var(--ink);
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
 }
 /* 199: guides start under the parent folder's icon centre and run through
    every row so nested levels stay continuous; folder-open/folder icons carry
@@ -462,7 +445,7 @@ watch(
 }
 .knowledge-skeleton-row {
   height: 26px;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: var(--sheet-2);
   animation: knowledge-pulse 1.3s ease-in-out infinite;
 }
@@ -484,7 +467,7 @@ watch(
   justify-content: center;
   width: 15px;
   height: 15px;
-  font-size: 13px;
+  font-size: var(--font-size-lg);
   line-height: 1;
   color: var(--copper-ink);
   flex: 0 0 auto;
@@ -492,11 +475,11 @@ watch(
 .knowledge-kind {
   flex: 0 0 auto;
   margin-left: auto;
-  padding: 0 4px;
+  padding: 0 var(--space-1);
   border: 1px solid color-mix(in srgb, var(--copper) 35%, var(--hair));
   border-radius: 4px;
-  font-size: 9px;
-  line-height: 1.5;
+  font-size: var(--font-size-2xs);
+  line-height: var(--line-height-base);
   color: var(--copper-ink);
 }
 @media (prefers-reduced-motion: reduce) {

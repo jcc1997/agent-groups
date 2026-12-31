@@ -1,9 +1,92 @@
-/* Single source of truth for design decisions. Values are lifted from the
-   original HTML prototype, not invented here. */
+/* Single source of truth for design tokens.
+
+   Every design decision the web UI consumes is declared here and only here:
+   colours and surfaces (light + dark), typography, spacing, radius, elevation,
+   motion, z-index, state and layout geometry. app.css, message-width.css and
+   the components consume these via var() and never re-declare a token.
+   Breakpoints cannot be CSS custom properties (@media cannot read var()), so
+   they stay documented in docs/ui/tokens.md: 720/721px, 900px, 980px. */
 @layer tokens, base, components, pages, utilities;
 
 @layer tokens {
   :root {
+    color-scheme: light;
+
+    /* colour & surface (light; dark overrides are at the bottom of this layer) */
+    --paper: #f8f6f1; --sheet: #fffdf9; --sheet-2: #f9f6ef; --sheet-3: #f1ece2;
+    --ink: #1b1a17; --ink-2: #45413a; --muted: #6e6a62;
+    --hair: #e1dcd1; --hair-strong: #cbc5b7;
+    --copper: #a04e2c; --copper-ink: #8c3f23; --copper-soft: #f3e4d9;
+    --green: #2c6a4f; --amber: #8a6118; --red: #a03b30; --red-soft: #f5e3e0;
+    /* foreground on copper fills (solid buttons, request approve, board primary) */
+    --on-copper: #fff;
+    /* foreground on --ink covers (access gate hero); flips with --ink */
+    --cover-fg: #f3eee4;
+
+    /* typography */
+    --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Songti SC", "Noto Serif SC", serif;
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "PingFang SC", "Microsoft YaHei", sans-serif;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    --font-size-2xs: 9px;
+    --font-size-xs: 10px;
+    --font-size-sm: 11px;
+    --font-size-md: 12px;
+    --font-size-lg: 13px;
+    --font-size-xl: 14px;
+    --font-size-2xl: 16px;
+    --font-size-3xl: 21px;
+    --font-size-4xl: 28px;
+    --line-height-tight: 1.15;
+    --line-height-snug: 1.4;
+    --line-height-base: 1.5;
+    --line-height-relaxed: 1.6;
+    --line-height-loose: 1.7;
+    --font-weight-regular: 400;
+    --font-weight-medium: 500;
+    --font-weight-semibold: 600;
+
+    /* radius */
+    --radius-xs: 3px;
+    --radius-sm: 5px;
+    --radius-md: 6px;
+    --radius-lg: 8px;
+    --radius-xl: 10px;
+    --radius-2xl: 12px;
+    --radius-pill: 999px;
+    --radius-circle: 50%;
+
+    /* elevation */
+    --shadow-sm: 0 1px 2px rgba(27, 26, 23, .22);
+    --shadow-md: 0 8px 28px -20px rgba(27, 26, 23, .3);
+    --shadow: 0 18px 48px -18px rgba(27,26,23,.22);
+
+    /* motion */
+    --ease: cubic-bezier(.2,.7,.2,1);
+    --duration-fast: 120ms;
+    --duration-base: 140ms;
+    --duration-slow: 180ms;
+    --duration-enter: 260ms;
+    --duration-slower: 320ms;
+
+    /* z-index ladder */
+    --z-base: 1;
+    --z-raised: 2;
+    --z-sticky: 40;
+    --z-dropdown: 50;
+    --z-overlay: 120;
+    --z-modal: 150;
+    --z-drawer: 180;
+    --z-toast: 200;
+    --z-popover: 300;
+    --z-lightbox: 1000;
+
+    /* state */
+    --state-hover-bg: var(--sheet-2);
+    --state-selected-bg: var(--sheet);
+    --focus-outline: 2px solid var(--copper);
+    --focus-ring: 0 0 0 3px rgba(160, 78, 44, .16);
+    --disabled-opacity: .5;
+
     /* spacing scale */
     --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px;
     --space-5: 20px; --space-6: 24px; --space-8: 32px; --space-10: 40px;
@@ -14,11 +97,10 @@
     --space-2-25: 9px; --space-2-5: 10px; --space-2-75: 11px;
     --space-3-25: 13px; --space-3-5: 14px; --space-3-75: 15px;
     --space-4-25: 17px; --space-4-5: 18px; --space-5-5: 22px;
-    --space-6-5: 26px; --space-7: 28px; --space-7-5: 30px; --space-8-5: 34px;
+    --space-7: 28px; --space-7-5: 30px; --space-8-5: 34px;
     --space-9: 36px; --space-11: 44px;
-    --space-11-5: 46px; --space-13: 52px; --space-13-5: 54px;
-    --space-16: 64px; --space-18: 72px; --space-30: 120px;
-
+    --space-11-5: 46px; --space-13-5: 54px;
+    --space-16: 64px; --space-18: 72px;
 
     /* mobile safe area (bottom-anchored dialogs and composers) */
     --safe-bottom: env(safe-area-inset-bottom, 0px);
@@ -55,27 +137,65 @@
     --room-body-pb: 26px;
     --room-name-size: 21px;
     --room-meta-size: 10px;
-    --room-tabs-gap: 24px;
-    --room-tabs-mt: 14px;
-    --room-tab-pad: 8px 0 12px;
     --composer-px: 28px;
     --composer-pt: 12px;
     --composer-pb: 14px;
     --msg-gap: 18px;
     --msg-card-max: 440px;
 
-    /* settings */
+    /* settings (single values; .settings-shell no longer overrides them) */
     --settings-index: 176px;
     --settings-gap: 48px;
     --settings-content: 720px;
-    --settings-head-num: 34px;
-    --settings-head-gap: 12px;
+    --settings-label-col: 88px;
+    --settings-head-num: 18px;
+    --settings-head-gap: 6px;
     --settings-title: 22px;
+    --settings-radius: 10px;
+    --settings-control-radius: 8px;
 
     /* board */
     --board-measure: 760px;
     --board-gutter: 34px;
     --board-block-pt: 7px;
     --board-block-pb: 9px;
+
+    /* list surface + rows: shared by the project rail and the issue list */
+    --list-radius: 10px;
+    --list-surface-bg: var(--sheet);
+    --list-row-min-height: 44px;
+    --list-row-py: var(--space-2-75);
+    --list-row-px: var(--space-2-5);
+    --list-row-gap: var(--space-3);
+    --list-row-hover: var(--sheet-2);
+    --list-pill-radius: 999px;
+    --list-pill-font: var(--mono);
+    --list-pill-size: 9px;
+    --list-pill-py: 1px;
+    --list-pill-px: 6px;
+    --list-badge-radius: 3px;
+    --list-badge-size: 8.5px;
+    --list-badge-px: 5px;
+    --list-title-size: 12.5px;
+    --list-title-weight: 500;
+    --list-meta-size: 9.5px;
+
+    /* conversation measure (was message-width.css :root) */
+    --message-max: 76%;
+    --chat-measure: 760px;
+    --chat-gutter: var(--space-4);
+  }
+
+  /* dark theme (原型的夜间方向；组件全部使用 token) */
+  html[data-theme="dark"] {
+    color-scheme: dark;
+    --paper: #121210; --sheet: #1a1916; --sheet-2: #211f1b; --sheet-3: #28251f;
+    --ink: #efeae0; --ink-2: #cfc8bb; --muted: #a49d90;
+    --hair: #2c2a25; --hair-strong: #403c34;
+    --copper: #d68f63; --copper-ink: #e0a079; --copper-soft: #3a281e;
+    --green: #7fbda0; --amber: #d6ae6f; --red: #e28c82; --red-soft: #3a2220;
+    /* copper stays light in dark mode, so its foreground flips to dark ink */
+    --on-copper: #1a1916;
+    --cover-fg: #1a1916;
   }
 }

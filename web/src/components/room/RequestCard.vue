@@ -83,7 +83,7 @@ watch(
 const activeState = computed<RequestState>(() => localState.value ?? { status: 'pending' })
 const status = computed(() => {
   const value = String(activeState.value.status ?? 'pending').toLowerCase()
-  return ['pending', 'approved', 'rejected', 'withdrawn'].includes(value) ? value : 'pending'
+  return ['pending', 'approved', 'rejected', 'withdrawn', 'superseded'].includes(value) ? value : 'pending'
 })
 const isPending = computed(() => status.value === 'pending')
 const isDecided = computed(() => status.value === 'approved' || status.value === 'rejected')
@@ -377,7 +377,9 @@ function toggleBody(): void {
 }
 
 function onCardClick(): void {
-  if (isDecided.value || status.value === 'withdrawn') detailExpanded.value = !detailExpanded.value
+  if (isDecided.value || status.value === 'withdrawn' || status.value === 'superseded') {
+    detailExpanded.value = !detailExpanded.value
+  }
 }
 </script>
 
@@ -391,6 +393,7 @@ function onCardClick(): void {
         'is-approved': status === 'approved',
         'is-rejected': status === 'rejected',
         'is-withdrawn': status === 'withdrawn',
+        'is-superseded': status === 'superseded',
         'is-expanded': detailExpanded,
         'is-rejecting': rejectMode,
       },
@@ -564,7 +567,7 @@ function onCardClick(): void {
       </div>
     </template>
 
-    <!-- withdrawn: 不用批了, no buttons, expandable body -->
+    <!-- withdrawn / superseded: settled without a decision, no buttons, expandable body -->
     <template v-else>
       <button
         type="button"
@@ -573,7 +576,7 @@ function onCardClick(): void {
         :aria-expanded="detailExpanded ? 'true' : 'false'"
         @click.stop="onCardClick"
       >
-        <span class="request-withdrawn-label" data-testid="request-withdrawn">不用批了</span>
+        <span class="request-withdrawn-label" data-testid="request-withdrawn">{{ status === 'superseded' ? '已关闭' : '不用批了' }}</span>
         <span class="request-kind" data-testid="request-kind">{{ kindLabel }}</span>
         <span class="request-title" data-testid="request-title">{{ titleInfo.text }}</span>
         <span class="request-chevron" aria-hidden="true">{{ detailExpanded ? '⌃' : '⌄' }}</span>
@@ -590,7 +593,7 @@ function onCardClick(): void {
   margin: var(--space-2) 0;
   padding: var(--space-3);
   border: 1px solid var(--hair-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--sheet);
   max-width: 640px;
 }
@@ -606,6 +609,8 @@ function onCardClick(): void {
   margin-bottom: var(--space-1-5);
 }
 .request-kind {
+  flex: 0 0 auto;
+  white-space: nowrap;
   font-family: var(--mono);
   font-size: 9.5px;
   letter-spacing: .08em;
@@ -629,16 +634,16 @@ function onCardClick(): void {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
-  font-weight: 600;
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
   color: var(--ink);
   text-decoration: none;
 }
 .request-title--link:hover { text-decoration: underline; }
-.request-chevron { color: var(--muted); font-size: 12px; margin-left: var(--space-1); }
+.request-chevron { flex: 0 0 auto; color: var(--muted); font-size: var(--font-size-md); margin-left: var(--space-1); }
 .request-divider { height: 1px; background: var(--hair); margin: var(--space-2-5) 0; }
 .request-body-wrap { min-width: 0; }
-.request-body { font-size: 11px; line-height: 1.6; color: var(--ink-2); overflow-wrap: anywhere; }
+.request-body { font-size: var(--font-size-sm); line-height: var(--line-height-relaxed); color: var(--ink-2); overflow-wrap: anywhere; }
 .request-body-toggle {
   display: block;
   margin: var(--space-1-5) 0 0 auto;
@@ -667,12 +672,12 @@ function onCardClick(): void {
   min-height: 64px;
   resize: vertical;
   border: 1px solid var(--hair-strong);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--paper);
   color: var(--ink);
   font: inherit;
-  font-size: 11px;
-  line-height: 1.5;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-base);
   padding: var(--space-2);
   box-sizing: border-box;
 }
@@ -695,7 +700,7 @@ function onCardClick(): void {
   border-radius: 4px;
   background: none;
   color: inherit;
-  font-size: 10px;
+  font-size: var(--font-size-xs);
   padding: 1px var(--space-1-5);
   cursor: pointer;
 }
@@ -709,21 +714,24 @@ function onCardClick(): void {
   align-items: center;
   gap: var(--space-2);
   width: 100%;
+  min-width: 0;
+  overflow: hidden;
   padding: 0;
   border: none;
   background: none;
   color: inherit;
   font: inherit;
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   text-align: left;
   cursor: pointer;
 }
-.request-verdict { font-weight: 700; }
+.request-verdict { flex: 0 0 auto; font-weight: 700; }
 .request-card--approved .request-verdict { color: var(--green); }
 .request-card--rejected .request-verdict { color: var(--red); }
 .request-decided-line .request-title {
   flex: 1 1 auto;
-  font-weight: 500;
+  display: block;
+  font-weight: var(--font-weight-medium);
 }
 .request-decided-meta {
   flex: 0 0 auto;
@@ -732,12 +740,12 @@ function onCardClick(): void {
   white-space: nowrap;
 }
 .request-decided-by { color: var(--ink-2); }
-.request-withdrawn-label { font-weight: 600; color: var(--muted); }
+.request-withdrawn-label { flex: 0 0 auto; white-space: nowrap; font-weight: var(--font-weight-semibold); color: var(--muted); }
 .request-withdrawn-line .request-title { flex: 1 1 auto; color: var(--muted); }
 .request-reason {
   margin: var(--space-2) 0 0;
-  font-size: 11px;
-  line-height: 1.5;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-base);
   color: var(--ink-2);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -759,7 +767,7 @@ function onCardClick(): void {
 }
 :global(.is-request-target),
 :global(.request-flash) {
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   animation: request-target-flash 1.4s var(--ease, ease);
 }
 @keyframes request-target-flash {

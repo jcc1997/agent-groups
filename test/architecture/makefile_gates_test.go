@@ -3,6 +3,7 @@ package architecture
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -11,8 +12,8 @@ import (
 // merge gate from silently losing coverage that reviewers rely on:
 //   - `make check` runs the G2 architecture contract and the repository
 //     helper self-tests (bootstrap-watch, check-job, deploy backup/restore,
-//     dev-watch change detection, dev task scripts, and the ENG-10 trial
-//     harness, with a Node version preflight matching .nvmrc);
+//     release-record, dev-watch change detection, dev task scripts, and the
+//     ENG-10 trial harness, with a Node version preflight matching .nvmrc);
 //   - `fmt-check` inspects every tracked Go file in the repository, not just
 //     cmd/ and internal/;
 //   - `make test-race` covers the control-plane packages carrying delivery,
@@ -101,10 +102,13 @@ func TestMakefileGatesCoverContractsHelpersFormattingAndRace(t *testing.T) {
 		for _, script := range []string{
 			"scripts/test-bootstrap-watch.sh",
 			"scripts/test-check-job.py",
+			"scripts/test-heavy-gate.sh",
 			"scripts/test-dev-watch.sh",
 			"scripts/test-dev-task-scripts.sh",
 			"test/trials/run-tests.sh",
+			"scripts/test-install-node.sh",
 			"scripts/test-deploy-backup.sh",
+			"scripts/test-release-record.sh",
 		} {
 			if !strings.Contains(helpers.recipe, script) {
 				t.Errorf("Makefile test-helpers recipe missing %s:\n%s", script, helpers.recipe)
@@ -142,6 +146,134 @@ func TestMakefileGatesCoverContractsHelpersFormattingAndRace(t *testing.T) {
 			if !strings.Contains(race.recipe, pkg) {
 				t.Errorf("Makefile test-race recipe missing %s (ENG-12 race coverage):\n%s", pkg, race.recipe)
 			}
+		}
+	}
+}
+
+// TestMakefileGatesVerifyParallelOrchestration keeps `make verify` wired to the
+// parallel orchestrator without silently dropping any of the five gate segments
+// (check, test-contract, test-race, test-distributed, e2e) or rebuilding the
+// binary more than once.
+func TestMakefileGatesVerifyParallelOrchestration(t *testing.T) {
+	root := repoRoot(t)
+	targets := parseMakefileTargets(t, root)
+
+	verify, ok := targets["verify"]
+	if !ok {
+		t.Fatalf("Makefile has no %q target", "verify")
+	}
+	if !strings.Contains(verify.recipe, "scripts/verify-parallel.sh") {
+		t.Errorf("Makefile verify recipe = %q, want it to call scripts/verify-parallel.sh", verify.recipe)
+	}
+	for _, forbidden := range []string{
+		"$(MAKE) check",
+		"$(MAKE) test-contract",
+		"$(MAKE) test-race",
+		"$(MAKE) test-distributed",
+		"$(MAKE) e2e",
+	} {
+		if strings.Contains(verify.recipe, forbidden) {
+			t.Errorf("Makefile verify recipe still invokes %q directly; it should go through scripts/verify-parallel.sh", forbidden)
+		}
+	}
+
+	script, err := os.ReadFile(filepath.Join(root, "scripts", "verify-parallel.sh"))
+	if err != nil {
+		t.Fatalf("read scripts/verify-parallel.sh: %v", err)
+	}
+	s := string(script)
+
+	// Stage 1 must still cover every independent check stage.
+	for _, want := range []string{
+		"lint",
+		"test",
+		"test-architecture",
+		"test-helpers",
+		"web-check",
+		"test-web",
+		"test-preview",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("scripts/verify-parallel.sh missing check stage %q", want)
+		}
+	}
+
+	// Conformance and race coverage must not shrink.
+	for _, want := range []string{
+		"TestRuntimeConformance",
+		"-count=3",
+		"-race",
+		"./internal/node",
+		"./internal/runtime/...",
+		"./internal/app",
+		"./internal/hub",
+		"./internal/infra/sqlite",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("scripts/verify-parallel.sh missing %q (verify gate coverage)", want)
+		}
+	}
+
+	// Stage 2 builds once, then runs distributed through its -only target and
+	// E2E through the unified #68 entry (SKIP_BUILD=1 ONLY=e2e), so both reuse
+	// the single build without rebuilding.
+	for _, want := range []string{"make build", "test-distributed-only", "test-frontend", "SKIP_BUILD=1", "ONLY=e2e"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("scripts/verify-parallel.sh missing %q", want)
+		}
+	}
+	// The unified #68 frontend entry and the #67 gate entry must stay on main.
+	if _, ok := targets["test-frontend"]; !ok {
+		t.Errorf("Makefile has no %q target (issue #68 unified frontend entry)", "test-frontend")
+	}
+	if _, ok := targets["gate"]; !ok {
+		t.Errorf("Makefile has no %q target (issue #67 gate entry)", "gate")
+	}
+	for _, re := range []*regexp.Regexp{
+		regexp.MustCompile(`make\s+test-distributed(\s|$)`),
+		regexp.MustCompile(`make\s+e2e(\s|$)`),
+	} {
+		if re.MatchString(s) {
+			t.Errorf("scripts/verify-parallel.sh matches %q; orchestrator must use the *-only targets to build once", re.String())
+		}
+	}
+
+	// Standalone targets keep their build dependency; only variants carry the
+	// real commands and must not depend on build.
+	for _, name := range []string{"test-distributed", "e2e"} {
+		target, ok := targets[name]
+		if !ok {
+			t.Fatalf("Makefile has no %q target", name)
+		}
+		if !hasDep(target, "build") {
+			t.Errorf("Makefile %s deps = %v, want it to depend on build for standalone use", name, target.deps)
+		}
+	}
+
+	distOnly := targets["test-distributed-only"]
+	if distOnly == nil {
+		t.Fatalf("Makefile has no %q target", "test-distributed-only")
+	}
+	if hasDep(distOnly, "build") {
+		t.Errorf("Makefile test-distributed-only deps = %v, must not depend on build", distOnly.deps)
+	}
+	if !strings.Contains(distOnly.recipe, "node test/distributed/run.mjs --strict --bin ./bin/agent-groups") {
+		t.Errorf("Makefile test-distributed-only recipe = %q, want the strict distributed runner", distOnly.recipe)
+	}
+
+	e2eOnly := targets["e2e-only"]
+	if e2eOnly == nil {
+		t.Fatalf("Makefile has no %q target", "e2e-only")
+	}
+	if hasDep(e2eOnly, "build") {
+		t.Errorf("Makefile e2e-only deps = %v, must not depend on build", e2eOnly.deps)
+	}
+	if !strings.Contains(e2eOnly.recipe, "node test/e2e/run-shards.mjs") {
+		t.Errorf("Makefile e2e-only recipe = %q, want the E2E shard runner", e2eOnly.recipe)
+	}
+	for _, want := range []string{"--shards", "--base-port"} {
+		if !strings.Contains(e2eOnly.recipe, want) {
+			t.Errorf("Makefile e2e-only recipe = %q, want %q", e2eOnly.recipe, want)
 		}
 	}
 }

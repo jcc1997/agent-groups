@@ -113,7 +113,7 @@ test('P1 F13 Boss interjects in a room: team threads visible, Leader sees CoS wi
       title: '前端按钮改版',
       goal: '把错题本页面按钮位置和文案整理清楚。',
       frame: '原始 Frame：按钮在顶部。',
-      status: 'open',
+      status: 'ready',
       ownerAgentId: leader.agentId,
       priority: 'medium',
     });

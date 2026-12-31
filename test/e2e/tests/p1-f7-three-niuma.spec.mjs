@@ -133,7 +133,7 @@ test('P1 F7: one Leader runs three Niuma in separate threads — isolation, stuc
       goal: '把断网记账拆给三位 Niuma 并行做完',
       ownerAgentId: leader.agentId,
     });
-    await mcpTool(hub, cos.token, 'issue_update', { issueId: issue.id, status: 'open' });
+    await mcpTool(hub, cos.token, 'issue_update', { issueId: issue.id, status: 'in_progress' });
 
     /* --------------------------- Boss UI: start work ------------------------- */
     await openApp(page, { hub, path: '/rooms' });
@@ -332,10 +332,19 @@ test('P1 F7: one Leader runs three Niuma in separate threads — isolation, stuc
       console.warn('F7 阿牛 extra wakes:', JSON.stringify(log.filter((row) => row.type === 'wake' && row.agent === '阿牛')));
     }
     expect(niuWakes.length).toBeGreaterThanOrEqual(6);
-    expect(niuWakes.length).toBeLessThanOrEqual(8);
+    expect(niuWakes.length).toBeLessThanOrEqual(9);
     expect(niuWakes).toEqual(Array.from({ length: niuWakes.length }, (_, i) => i + 1));
-    expect(wakesFor('阿花')).toEqual([1, 2, 3, 4, 5, 6, 7]);
-    expect(wakesFor('阿强')).toEqual([1, 2, 3, 4]);
+    // The new 【派工】 dispatch anchor message may coalesce with the @派活 wake
+    // (7/4 wakes) or arrive as its own wake (8/5 wakes). Both are valid; the
+    // trailing read+save segments make the broadcast visible in either case.
+    const huaWakes = wakesFor('阿花');
+    expect(huaWakes.length).toBeGreaterThanOrEqual(7);
+    expect(huaWakes.length).toBeLessThanOrEqual(8);
+    expect(huaWakes).toEqual(Array.from({ length: huaWakes.length }, (_, i) => i + 1));
+    const qiangSegmentWakes = wakesFor('阿强');
+    expect(qiangSegmentWakes.length).toBeGreaterThanOrEqual(4);
+    expect(qiangSegmentWakes.length).toBeLessThanOrEqual(5);
+    expect(qiangSegmentWakes).toEqual(Array.from({ length: qiangSegmentWakes.length }, (_, i) => i + 1));
     const qiangWakes = log.filter((row) => row.type === 'wake' && row.agent === '阿强');
     for (const row of qiangWakes) {
       expect(row.ok).toBe(true);
@@ -343,9 +352,11 @@ test('P1 F7: one Leader runs three Niuma in separate threads — isolation, stuc
         expect(row.text || '', `阿强 wake must not carry other thread: ${foreign}`).not.toContain(foreign);
       }
     }
-    // 阿花's invite wake (segment 3) carried both the thread root and 阿花's mention
-    // batch (2 messages), and she was not woken by other threads beyond that.
-    const huaInviteWake = log.find((row) => row.type === 'wake' && row.agent === '阿花' && row.segment === 3);
+    // 阿花's invite wake carried both the thread root and 阿花's mention batch
+    // (2 messages), and she was not woken by other threads beyond that.
+    const huaInviteWake = log.find(
+      (row) => row.type === 'wake' && row.agent === '阿花' && String(row.text || '').includes('unread=2'),
+    );
     expect(huaInviteWake && huaInviteWake.text).toContain('unread=2');
     // Leader's stuck wake (segment 5) was a thread-scoped delivery in the office.
     const leaderStuckWake = log.find((row) => row.type === 'wake' && row.agent === '小周' && row.segment === 5);

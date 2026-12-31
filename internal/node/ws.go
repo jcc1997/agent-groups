@@ -249,11 +249,13 @@ func (c *Client) RunWS(ctx context.Context, cfg Config, exec *Executor) error {
 			heartbeatSeq++
 			ensureOpenCodeModelsAsync()
 			payload, _ := json.Marshal(nodewire.Heartbeat{
-				Seq:          heartbeatSeq,
-				Epoch:        epoch,
-				SentAt:       time.Now().UTC().Format(time.RFC3339Nano),
-				Agents:       exec.HealthDigest(),
-				Capabilities: Capabilities(ctx),
+				Seq:    heartbeatSeq,
+				Epoch:  epoch,
+				SentAt: time.Now().UTC().Format(time.RFC3339Nano),
+				Agents: exec.HealthDigest(),
+				// Never block the heartbeat loop on runtime CLI probes: use the
+				// cached snapshot and let it refresh asynchronously when stale.
+				Capabilities: CapabilitiesSnapshot(),
 			})
 			if err := writer.write(ctx, nodewire.Frame{Type: nodewire.TypeNodeHeartbeat, Payload: payload}); err != nil {
 				shutdown(false)

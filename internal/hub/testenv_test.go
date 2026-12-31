@@ -39,8 +39,17 @@ import (
 // hub_search adds read-only chat/doc search (+1) = 63;
 // token_usage adds cumulative token usage query (+1) = 64;
 // manager runtime controls add agent_restart/continue/reset_session (+3) and
-// worker_start/restart/continue/reset_session/archive (+5) = 72.
-const wantToolCount = 72
+// worker_start/restart/continue/reset_session/archive (+5) = 72;
+// skill_reset restores an overridden builtin platform skill (+1) = 73;
+// issue 60 adds image_upload (+1) = 74;
+// #92 P2 adds request_withdraw (submitter withdraws a pending handback, +1) = 75.
+// issue 73 adds issue_docs_list/add/remove (+3) = 78;
+// task_search adds cross-issue task query (+1) = 79;
+// #92 P2b adds pending_requests (CoS unified pending-requests query, +1) = 80.
+// #92 P2c adds attention (unified attention query, +1) = 81.
+// #99 adds metrics_query (CoS-only dashboard metrics tool, +1) = 82.
+// #70 T3 adds watchdog_create/list/update/cancel (+4) = 84.
+const wantToolCount = 86
 
 // fakeRuntime implements runtime.Port for HTTP/MCP tests.
 type fakeRuntime struct {

@@ -38,7 +38,7 @@ CoS:
     - issue_update:
         issueId: $议题.id
         ownerAgentId: $小周.agent.id
-        status: open
+        status: in_progress
     - room_say:
         roomId: $小周.roomId
         messages:
@@ -47,7 +47,10 @@ CoS:
               - 小周，先做这个 issue「断网也能记账」（编号 $议题.id）。先写 Frame，写好了叫我。
               - type: link
                 url: "/projects/$项目.id/issues/$议题.id"
-    - wait: 15s
+    # Long "busy" window: the spec walks the issue page and CoS chat before
+    # sending the Boss interrupt; the steer cancels this wait, so a generous
+    # hold never slows the happy path.
+    - wait: 60s
 
   # 第 2 段：CoS 正在干活时 Boss 在 issue 页说「这个先别做了」。
   # Boss 的话在当前这一轮送到，wake 文本带 Boss 原文但不带页面上下文
@@ -89,7 +92,8 @@ CoS:
           ## 动哪里，不动哪里
           - 动记账页和本地存储；账号与登录不动。
           - 报表这次不动。
-    - wait: 20s
+    # Long "busy" window for the CoS interrupt (steer cancels it).
+    - wait: 60s
     - no_reply: { reason: 正在按第一版 Frame 干活，等 CoS 回复 }
 
   # 第 2 段：CoS 带 interrupt 说「停下」。小周改 Frame 并回报。

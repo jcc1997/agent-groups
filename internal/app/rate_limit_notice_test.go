@@ -19,26 +19,6 @@ func TestClassifyLastErrorKindRateLimited(t *testing.T) {
 	}
 }
 
-func TestAgentErrorNoticeHintRateLimitedByRecipientRole(t *testing.T) {
-	banned := []string{"switch_model", "agent_retry", "memory_capture", "Boss"}
-	core := []string{"不自动重试", "等待", "错峰", "node_list", "model"}
-
-	leaderHint := agentErrorNoticeHint("rate_limited", shared.RoleNiuma, shared.RoleLeader)
-	guidanceContainsAll(t, "niuma->leader rate_limited hint", leaderHint,
-		append(core, "worker_list", "worker_config", "worker_continue", "worker_restart", "CoS"),
-		append(banned, "agent_update", "agent_start", "agent_continue"))
-
-	cosNiumaHint := agentErrorNoticeHint("rate_limited", shared.RoleNiuma, shared.RoleCoS)
-	guidanceContainsAll(t, "niuma->cos rate_limited hint", cosNiumaHint,
-		append(core, "已通知它的 Leader", "agent_get", "agent_update", "agent_continue", "agent_restart", "worker_continue"),
-		append(banned, "请 CoS 用 worker", "CoS 用 worker_config", "CoS 用 worker_restart", "CoS 用 worker_continue"))
-
-	cosLeaderHint := agentErrorNoticeHint("rate_limited", shared.RoleLeader, shared.RoleCoS)
-	guidanceContainsAll(t, "leader->cos rate_limited hint", cosLeaderHint,
-		append(core, "agent_get", "lastError", "agent_update", "agent_continue", "agent_restart"),
-		append(banned, "worker_"))
-}
-
 // TestRateLimitedLastErrorAndNotice pins the end-to-end app path: a RATE_LIMITED
 // runtime error event records lastErrorKind=rate_limited / lastErrorCode=RATE_LIMITED
 // with an actionable message, and the agent.error notices to the Leader and CoS
@@ -95,18 +75,9 @@ func TestRateLimitedLastErrorAndNotice(t *testing.T) {
 		if !strings.Contains(msg, "限流") || !strings.Contains(msg, "不自动重试") {
 			t.Fatalf("%s notice message = %q, want rate-limit reason + hint", name, msg)
 		}
-		if !strings.Contains(hint, "不自动重试") {
-			t.Fatalf("%s notice hint = %q, want non-auto-retry guidance", name, hint)
-		}
-		switch name {
-		case "leader":
-			guidanceContainsAll(t, "leader notice hint", hint,
-				[]string{"worker_config", "node_list", "等待", "错峰"},
-				[]string{"agent_update", "agent_retry", "switch_model"})
-		case "cos":
-			guidanceContainsAll(t, "cos notice hint", hint,
-				[]string{"agent_update", "node_list", "等待", "错峰"},
-				[]string{"agent_retry", "switch_model"})
-		}
+		// The hint is the short management-chain + skill reference (recovery
+		// steps live in the role prompt/skill); it must be present and must
+		// not enumerate tool names.
+		guidanceContainsAll(t, name+" notice hint", hint, []string{"skill"}, noticeHintStepToolWords)
 	}
 }

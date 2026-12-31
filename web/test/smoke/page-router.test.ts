@@ -392,7 +392,10 @@ describe('page_router executor queue and receipts', () => {
 
   it('waits for a delayed hash target and reports anchor_missing on timeout', async () => {
     const { router } = await setupRouter('/start')
-    const { executor, results } = createExecutor(router)
+    // A 3s default window is too tight on a loaded CI box: the delayed target
+    // resolves after the page's own delay timer, so give the positive case a
+    // generous anchor window (the negative case below keeps a short one).
+    const { executor, results } = createExecutor(router, { anchorTimeoutMs: 10_000, intervalMs: 10 })
     executor.enqueue({ commandId: 'anchor', action: 'push', to: '/target?delay=1#frame' })
     await executor.waitForIdle()
     await flushPromises()

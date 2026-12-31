@@ -76,7 +76,7 @@ type Config struct {
 	ApprovalPolicy string   `json:"approvalPolicy"` // thread approval policy, default never
 	ApprovalMode   string   `json:"approvalMode"`   // decline (default) | accept
 	CodexBin       string   `json:"codexBin"`       // default $CODEX_BIN or "codex"
-	CodexHome      string   `json:"codexHome"`      // default <AG_AGENT_DIR>/codex-home
+	CodexHome      string   `json:"codexHome"`      // default <AG_AGENT_DIR>/codex-home; explicit always wins
 	CodexArgs      []string `json:"codexArgs"`      // extra `codex app-server` args
 	TurnTimeoutMs  int64    `json:"turnTimeoutMs"`  // explicit hard per-turn timeout; <=0 disables it
 	StreamDeltas   *bool    `json:"streamDeltas"`   // emit text.delta extras
@@ -446,13 +446,19 @@ func (a *Adapter) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Wr
 // process lifecycle
 // ---------------------------------------------------------------------------
 
+// prepareCodexHome resolves the per-agent CODEX_HOME. An explicit
+// Config.CodexHome always wins; otherwise a known agent dir gets its own
+// isolated <agentDir>/codex-home, so an ambient CODEX_HOME exported in the
+// parent process (developer shell, another agent, CI) can never redirect the
+// agent's config or make it write into a shared host CODEX_HOME. Ambient
+// CODEX_HOME is only a fallback when no agent dir is known.
 func (a *Adapter) prepareCodexHome() error {
 	home := strings.TrimSpace(a.cfg.CodexHome)
-	if home == "" {
-		home = strings.TrimSpace(os.Getenv("CODEX_HOME"))
-	}
 	if home == "" && a.agentDir != "" {
 		home = filepath.Join(a.agentDir, "codex-home")
+	}
+	if home == "" {
+		home = strings.TrimSpace(os.Getenv("CODEX_HOME"))
 	}
 	if home == "" {
 		return nil

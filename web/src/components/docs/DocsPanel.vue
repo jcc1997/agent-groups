@@ -56,6 +56,8 @@ const {
   externalUpdatePending,
   dirty,
   boardHighlightIds,
+  boardSaveState,
+  boardSaveError,
 } = session
 const content = computed(() => fileContent.value?.content ?? '')
 const bytes = computed(() => fileContent.value?.bytes ?? 0)
@@ -63,6 +65,15 @@ const kind = computed(() => projectDocKind(path.value))
 const isBoard = computed(() => kind.value === 'board')
 const isMarkdown = computed(() => kind.value === 'markdown')
 const kindLabel = computed(() => (isBoard.value ? '白板' : isMarkdown.value ? 'Markdown' : '文件'))
+const boardSaveLabel = computed(() =>
+  boardSaveState.value === 'saving'
+    ? '保存中…'
+    : boardSaveState.value === 'saved'
+      ? '已保存'
+      : boardSaveState.value === 'error'
+        ? '保存失败'
+        : '',
+)
 
 /** File-URL style breadcrumb segments: 根目录 / folder… / file. */
 const breadcrumbs = computed<Array<{ key: string; label: string }>>(() => {
@@ -181,6 +192,26 @@ function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
             <span class="docs-breadcrumb-size" data-testid="docs-size">{{ formatBytes(bytes) }}</span>
           </template>
         </nav>
+        <span
+          v-if="isBoard && boardSaveState !== 'idle'"
+          class="docs-save-state"
+          :class="`docs-save-state--${boardSaveState}`"
+          :title="boardSaveState === 'error' ? boardSaveError : undefined"
+          :data-save-state="boardSaveState"
+          data-testid="docs-save-state"
+          role="status"
+          aria-live="polite"
+        >
+          <Icon
+            v-if="boardSaveState === 'saving'"
+            name="spinner"
+            :size="12"
+            class="docs-save-spinner"
+          />
+          <Icon v-else-if="boardSaveState === 'saved'" name="check" :size="12" />
+          <Icon v-else name="warning" :size="12" />
+          <span>{{ boardSaveLabel }}</span>
+        </span>
       </div>
       <div class="docs-panel-actions">
         <Button
@@ -296,6 +327,7 @@ function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
           v-else-if="content"
           class="knowledge-file-body docs-markdown-body"
           data-testid="knowledge-file-body"
+          :document-images="true"
           :source="content"
         />
       </template>
@@ -340,6 +372,10 @@ function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
   margin-bottom: var(--space-4);
 }
 .docs-panel-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
   min-width: 0;
 }
 .docs-kicker {
@@ -352,7 +388,7 @@ function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
 .docs-breadcrumbs {
   font-family: var(--mono);
   font-size: 10.5px;
-  line-height: 1.5;
+  line-height: var(--line-height-base);
   letter-spacing: 0.02em;
   color: var(--muted);
 }
@@ -363,7 +399,7 @@ function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
   color: var(--ink);
 }
 .docs-breadcrumb-kind {
-  padding: 0 5px;
+  padding: 0 var(--space-1-25);
   border: 1px solid color-mix(in srgb, var(--copper) 35%, var(--hair));
   border-radius: 4px;
   color: var(--copper-ink);
@@ -380,6 +416,35 @@ function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
   gap: var(--space-2);
   flex: 0 0 auto;
 }
+/* Board auto-save feedback (feedback 218): saving → saved (or failed). */
+.docs-save-state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--font-size-sm);
+  line-height: 1.2;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.docs-save-state--saved {
+  color: var(--copper-ink);
+}
+.docs-save-state--error {
+  color: var(--red);
+}
+.docs-save-spinner {
+  animation: docs-save-spin 0.8s linear infinite;
+}
+@keyframes docs-save-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .docs-save-spinner {
+    animation: none;
+  }
+}
 /* 188: circular ghost copy button (hover shows the fill). */
 .docs-copy-button {
   appearance: none;
@@ -392,7 +457,7 @@ function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
   width: 32px;
   height: 32px;
   padding: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   cursor: pointer;
   transition: background 0.15s var(--ease), color 0.15s var(--ease);
 }
@@ -414,7 +479,7 @@ function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
   resize: vertical;
   font-family: var(--mono);
   font-size: 12.5px;
-  line-height: 1.7;
+  line-height: var(--line-height-loose);
   white-space: pre-wrap;
   tab-size: 2;
 }
@@ -424,9 +489,9 @@ function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
 .docs-save-error,
 .docs-external-hint {
   margin: var(--space-2) 0 0;
-  font-size: 12px;
+  font-size: var(--font-size-md);
   line-height: 1.55;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   padding: var(--space-2) var(--space-2-5);
   overflow-wrap: anywhere;
 }
@@ -448,7 +513,7 @@ function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
   flex-wrap: wrap;
 }
 .docs-edit-hint {
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   color: var(--muted);
 }
 .knowledge-file-skeleton {
@@ -457,7 +522,7 @@ function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
 }
 .knowledge-file-skeleton-line {
   height: 13px;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: var(--sheet-2);
   animation: docs-pulse 1.3s ease-in-out infinite;
 }
@@ -486,22 +551,22 @@ function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
 .knowledge-file-body :deep(h2),
 .knowledge-file-body :deep(h3) {
   font-family: var(--serif);
-  font-size: 16px;
-  font-weight: 500;
+  font-size: var(--font-size-2xl);
+  font-weight: var(--font-weight-medium);
   color: var(--ink);
   margin: var(--space-4) 0 var(--space-1-5);
 }
 .knowledge-file-body :deep(h4),
 .knowledge-file-body :deep(h5),
 .knowledge-file-body :deep(h6) {
-  font-size: 13px;
-  font-weight: 600;
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-semibold);
   color: var(--ink);
   margin: var(--space-3) 0 var(--space-1-5);
 }
 .knowledge-file-body :deep(strong) {
   color: var(--ink);
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
 }
 .knowledge-file-body :deep(a) {
   color: var(--copper-ink);
@@ -511,7 +576,7 @@ function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
 .knowledge-file-body :deep(blockquote) {
   margin: 0 0 var(--space-3);
   padding: var(--space-2) var(--space-3);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--sheet-2);
   color: var(--muted);
 }
@@ -524,11 +589,11 @@ function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
   margin: 0;
   padding: var(--space-3);
   border: 1px solid var(--hair);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--sheet);
   font-family: var(--mono);
   font-size: 11.5px;
-  line-height: 1.7;
+  line-height: var(--line-height-loose);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

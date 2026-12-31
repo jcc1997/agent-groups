@@ -466,11 +466,11 @@ func TestIssueT2PermissionsAuditAndSSE(t *testing.T) {
 	updated := f.update(t, firstID, map[string]any{
 		"title": "新标题", "goal": "新目标", "frame": longFrame, "track": "QA",
 		"priority": "low", "waitingOnIssueId": otherID, "ownerAgentId": f.leaderB,
-		"status": shared.IssueOpen,
+		"status": shared.IssueInProgress,
 	})
 	if updated["title"] != "新标题" || updated["goal"] != "新目标" || updated["frame"] != longFrame ||
 		updated["track"] != "QA" || updated["priority"] != "low" || updated["waitingOnIssueId"] != otherID ||
-		updated["ownerAgentId"] != f.leaderB || updated["status"] != shared.IssueOpen {
+		updated["ownerAgentId"] != f.leaderB || updated["status"] != shared.IssueInProgress {
 		t.Fatalf("cos full update = %v", updated)
 	}
 	audits := issueT2Audits(t, env, firstID)
@@ -547,7 +547,7 @@ func TestIssueT2PermissionsAuditAndSSE(t *testing.T) {
 			}
 		}
 	}
-	if got := f.stored(t, firstID); got.Title != "新标题" || got.Frame != "Leader Frame" || got.OwnerAgentID != f.leaderB || got.Priority != "low" || got.Status != shared.IssueOpen {
+	if got := f.stored(t, firstID); got.Title != "新标题" || got.Frame != "Leader Frame" || got.OwnerAgentID != f.leaderB || got.Priority != "low" || got.Status != shared.IssueInProgress {
 		t.Fatalf("rejected leader updates changed issue: %+v", got)
 	}
 	if len(issueT2Audits(t, env, firstID)) != auditBefore {
@@ -575,7 +575,7 @@ func TestIssueT2PermissionsAuditAndSSE(t *testing.T) {
 	if _, toolErr := env.callTool(f.cosID, "issue_update", map[string]any{"issueId": firstID, "status": shared.IssueAccepting}); toolErr == nil || toolErr.Code != shared.CodeBadArg {
 		t.Fatalf("legacy accepting update: want BAD_ARG, got %v", toolErr)
 	}
-	if got := f.stored(t, firstID); got.Status != shared.IssueOpen {
+	if got := f.stored(t, firstID); got.Status != shared.IssueInProgress {
 		t.Fatalf("rejected status update changed state: %+v", got)
 	}
 	if len(issueT2Audits(t, env, firstID)) != auditBefore || len(issueT2Events(t, env, beforeEvent, "issue.updated", firstID)) != 0 {
@@ -721,12 +721,12 @@ func TestIssueT2ReadBundleAndCounts(t *testing.T) {
 		t.Fatalf("set accepting: %v", err)
 	}
 	legacyOpen, _ := env.callToolFull(f.worker, "issue_read", map[string]any{"issueId": issueID})
-	if got := legacyOpen.(map[string]any)["issue"].(map[string]any)["status"]; got != shared.IssueOpen {
-		t.Fatalf("accepting display status = %v, want open", got)
+	if got := legacyOpen.(map[string]any)["issue"].(map[string]any)["status"]; got != shared.IssueInProgress {
+		t.Fatalf("accepting display status = %v, want in_progress", got)
 	}
-	legacyList, _ := env.callToolFull(f.worker, "issue_list", map[string]any{"projectId": f.p1, "status": shared.IssueOpen})
+	legacyList, _ := env.callToolFull(f.worker, "issue_list", map[string]any{"projectId": f.p1, "status": shared.IssueInProgress})
 	if got := len(legacyList.(map[string]any)["issues"].([]any)); got != 1 {
-		t.Fatalf("open filter should include legacy accepting: len=%d", got)
+		t.Fatalf("in_progress filter should include legacy accepting: len=%d", got)
 	}
 	if err := env.store.SetIssueStatus(f.ctx, issueID, shared.IssueClosed, nowString(), nowString()); err != nil {
 		t.Fatalf("set closed: %v", err)
@@ -1053,8 +1053,19 @@ func TestIssueT2StrictArgsNoSideEffects(t *testing.T) {
 	if got := auditTotal(); got != auditBefore {
 		t.Fatalf("rejected strict calls wrote audit rows: %d -> %d", auditBefore, got)
 	}
-	if got := env.app.Bus().LastID(); got != eventBefore {
-		t.Fatalf("rejected strict calls published SSE: bus %d -> %d", eventBefore, got)
+	// Rejected strict-arg calls must not publish SSE for the objects they
+	// touch. The global Bus().LastID() counter is not a safe probe: the
+	// fixture's spawned worker completes its runtime ready handshake
+	// asynchronously (agent.status with reason=ready), so under load an
+	// unrelated background event can land while the rejected calls run
+	// (observed: bus 9 -> 10 carrying agent.status ready for "Dev").
+	// Assert on the issue/project/task event families instead — those are the
+	// only SSE events an accepted issue_update/issue_create/task_create could
+	// have produced.
+	for _, typ := range []string{"issue.updated", "project.updated", "task.updated"} {
+		if evs := issueT2Events(t, env, eventBefore, typ, ""); len(evs) != 0 {
+			t.Fatalf("rejected strict calls published %s: %v", typ, evs)
+		}
 	}
 	if got := len(issueT2NoticePayloads(t, env, f.cosID)); got != cosNoticesBefore {
 		t.Fatalf("rejected strict calls sent CoS notices: %d -> %d", cosNoticesBefore, got)
@@ -1131,39 +1142,39 @@ func TestIssueT2CancelClosedAtAndReopen(t *testing.T) {
 		t.Fatalf("cos cancel result status = %v", cosMap["status"])
 	}
 	assertFreshCancel("CoS issue_update accepted->cancelled", f.stored(t, acceptedCosCancel))
-	// CoS issue_update reopen cancelled -> open also clears closed_at.
+	// CoS issue_update reopen cancelled -> in_progress also clears closed_at.
 	if _, toolErr := env.callToolFull(f.cosID, "issue_update", map[string]any{
-		"issueId": acceptedCosCancel, "status": shared.IssueOpen,
+		"issueId": acceptedCosCancel, "status": shared.IssueInProgress,
 	}); toolErr != nil {
-		t.Fatalf("cos issue_update cancelled->open: %v", toolErr)
+		t.Fatalf("cos issue_update cancelled->in_progress: %v", toolErr)
 	}
-	if stored := f.stored(t, acceptedCosCancel); stored.Status != shared.IssueOpen || stored.ClosedAt != "" {
-		t.Fatalf("cos issue_update reopen stored = %+v, want open + empty closedAt", stored)
+	if stored := f.stored(t, acceptedCosCancel); stored.Status != shared.IssueInProgress || stored.ClosedAt != "" {
+		t.Fatalf("cos issue_update reopen stored = %+v, want in_progress + empty closedAt", stored)
 	}
 
-	// 4) Reopen cancelled -> open clears closed_at.
+	// 4) Reopen cancelled -> ready clears closed_at (#71: Boss reopen goes to ready).
 	reopened, err := env.app.BossReopenIssue(f.ctx, acceptedBossCancel)
 	if err != nil {
 		t.Fatalf("BossReopenIssue cancelled: %v", err)
 	}
-	if reopened.Status != shared.IssueOpen || reopened.ClosedAt != "" {
-		t.Fatalf("reopen cancelled = %+v, want open + empty closedAt", reopened)
+	if reopened.Status != shared.IssueReady || reopened.ClosedAt != "" {
+		t.Fatalf("reopen cancelled = %+v, want ready + empty closedAt", reopened)
 	}
-	if stored := f.stored(t, acceptedBossCancel); stored.Status != shared.IssueOpen || stored.ClosedAt != "" {
-		t.Fatalf("reopen cancelled stored = %+v, want open + empty closedAt", stored)
+	if stored := f.stored(t, acceptedBossCancel); stored.Status != shared.IssueReady || stored.ClosedAt != "" {
+		t.Fatalf("reopen cancelled stored = %+v, want ready + empty closedAt", stored)
 	}
 
-	// 5) Reopen accepted -> open clears closed_at.
+	// 5) Reopen accepted -> ready clears closed_at.
 	acceptedReopen := seedTerminal("accepted-reopen-clear", shared.IssueAccepted)
 	reopenedAccepted, err := env.app.BossReopenIssue(f.ctx, acceptedReopen)
 	if err != nil {
 		t.Fatalf("BossReopenIssue accepted: %v", err)
 	}
-	if reopenedAccepted.Status != shared.IssueOpen || reopenedAccepted.ClosedAt != "" {
-		t.Fatalf("reopen accepted = %+v, want open + empty closedAt", reopenedAccepted)
+	if reopenedAccepted.Status != shared.IssueReady || reopenedAccepted.ClosedAt != "" {
+		t.Fatalf("reopen accepted = %+v, want ready + empty closedAt", reopenedAccepted)
 	}
-	if stored := f.stored(t, acceptedReopen); stored.Status != shared.IssueOpen || stored.ClosedAt != "" {
-		t.Fatalf("reopen accepted stored = %+v, want open + empty closedAt", stored)
+	if stored := f.stored(t, acceptedReopen); stored.Status != shared.IssueReady || stored.ClosedAt != "" {
+		t.Fatalf("reopen accepted stored = %+v, want ready + empty closedAt", stored)
 	}
 
 	// 6) An already-cancelled issue's closed_at stays pinned when a later

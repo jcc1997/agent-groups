@@ -402,8 +402,8 @@ async function inspectState(hub) {
     if (!issue2) {
       missing.push(`issue "${EXPECTED_ISSUE_2}" not found`);
     } else {
-      if (!['open', 'in_progress'].includes(issue2.status)) {
-        missing.push(`issue "${EXPECTED_ISSUE_2}" status is ${issue2.status || '(empty)'}, want open`);
+      if (issue2.status !== 'in_progress') {
+        missing.push(`issue "${EXPECTED_ISSUE_2}" status is ${issue2.status || '(empty)'}, want in_progress`);
       }
       if (leader && issue2.ownerAgentId !== leader.id) {
         missing.push(`issue "${EXPECTED_ISSUE_2}" owner is ${issue2.ownerAgentId || '(empty)'}, want Leader ${EXPECTED_LEADER_NAME}`);

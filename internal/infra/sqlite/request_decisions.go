@@ -94,6 +94,22 @@ func (c *conn) UndecidedRequestMessages(ctx context.Context) ([]shared.Message, 
 // missing message, a non-request message, or an already decided/withdrawn row
 // is a no-op (changed=false).
 func (c *conn) WithdrawRequestDecision(ctx context.Context, requestMessageID, updatedAt string) (bool, error) {
+	return c.markUndecidedRequestStatus(ctx, requestMessageID, shared.RequestStatusWithdrawn, updatedAt)
+}
+
+// SupersedeRequestDecision marks an undecided request message as superseded
+// (replaced by a newer request for the same target, or closed because the
+// target task became done / was reassigned). Same no-op rules as
+// WithdrawRequestDecision.
+func (c *conn) SupersedeRequestDecision(ctx context.Context, requestMessageID, updatedAt string) (bool, error) {
+	return c.markUndecidedRequestStatus(ctx, requestMessageID, shared.RequestStatusSuperseded, updatedAt)
+}
+
+// markUndecidedRequestStatus inserts a derived decision row (no decider, no
+// decision message) for a not-yet-decided request message. It only ever
+// fills an absent row (ON CONFLICT DO NOTHING), so an existing decision is
+// never overwritten.
+func (c *conn) markUndecidedRequestStatus(ctx context.Context, requestMessageID, status, updatedAt string) (bool, error) {
 	msg, found, err := c.GetMessage(ctx, requestMessageID)
 	if err != nil {
 		return false, err
@@ -116,7 +132,7 @@ func (c *conn) WithdrawRequestDecision(ctx context.Context, requestMessageID, up
 		 SELECT ?, ?, ?
 		 WHERE EXISTS (SELECT 1 FROM messages WHERE id = ?)
 		 ON CONFLICT(request_message_id) DO NOTHING`,
-		requestMessageID, shared.RequestStatusWithdrawn, updatedAt, requestMessageID)
+		requestMessageID, status, updatedAt, requestMessageID)
 	if err != nil {
 		return false, err
 	}

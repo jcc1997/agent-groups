@@ -230,12 +230,12 @@ onBeforeUnmount(clearFlash)
   margin: var(--space-1) 0;
   padding: var(--space-1) var(--space-2-5);
   border: 1px solid var(--hair-strong);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--sheet);
   color: var(--ink);
   font: inherit;
   font-size: 10.5px;
-  line-height: 1.5;
+  line-height: var(--line-height-base);
   text-align: left;
   cursor: pointer;
 }
@@ -245,7 +245,7 @@ onBeforeUnmount(clearFlash)
 .approval-decision-card.rejected .decision-verdict { color: var(--red); }
 .decision-kind {
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: var(--font-size-2xs);
   letter-spacing: .06em;
   color: var(--muted);
   white-space: nowrap;

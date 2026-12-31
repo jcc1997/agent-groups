@@ -11,7 +11,7 @@
 
 小周:
   # 第 1 段：Boss 在 Leader 房间说「开始派活」。派三个 task，@ 三位 Niuma，回 Leader 房间。
-  - - issue_list: { status: open }
+  - - issue_list: { status: in_progress }
       save: 议题
     - worker_spawn:
         name: 阿牛
@@ -313,7 +313,16 @@
   # 第 6 段：Leader 通过阿花的 Handback。
   - - no_reply: { reason: 收到通过，没有后续动作 }
 
-  # 第 7 段：Leader 在主对话说大家都要知道的事。读一遍自己看得到的内容存档。
+  # 第 7-8 段：Leader 在主对话说大家都要知道的事。读一遍自己看得到的内容存档。
+  # 多留一段 read+save：task_create 带 owner 时会多发一条【派工】锚点消息并唤醒，
+  # 它和 @派活 的两次唤醒有时会合并（7 次 wake）有时分开（8 次 wake）；尾部每段都
+  # 幂等 read+save 才能保证广播到达的那次唤醒一定被记录下来。
+  - - room_read:
+        roomId: $阿花.roomId
+        afterSeq: 0
+        limit: 100
+      save: 阿花可见
+    - no_reply: { reason: 收到大家都要知道的事 }
   - - room_read:
         roomId: $阿花.roomId
         afterSeq: 0
@@ -355,6 +364,20 @@
   - - no_reply: { reason: 收到通过，没有后续动作 }
 
   # 第 4 段：Leader 在主对话说大家都要知道的事。读一遍自己看得到的内容存档。
+  - - room_read:
+        roomId: $阿强.roomId
+        afterSeq: 0
+        limit: 100
+      save: 阿强可见
+    - no_reply: { reason: 收到大家都要知道的事 }
+  # 第 5-6 段：多留两段 read+save 吸收可能多出来的【派工】/ @派活 唤醒（4 次或 5 次
+  # wake 都要能走到广播）。
+  - - room_read:
+        roomId: $阿强.roomId
+        afterSeq: 0
+        limit: 100
+      save: 阿强可见
+    - no_reply: { reason: 收到通过，没有后续动作 }
   - - room_read:
         roomId: $阿强.roomId
         afterSeq: 0

@@ -1,5 +1,11 @@
 name: release
 
+# Release train (#3): a `v*` tag (or workflow_dispatch) runs
+# ancestry → verify → build → deploy and auto-deploys on success with no
+# manual confirmation. Every run shares the single non-cancelling
+# `agent-groups-deploy` concurrency group, so at most one production deploy is
+# in flight. A failed tag is spent: never rerun it or re-push the same tag;
+# merge the fix to main and cut a new tag on the new SHA.
 on:
   push:
     tags:
@@ -46,6 +52,17 @@ jobs:
             exit 1
           fi
           echo "release commit $TARGET_SHA is an ancestor of origin/main"
+
+      - name: Mark invalid release tag
+        if: failure()
+        env:
+          VERSION_LABEL: ${{ github.ref_name }}
+        run: |
+          {
+            echo "## 发布火车：\`$VERSION_LABEL\` 无效 — 该 tag 不复用"
+            echo "- ancestry 失败：发布提交不是 origin/main 的祖先，未部署。"
+            echo "- 放弃该 tag；修复合入 main 后对新的 SHA 打新 tag。"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   # Full verification ladder (check, contract, race, distributed, e2e) on the
   # same commit that will be built and deployed. Deploy depends on this job,
@@ -112,6 +129,28 @@ jobs:
           path: verify.log
           if-no-files-found: ignore
           retention-days: 30
+
+      - name: Upload frontend verification summary
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-frontend-summary
+          path: .dev/test-frontend
+          if-no-files-found: ignore
+          retention-days: 30
+
+      # A failed tag is spent: say so on the run summary so nobody reruns or
+      # re-pushes the same tag; fix on main and cut a new tag instead.
+      - name: Mark failed release tag
+        if: failure()
+        env:
+          VERSION_LABEL: ${{ github.ref_name }}
+        run: |
+          {
+            echo "## 发布火车：\`$VERSION_LABEL\` 失败 — 该 tag 不复用"
+            echo "- verify 失败：未部署，生产未变。"
+            echo "- 不要重跑本 tag，也不要重打同名 tag；修复合入 main 后对新的 SHA 打新 tag。"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   build:
     needs: ancestry
@@ -200,6 +239,17 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Mark failed release tag
+        if: failure()
+        env:
+          VERSION_LABEL: ${{ steps.version.outputs.value }}
+        run: |
+          {
+            echo "## 发布火车：\`$VERSION_LABEL\` 失败 — 该 tag 不复用"
+            echo "- build 失败：未部署，生产未变。"
+            echo "- 不要重跑本 tag，也不要重打同名 tag；修复合入 main 后对新的 SHA 打新 tag。"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   # Production deploy runs only after ancestry + verify pass and runs inside
   # the protected "production" environment (required reviewers must be
   # configured in repo Settings -> Environments; see docs/engineering/ci.md).
@@ -220,6 +270,16 @@ jobs:
         with:
           name: release-bundle
           path: .
+
+      # Verify evidence for the release record. Best effort: the record falls
+      # back to 未知/未验证 if this artifact is unavailable, and a missing log
+      # must never block the deploy.
+      - name: Download verify log
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-verify-log
+          path: dist/verify-log
 
       - name: Verify release artifact
         env:
@@ -262,4 +322,68 @@ jobs:
           DEPLOY_USER: root
         run: |
           set -euo pipefail
-          bash scripts/deploy.sh "$VERSION_LABEL"
+          bash scripts/deploy.sh "$VERSION_LABEL" 2>&1 | tee deploy.log
+
+      # Generate the release record from the deploy log, build metadata and
+      # verify log. Runs even when the deploy failed so a failed/compensated
+      # deploy still leaves a traceable record.
+      - name: Generate release record
+        if: always()
+        env:
+          VERSION_LABEL: ${{ needs.build.outputs.version }}
+          TARGET_SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          VERIFY_LOG="dist/verify-log/verify.log"
+          args=(
+            --version "$VERSION_LABEL"
+            --commit "$TARGET_SHA"
+            --run-url "$RUN_URL"
+            --deploy-log deploy.log
+            --build-info dist/build-info.json
+            --out-dir dist/release-record
+          )
+          if [ -f "$VERIFY_LOG" ]; then
+            args+=(--verify-log "$VERIFY_LOG")
+          fi
+          bash scripts/release-record.sh "${args[@]}"
+          if [ -f dist/release-record/release-record.md ]; then
+            cat dist/release-record/release-record.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload release record
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-record-${{ needs.build.outputs.version }}
+          path: dist/release-record/
+          if-no-files-found: ignore
+          retention-days: 30
+
+      # Release-train outcome: on success the tag auto-deployed; on failure the
+      # tag is spent (do not rerun it or re-push the same tag). The release
+      # record artifact above is still written because its step is always().
+      - name: Record release train outcome
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+          VERSION_LABEL: ${{ needs.build.outputs.version }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$JOB_STATUS" = "success" ]; then
+            {
+              echo ""
+              echo "## 发布火车：\`$VERSION_LABEL\` 自动发布完成"
+              echo "- commit: \`$TARGET_SHA\`；已自动 deploy（见上方 release record）。"
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            {
+              echo ""
+              echo "## 发布火车：\`$VERSION_LABEL\` 失败 — 该 tag 不复用"
+              echo "- commit: \`$TARGET_SHA\`；本次 run 未部署（或 deploy.sh 已按其补偿输出处理），生产未被自动回滚。"
+              echo "- **不要复用这个 tag**：不要重跑本 tag，也不要重打同名 tag；修复合入 main 后对新的 SHA 打新 tag。"
+              echo "- 发布记录：artifact \`release-record-$VERSION_LABEL\`（status 以记录为准）。"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi

@@ -35,7 +35,11 @@ func registerWorkTools() {
 			"status":{"type":"string","enum":["active","archived"]}
 		},"required":["projectId"],"additionalProperties":false}`, toolProjectUpdate)
 	registerTool("project_list", "列出项目。", `{"type":"object","properties":{},"additionalProperties":false}`, toolProjectList)
-	registerTool("work_overview", "全局工作概览（仅 CoS）：进行中项目的 issue 状态计数与当前待处理/进行中 issue 摘要，以及等在 CoS 的 Final Rollup/Proposal 请求和未分配负责人的待处理 issue。只读实时计算。", `{"type":"object","properties":{},"additionalProperties":false}`, toolWorkOverview)
+	registerTool("work_overview", "全局工作概览（仅 CoS，只读实时计算）：进行中项目的 issue 计数与当前 issue 摘要（阶段 stage：developing|awaiting_gate|gate_passed|awaiting_evidence|awaiting_acceptance|accepted、owner、lastUpdate、waitingOn/阻塞、branch/mrUrl）；等在 CoS 的 Final Rollup/Proposal 请求与未分配 issue；每个 Leader/Niuma 的在手 issue/task 与运行状态；顶部 attention 队列（等待中的 request、stalled/error、超期无更新、idle 但 task in_progress，按 issue/agent 归并去重）；gate 为 #51 占位（当前 null）；pendingHandbacks 为待审批的 pending handback（按 task/issue 归组，含提交者、age、stale>24h）。可用 issueId / agentId 取子集。", `{
+		"type":"object","properties":{
+			"issueId":{"type":"string","description":"可选：只看该 issue 相关子集（projects[].issues、agents、attention、awaitingCoS）"},
+			"agentId":{"type":"string","description":"可选：只看该 Leader/Niuma 相关子集"}
+		},"additionalProperties":false}`, toolWorkOverview)
 	registerTool("playbook_read", "读取项目 Playbook（任意角色可读）。", `{
 		"type":"object","properties":{"projectId":{"type":"string"}},"required":["projectId"],"additionalProperties":false}`, toolPlaybookRead)
 	registerTool("playbook_update", "更新项目 Playbook（仅 CoS）。覆盖保存整篇 Markdown。", `{
@@ -43,21 +47,21 @@ func registerWorkTools() {
 			"projectId":{"type":"string"},
 			"content":{"type":"string"}
 		},"required":["projectId","content"],"additionalProperties":false}`, toolPlaybookUpdate)
-	registerTool("issue_create", "创建 issue（仅 CoS）。默认待处理（draft），默认优先级 medium，自动分配项目内编号；track 必须为空或 Playbook 中已有 Track 名。", `{
+	registerTool("issue_create", "创建 issue（仅 CoS）。默认草稿（draft），默认优先级 medium，自动分配项目内编号；track 必须为空或 Playbook 中已有 Track 名。", `{
 		"type":"object","properties":{
 			"projectId":{"type":"string"},
 			"title":{"type":"string"},
-			"goal":{"type":"string","description":"背景和想要的结果"},
+			"goal":{"type":"string","description":"背景和目标"},
 			"frame":{"type":"string"},
 			"track":{"type":"string"},
 			"priority":{"type":"string","enum":["high","medium","low"]},
 			"ownerAgentId":{"type":"string","description":"可选：负责此 issue 的在职 leader agentId；省略时无 leader owner"},
 			"waitingOnIssueId":{"type":"string","description":"可选：同项目内等待的 issue id"}
 		},"required":["projectId","title"],"additionalProperties":false}`, toolIssueCreate)
-	registerTool("issue_list", "列出 issue（任意角色可读）。可按项目/状态/优先级/Track/负责人筛选；默认不含已归档。状态四态：draft（待处理）、open（进行中）、accepted（完成）、cancelled（取消）。", `{
+	registerTool("issue_list", "列出 issue（任意角色可读）。可按项目/状态/优先级/Track/负责人筛选；默认不含已归档。状态：draft（草稿）、discussing（需求讨论/定稿中）、ready（定稿待做）、in_progress（进行中）、accepted（已完成）、cancelled（已取消）；legacy accepting/rejected 显示为 in_progress、closed 显示为 accepted。", `{
 		"type":"object","properties":{
 			"projectId":{"type":"string"},
-			"status":{"type":"string","enum":["draft","open","accepted","cancelled"]},
+			"status":{"type":"string","enum":["draft","discussing","ready","in_progress","accepted","cancelled"]},
 			"track":{"type":"string"},
 			"ownerAgentId":{"type":"string"},
 			"priority":{"type":"string","enum":["high","medium","low"]},
@@ -65,7 +69,7 @@ func registerWorkTools() {
 		},"additionalProperties":false}`, toolIssueList)
 	registerTool("issue_read", "读取 issue 详情（含任务、项目摘要、完整 Playbook 与 Tracks）。任意角色可读。", `{
 		"type":"object","properties":{"issueId":{"type":"string"}},"required":["issueId"],"additionalProperties":false}`, toolIssueRead)
-	registerTool("issue_update", "更新 issue。CoS 可改全部字段（含 owner、状态、归档）；Leader 只能改自己负责 issue 的 frame 且不能带其它字段；Niuma 不可改。状态只能是 draft/open/cancelled（不能直接设 accepted；完成走 Leader 的 final_rollup 请求卡 + CoS 的 decision 批准，归档仅完成/取消可设 archived=true）。", `{
+	registerTool("issue_update", "更新 issue。CoS 可改全部字段（含 owner、状态、归档）；Leader 只能改自己负责 issue 的 frame 且不能带其它字段；Niuma 不可改。状态只能是 draft/discussing/ready/in_progress/cancelled（不能直接设 accepted；完成走 Leader 的 final_rollup 请求卡 + CoS 的 decision 批准，归档仅完成/取消可设 archived=true）。状态流转由人明确确认，系统只建议不自动翻；允许的流转：draft/discussing/ready/in_progress 之间可前进或退回（draft↔discussing↔ready→in_progress），任一活跃态可 cancelled，accepted/cancelled 可重开回 ready/in_progress/discussing。", `{
 		"type":"object","properties":{
 			"issueId":{"type":"string"},
 			"title":{"type":"string"},
@@ -75,7 +79,7 @@ func registerWorkTools() {
 			"priority":{"type":"string","enum":["high","medium","low"]},
 			"waitingOnIssueId":{"type":"string"},
 			"ownerAgentId":{"type":"string","description":"在职 leader agentId；空字符串释放负责人"},
-			"status":{"type":"string","enum":["draft","open","cancelled"]},
+			"status":{"type":"string","enum":["draft","discussing","ready","in_progress","cancelled"]},
 			"archived":{"type":"boolean"}
 		},"required":["issueId"],"additionalProperties":false}`, toolIssueUpdate)
 	registerTool("issue_owner", "issue 归属管理（仅 CoS）。CoS 可 claim（须指定在职 leader）/transfer/release，不受 in-flight 守卫拦截；目标是 active 且未归档的 leader。Leader/Niuma 不可调用（TOOL_FORBIDDEN）；leader 只能通过 issue_update 改自己负责 issue 的 Frame，其它写入受现有 task/白板 in-flight 守卫保护。", `{
@@ -85,6 +89,22 @@ func registerWorkTools() {
 			"ownerAgentId":{"type":"string","description":"仅 CoS：claim 必填目标 active leader；transfer 必填目标 active leader；release 省略或空"},
 			"reason":{"type":"string","description":"可选：写入审计的原因"}
 		},"required":["issueId","action"],"additionalProperties":false}`, toolIssueOwner)
+	registerTool("issue_docs_list", "列出 issue 的关联文档（任意角色可读）：返回该 issue 关联的项目知识库文档列表（path/title/addedBy/addedAt/sortOrder），按查看者读权限过滤（无读权限的文档不返回、不泄露标题）。原文档已从项目知识库删除的条目标 missing=true、available=false 且不返回 title（只用 path 标「已失效」）。", `{
+		"type":"object","properties":{
+			"issueId":{"type":"string"}
+		},"required":["issueId"],"additionalProperties":false}`, toolIssueDocsList)
+	registerTool("issue_docs_add", "给 issue 关联一个项目知识库文档（CoS 任意 issue；Leader 仅自己负责的 issue；Niuma 不可写）。path 必须是该 issue 所在项目知识库里存在且调用者可读的相对路径；外链/URL、绝对路径、'..'、不存在的路径都拒绝为 BAD_ARG。同 issue+path 幂等（重复添加不报错、added=false）；可选 title（默认用文件名）与 sortOrder；成功写审计 issue.doc.add。", `{
+		"type":"object","properties":{
+			"issueId":{"type":"string"},
+			"path":{"type":"string","description":"项目知识库相对路径（如 docs/design.md），必须是已存在的文档；不接受 URL/外链"},
+			"title":{"type":"string","description":"可选显示名（≤300）；省略时用文件名"},
+			"sortOrder":{"type":"integer","description":"可选排序位置（小的在前）"}
+		},"required":["issueId","path"],"additionalProperties":false}`, toolIssueDocsAdd)
+	registerTool("issue_docs_remove", "移除 issue 的关联文档（CoS 任意 issue；Leader 仅自己负责的 issue；Niuma 不可写）。按 issueId+path 幂等删除（不存在不报错、removed=false）；成功写审计 issue.doc.remove。", `{
+		"type":"object","properties":{
+			"issueId":{"type":"string"},
+			"path":{"type":"string","description":"关联文档的项目知识库相对路径"}
+		},"required":["issueId","path"],"additionalProperties":false}`, toolIssueDocsRemove)
 	registerTool("task_create", "创建任务（CoS 任意 issue；Leader 只能在自己负责的 issue；Niuma 拒绝）。dependsOn 是同项目任务 id 数组；显式 ownerAgentId 必须是可运行的 Niuma（Leader/CoS 等其他角色拒绝并报 owner must be a niuma）并自动置 in_progress；省略时任务为 backlog、owner 默认为创建者。仍接受旧 description 作为兼容字段。", `{
 		"type":"object","properties":{
 			"issueId":{"type":"string"},
@@ -96,7 +116,7 @@ func registerWorkTools() {
 			"branch":{"type":"string"},
 			"description":{"type":"string","description":"兼容旧字段"}
 		},"required":["issueId","title"],"additionalProperties":false}`, toolTaskCreate)
-	registerTool("task_read", "读取任务详情（任意角色可读）：顶层保持任务字段（含 brief、completionCriteria、dependsOnIds），并附带 project、playbookInfo（Playbook 元信息：projectId/available/bytes/lines/included 与读取提示）与所属 issue 摘要。默认不内联 Playbook（playbook 为空串），整篇用 playbook_read 读取；显式传 includePlaybook=true 时在 playbook 字段返回完整 Playbook（空回退起步稿）。", `{
+	registerTool("task_read", "读取任务详情（任意角色可读）：顶层保持任务字段（含 brief、completionCriteria、dependsOnIds 与派工锚点 threadRootId/dispatchMessageId/dispatchRoomId），并附带 project、playbookInfo（Playbook 元信息：projectId/available/bytes/lines/included 与读取提示）与所属 issue 摘要。有锚点时 handbackReplyHint = \"room_say reply_to=<threadRootId>\"，anchorNote 标明这是本 task 的回复入口；无锚点旧 task 的锚点字段与 handbackReplyHint 为空、anchorNote 写明「无派工锚点」且不阻塞（照常可读、照常交 Handback 请求卡）。默认不内联 Playbook（playbook 为空串），整篇用 playbook_read 读取；显式传 includePlaybook=true 时在 playbook 字段返回完整 Playbook（空回退起步稿）。", `{
 		"type":"object","properties":{
 			"taskId":{"type":"string"},
 			"includePlaybook":{"type":"boolean","description":"可选，默认 false：true 时在 playbook 字段内联完整 Playbook（空回退起步稿）；默认只返回 playbookInfo，整篇用 playbook_read 读取"}
@@ -114,7 +134,7 @@ func registerWorkTools() {
 			"branch":{"type":"string"},
 			"mrUrl":{"type":"string"}
 		},"required":["taskId"],"additionalProperties":false}`, toolTaskUpdate)
-	registerTool("task_list", "列出某个 issue 下的任务（任意角色可读；含 number、completionCriteria、brief、dependsOnIds）。", `{
+	registerTool("task_list", "列出某个 issue 下的任务（任意角色可读；含 number、completionCriteria、brief、dependsOnIds、派工锚点 threadRootId/dispatchMessageId/dispatchRoomId 与 handbackReplyHint）。有锚点时 handbackReplyHint = \"room_say reply_to=<threadRootId>\"；无锚点旧 task 这些字段为空（不阻塞，照常可读可交 Handback）。", `{
 		"type":"object","properties":{"issueId":{"type":"string"}},"required":["issueId"],"additionalProperties":false}`, toolTaskList)
 	registerTool("task_assign", "把任务指派给可运行的 niuma（只能 CoS 或负责该 issue 的 Leader；leader 仅自己的 niuma，cos 可指派任意 niuma）或自己/置空；目标 owner 必须是自己或 Niuma（不能指派给 runnable 的 Leader/CoS），且必须可运行（starting/idle/running/stalled），stopped/error/archived/created/missing 显式拒绝并写 task.assign.rejected 审计（不自动启动/改派）；成功指派到可运行目标时任务自动置 in_progress（task.assign 审计记录 fromStatus/toStatus），置空时 in_progress 回 backlog。D3 §2.1 任务组。", `{
 		"type":"object","properties":{
@@ -132,6 +152,10 @@ func registerWorkTools() {
 			"taskId":{"type":"string"},
 			"text":{"type":"string"}
 		},"required":["taskId","text"],"additionalProperties":false}`, toolTaskNote)
+	registerTool("request_withdraw", "提交者撤回自己尚未裁决的 handback 请求（裁决前；已裁决/已撤回/已 superseded 返回 CONFLICT，非作者 FORBIDDEN）。替换 = 重发一张同 task 的 handback 卡，旧卡自动 superseded。", `{
+		"type":"object","properties":{
+			"requestMessageId":{"type":"string","description":"pending handback 请求的消息 id（见 work_overview.pendingHandbacks 或 room_read）"}
+		},"required":["requestMessageId"],"additionalProperties":false}`, toolRequestWithdraw)
 }
 
 // ----- project tools -----

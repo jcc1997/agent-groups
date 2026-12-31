@@ -18,6 +18,27 @@ import {
 } from '../../src/lib/roomList'
 import { resetDraftCacheForTests } from '../../src/lib/drafts'
 import { resetOutboxCacheForTests } from '../../src/lib/outbox'
+import {
+  NAV_SIDEBAR_WIDTH_DEFAULT,
+  NAV_SIDEBAR_WIDTH_KEY,
+  NAV_SIDEBAR_WIDTH_MAX,
+  NAV_SIDEBAR_WIDTH_MIN,
+  ROOM_LIST_COLLAPSED_KEY,
+  ROOM_SIDEBAR_WIDTH_DEFAULT,
+  ROOM_SIDEBAR_WIDTH_KEY,
+  ROOM_SIDEBAR_WIDTH_MAX,
+  ROOM_SIDEBAR_WIDTH_MIN,
+  clampNavSidebarWidth,
+  clampRoomSidebarWidth,
+  parseNavSidebarWidth,
+  parseRoomSidebarWidth,
+  readNavSidebarWidth,
+  readRoomListCollapsed,
+  readRoomSidebarWidth,
+  writeNavSidebarWidth,
+  writeRoomListCollapsed,
+  writeRoomSidebarWidth,
+} from '../../src/lib/sidebarPrefs'
 
 function envelope(payload: unknown, status = 200): Response {
   return {
@@ -966,5 +987,257 @@ describe('TeamAvatar fixed grid', () => {
     // avatar child is a block filling the cell.
     expect(style).toMatch(/\.team-avatar-cell\s*\{[^}]*line-height:\s*0/)
     expect(style).toMatch(/\.team-avatar-cell :deep\(\.avatar\)\s*\{[^}]*display:\s*block/)
+  })
+})
+
+describe('room list scrollbar and overflow (issue #37)', () => {
+  it('hides the list scrollbar, keeps it scrollable, and blocks horizontal overflow', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const sfc = readFileSync(
+      resolve(process.cwd(), 'src/components/leader/DesktopLeaderIndex.vue'),
+      'utf8',
+    )
+    const style = sfc.slice(sfc.indexOf('<style'))
+    // Strip block comments so explanatory prose cannot satisfy or trip the
+    // declaration assertions below.
+    const inner = (style.match(/\.leader-index-inner\s*\{[^}]*\}/)?.[0] ?? '').replace(/\/\*[\s\S]*?\*\//g, '')
+    expect(inner).toMatch(/scrollbar-width:\s*none/)
+    expect(inner).toMatch(/overflow-x:\s*hidden/)
+    expect(inner).toMatch(/min-width:\s*0/)
+    // #96: the -12px gutter must not be re-clamped; a max-width here squeezes
+    // the inner's margin box to the aside width and clips the list on the right.
+    expect(inner).not.toMatch(/max-width/)
+    expect(style).toMatch(/\.leader-index-inner::-webkit-scrollbar\s*\{[^}]*display:\s*none/)
+
+    // The list still scrolls vertically (wheel / keyboard) in the desktop layout.
+    const appCss = readFileSync(resolve(process.cwd(), 'src/styles/app.css'), 'utf8')
+    expect(appCss).toMatch(/\.leader-index > \.leader-index-inner \{[^}]*overflow-y:\s*auto/)
+    // The gutter that keeps the active row's ::before bar visible stays in place.
+    expect(appCss).toMatch(
+      /\.leader-index > \.leader-index-inner \{[^}]*margin-left: calc\(var\(--space-3\) \* -1\);[^}]*padding-left: var\(--space-3\);/,
+    )
+    // Rail labels stay clipped inside the collapsed sidebar.
+    expect(style).toMatch(/:global\(\.leader-layout\.is-open \.leader-rail-meta\)\s*\{[^}]*max-width:\s*100%/)
+  })
+})
+
+describe('room sidebar archived toggle narrow state (issue #62)', () => {
+  function props(overrides: Record<string, unknown> = {}) {
+    return {
+      rooms: ROOMS,
+      agents: AGENTS,
+      leaders: buildLeaderViews(AGENTS, []),
+      activeRoomId: 'room-leader-1',
+      showArchived: false,
+      archivedCount: 2,
+      onToggleArchived: vi.fn(),
+      onSelectRoom: vi.fn(),
+      onClickIndex: vi.fn(),
+      onFocusList: vi.fn(),
+      onPointerDown: vi.fn(),
+      ...overrides,
+    }
+  }
+
+  it('keeps the archived toggle in the expanded list and drops it when collapsed', async () => {
+    const expandedProps = props()
+    const expanded = mount(DesktopLeaderIndex, { attachTo: document.body, props: expandedProps })
+    const toggle = expanded.get('[data-testid="leader-toggle-archived"]')
+    expect(toggle.text()).toBe('显示已归档 (2)')
+    await toggle.trigger('click')
+    expect(expandedProps.onToggleArchived).toHaveBeenCalledTimes(1)
+    expanded.unmount()
+
+    const collapsed = mount(DesktopLeaderIndex, {
+      attachTo: document.body,
+      props: props({ collapsed: true }),
+    })
+    expect(collapsed.find('[data-testid="leader-toggle-archived"]').exists()).toBe(false)
+    collapsed.unmount()
+  })
+
+  it('also hides the archived toggle on narrow screens (max-width: 720px)', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const sfc = readFileSync(
+      resolve(process.cwd(), 'src/components/leader/DesktopLeaderIndex.vue'),
+      'utf8',
+    )
+    const style = sfc.slice(sfc.indexOf('<style'))
+    expect(style).toMatch(
+      /@media\s*\(max-width:\s*720px\)\s*\{\s*\.archived-toggle\s*\{\s*display:\s*none;\s*\}\s*\}/,
+    )
+  })
+})
+
+describe('room sidebar preferences (issue #43)', () => {
+  it('defaults, clamps and rejects invalid stored sidebar widths', () => {
+    expect(readRoomSidebarWidth()).toBe(ROOM_SIDEBAR_WIDTH_DEFAULT)
+    expect(clampRoomSidebarWidth(10)).toBe(ROOM_SIDEBAR_WIDTH_MIN)
+    expect(clampRoomSidebarWidth(9999)).toBe(ROOM_SIDEBAR_WIDTH_MAX)
+    expect(clampRoomSidebarWidth(Number.NaN)).toBe(ROOM_SIDEBAR_WIDTH_DEFAULT)
+    expect(parseRoomSidebarWidth(null)).toBeNull()
+    expect(parseRoomSidebarWidth('  ')).toBeNull()
+    expect(parseRoomSidebarWidth('abc')).toBeNull()
+    expect(parseRoomSidebarWidth('9999')).toBeNull()
+    expect(parseRoomSidebarWidth('300')).toBe(300)
+
+    localStorage.setItem(ROOM_SIDEBAR_WIDTH_KEY, 'abc')
+    expect(readRoomSidebarWidth()).toBe(ROOM_SIDEBAR_WIDTH_DEFAULT)
+    localStorage.setItem(ROOM_SIDEBAR_WIDTH_KEY, '9999')
+    expect(readRoomSidebarWidth()).toBe(ROOM_SIDEBAR_WIDTH_DEFAULT)
+
+    writeRoomSidebarWidth(320)
+    expect(localStorage.getItem(ROOM_SIDEBAR_WIDTH_KEY)).toBe('320')
+    expect(readRoomSidebarWidth()).toBe(320)
+    writeRoomSidebarWidth(9999)
+    expect(readRoomSidebarWidth()).toBe(ROOM_SIDEBAR_WIDTH_MAX)
+  })
+
+  it('persists the room list expanded/collapsed state with an unset default', () => {
+    expect(readRoomListCollapsed()).toBeNull()
+    writeRoomListCollapsed(false)
+    expect(localStorage.getItem(ROOM_LIST_COLLAPSED_KEY)).toBe('0')
+    expect(readRoomListCollapsed()).toBe(false)
+    writeRoomListCollapsed(true)
+    expect(readRoomListCollapsed()).toBe(true)
+    localStorage.setItem(ROOM_LIST_COLLAPSED_KEY, 'garbage')
+    expect(readRoomListCollapsed()).toBeNull()
+  })
+
+  it('defaults, clamps, persists and rejects invalid global nav widths (#228)', () => {
+    expect(readNavSidebarWidth()).toBe(NAV_SIDEBAR_WIDTH_DEFAULT)
+    expect(clampNavSidebarWidth(10)).toBe(NAV_SIDEBAR_WIDTH_MIN)
+    expect(clampNavSidebarWidth(9999)).toBe(NAV_SIDEBAR_WIDTH_MAX)
+    expect(clampNavSidebarWidth(Number.NaN)).toBe(NAV_SIDEBAR_WIDTH_DEFAULT)
+    expect(parseNavSidebarWidth('abc')).toBeNull()
+    expect(parseNavSidebarWidth('40')).toBeNull()
+    expect(parseNavSidebarWidth('400')).toBeNull()
+    expect(parseNavSidebarWidth('260')).toBe(260)
+
+    localStorage.setItem(NAV_SIDEBAR_WIDTH_KEY, 'garbage')
+    expect(readNavSidebarWidth()).toBe(NAV_SIDEBAR_WIDTH_DEFAULT)
+    localStorage.setItem(NAV_SIDEBAR_WIDTH_KEY, '999')
+    expect(readNavSidebarWidth()).toBe(NAV_SIDEBAR_WIDTH_DEFAULT)
+
+    writeNavSidebarWidth(264)
+    expect(localStorage.getItem(NAV_SIDEBAR_WIDTH_KEY)).toBe('264')
+    expect(readNavSidebarWidth()).toBe(264)
+    writeNavSidebarWidth(9999)
+    expect(readNavSidebarWidth()).toBe(NAV_SIDEBAR_WIDTH_MAX)
+  })
+})
+
+describe('room sidebar width and expansion persistence (issue #43)', () => {
+  const baseProps = () => ({
+    rooms: ROOMS,
+    agents: AGENTS,
+    leaders: buildLeaderViews(AGENTS, []),
+    activeRoomId: 'room-leader-1',
+    onSelectRoom: vi.fn(),
+    onClickIndex: vi.fn(),
+    onFocusList: vi.fn(),
+    onPointerDown: vi.fn(),
+  })
+
+  it('restores a stored width and clamps drag moves while preventing text selection', async () => {
+    localStorage.setItem(ROOM_SIDEBAR_WIDTH_KEY, '360')
+    const wrapper = mount(DesktopLeaderIndex, { attachTo: document.body, props: baseProps() })
+    const resizer = wrapper.get('[data-testid="room-sidebar-resizer"]')
+    expect(resizer.attributes('aria-valuenow')).toBe('360')
+    expect(wrapper.attributes('style')).toContain('--room-sidebar-width: 360px')
+
+    await resizer.trigger('pointerdown', { clientX: 360, button: 0 })
+    expect(document.body.style.userSelect).toBe('none')
+    window.dispatchEvent(new MouseEvent('pointermove', { clientX: 900 }))
+    await nextTick()
+    expect(wrapper.get('[data-testid="room-sidebar-resizer"]').attributes('aria-valuenow')).toBe(
+      String(ROOM_SIDEBAR_WIDTH_MAX),
+    )
+    expect(localStorage.getItem(ROOM_SIDEBAR_WIDTH_KEY)).toBe(String(ROOM_SIDEBAR_WIDTH_MAX))
+    window.dispatchEvent(new MouseEvent('pointerup'))
+    expect(document.body.style.userSelect).toBe('')
+    expect(document.body.style.cursor).toBe('')
+    wrapper.unmount()
+  })
+
+  it('resizes with arrow keys and the width survives a remount', async () => {
+    const first = mount(DesktopLeaderIndex, { attachTo: document.body, props: baseProps() })
+    const resizer = first.get('[data-testid="room-sidebar-resizer"]')
+    await resizer.trigger('keydown', { key: 'ArrowLeft' })
+    const widened = ROOM_SIDEBAR_WIDTH_DEFAULT - 16
+    expect(resizer.attributes('aria-valuenow')).toBe(String(widened))
+    expect(localStorage.getItem(ROOM_SIDEBAR_WIDTH_KEY)).toBe(String(widened))
+    first.unmount()
+
+    const second = mount(DesktopLeaderIndex, { attachTo: document.body, props: baseProps() })
+    expect(second.get('[data-testid="room-sidebar-resizer"]').attributes('aria-valuenow')).toBe(
+      String(widened),
+    )
+    second.unmount()
+  })
+
+  it('persists expanded/collapsed changes and restores an expanded list after a reload', async () => {
+    const onSearchExpand = vi.fn()
+    const first = mount(DesktopLeaderIndex, {
+      attachTo: document.body,
+      props: { ...baseProps(), collapsed: true, onSearchExpand },
+    })
+    // First visit: nothing stored yet, so the route default (collapsed) is kept.
+    await flushPromises()
+    await nextTick()
+    expect(onSearchExpand).not.toHaveBeenCalled()
+
+    await first.setProps({ collapsed: false })
+    expect(localStorage.getItem(ROOM_LIST_COLLAPSED_KEY)).toBe('0')
+    await first.setProps({ collapsed: true })
+    expect(localStorage.getItem(ROOM_LIST_COLLAPSED_KEY)).toBe('1')
+    first.unmount()
+
+    // A reload with the expanded preference asks the parent to expand the list.
+    localStorage.setItem(ROOM_LIST_COLLAPSED_KEY, '0')
+    const second = mount(DesktopLeaderIndex, {
+      attachTo: document.body,
+      props: { ...baseProps(), collapsed: true, onSearchExpand },
+    })
+    await flushPromises()
+    await nextTick()
+    expect(onSearchExpand).toHaveBeenCalledTimes(1)
+    second.unmount()
+  })
+
+  it('keeps every :global() selector whole so Vue cannot mangle the scoped CSS (regression)', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const sfc = readFileSync(
+      resolve(process.cwd(), 'src/components/leader/DesktopLeaderIndex.vue'),
+      'utf8',
+    )
+    const style = sfc.slice(sfc.indexOf('<style'))
+    const css = style.replace(/\/\*[\s\S]*?\*\//g, '')
+    // Vue's scoped compiler turns `global(A) B { ... }` into `A { ... }`,
+    // dropping B; that once hid the whole leader layout. Each :global(...) must
+    // wrap the complete selector, so only `{` may follow its closing paren.
+    const re = /:global\(/g
+    const trailing: string[] = []
+    let match: RegExpExecArray | null
+    while ((match = re.exec(css))) {
+      let depth = 1
+      let i = match.index + match[0].length
+      while (i < css.length && depth > 0) {
+        if (css[i] === '(') depth++
+        else if (css[i] === ')') depth--
+        i++
+      }
+      const brace = css.indexOf('{', i)
+      trailing.push(css.slice(i, brace < 0 ? undefined : brace).trim())
+    }
+    expect(trailing.length).toBeGreaterThan(0)
+    expect(trailing).toEqual(trailing.map(() => ''))
+    // The resizer-hiding rule stays inside a single :global(...).
+    expect(style).toMatch(
+      /:global\(\.leader-layout:not\(\.is-narrow\) \.leader-index-resizer\)\s*\{\s*display:\s*none;\s*\}/,
+    )
   })
 })

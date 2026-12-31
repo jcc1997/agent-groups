@@ -284,7 +284,7 @@ describe('issue list rendering', () => {
     const pendingRow = rowById(wrapper, 'iss-pending')
     expect(pendingRow.get('[data-testid="issue-row-number"]').text()).toBe('#1')
     expect(pendingRow.get('[data-testid="issue-row-title"]').text()).toBe('待批 issue')
-    expect(pendingRow.get('[data-testid="issue-row-status-label"]').text()).toBe('待处理')
+    expect(pendingRow.get('[data-testid="issue-row-status-label"]').text()).toBe('草稿')
     expect(pendingRow.get('[data-testid="issue-row-pending"]').text()).toBe('等 CoS 批')
     expect(pendingRow.get('[data-testid="issue-row-leader"]').text()).toContain('Leader Alpha')
     expect(pendingRow.get('[data-testid="issue-row-leader"] .ui-avatar').attributes('title')).toBe('Leader Alpha')
@@ -297,13 +297,13 @@ describe('issue list rendering', () => {
 
     const longRow = rowById(wrapper, 'iss-long')
     expect(longRow.get('[data-testid="issue-row-title"]').attributes('title')).toBe(longTitle)
-    expect(longRow.get('[data-testid="issue-row-status-label"]').text()).toBe('完成')
+    expect(longRow.get('[data-testid="issue-row-status-label"]').text()).toBe('已完成')
     expect(longRow.get('[data-testid="issue-row-priority"]').text()).toBe('中')
     expect(longRow.get('[data-testid="issue-row-leader"]').text()).toContain('Leader Beta')
     expect(longRow.get('[data-testid="issue-row-leader"] .ui-avatar').exists()).toBe(true)
 
     const openRow = rowById(wrapper, 'iss-open')
-    expect(openRow.get('[data-testid="issue-row-status-label"]').text()).toBe('进行中')
+    expect(openRow.get('[data-testid="issue-row-status-label"]').text()).toBe('需求讨论 / 定稿中')
     expect(openRow.get('[data-testid="issue-row-tasks"]').text()).toBe('0/0')
     expect(openRow.get('[data-testid="issue-row-priority"]').text()).toBe('低')
     expect(openRow.get('[data-testid="issue-row-leader"]').text()).toContain('未指派')
@@ -311,7 +311,7 @@ describe('issue list rendering', () => {
     expect(openRow.find('[data-testid="issue-row-pending"]').exists()).toBe(false)
 
     const cancelRow = rowById(wrapper, 'iss-cancel')
-    expect(cancelRow.get('[data-testid="issue-row-status-label"]').text()).toBe('取消')
+    expect(cancelRow.get('[data-testid="issue-row-status-label"]').text()).toBe('已取消')
     expect(cancelRow.get('[data-testid="issue-row-priority"]').text()).toBe('—')
     expect(cancelRow.get('[data-testid="issue-row-number"]').text()).toBe('#4')
 
@@ -480,7 +480,7 @@ describe('issue list empty states and create dialog', () => {
     expect(hub.writes()).toEqual([])
 
     await titleInput.setValue('  新 issue  ')
-    await dialog.get('[data-testid="issue-goal-input"]').setValue('背景和想要的结果')
+    await dialog.get('[data-testid="issue-goal-input"]').setValue('背景和目标')
     await trackSelect.setValue('前端')
     await prioritySelect.setValue('high')
     await leaderSelect.setValue('leader-a')
@@ -495,7 +495,7 @@ describe('issue list empty states and create dialog', () => {
     expect(writes[0]).toMatchObject({ method: 'POST', path: '/api/v1/projects/proj-1/issues' })
     expect(writes[0]!.body).toEqual({
       title: '新 issue',
-      goal: '背景和想要的结果',
+      goal: '背景和目标',
       track: '前端',
       priority: 'high',
       ownerAgentId: 'leader-a',
@@ -786,7 +786,7 @@ describe('issue list SSE realtime', () => {
     })
     const first = await mountProjectPage('/projects/proj-1/issues/iss-a', hub)
     await flushPromises()
-    expect(first.wrapper.get('[data-testid="issue-status"]').text()).toBe('进行中')
+    expect(first.wrapper.get('[data-testid="issue-status"]').text()).toBe('需求讨论 / 定稿中')
     first.wrapper.unmount()
 
     // The cascade finishes while the Boss is on another route; only the
@@ -799,7 +799,7 @@ describe('issue list SSE realtime', () => {
 
     const second = await mountProjectPage('/projects/proj-1/issues/iss-a', hub)
     await flushSse()
-    expect(second.wrapper.get('[data-testid="issue-status"]').text()).toBe('完成')
+    expect(second.wrapper.get('[data-testid="issue-status"]').text()).toBe('已完成')
   })
 
   it('coalesces rapid issue/task events so forced project reloads never overlap', async () => {
@@ -855,6 +855,10 @@ describe('issue list layout feedback 114-115', () => {
     fs.readFileSync(path.join(process.cwd(), 'src/components/project/IssueList.vue'), 'utf8')
   const desktopProjectSource = () =>
     fs.readFileSync(path.join(process.cwd(), 'src/components/project/DesktopProjectPage.vue'), 'utf8')
+  const listSurfaceSource = () =>
+    fs.readFileSync(path.join(process.cwd(), 'src/components/ui/ListSurface.vue'), 'utf8')
+  const appCssSource = () =>
+    fs.readFileSync(path.join(process.cwd(), 'src/styles/app.css'), 'utf8')
   const gridColumns = (source: string): string[] => {
     const match = source.match(/grid-template-columns:\s*([^;]+);/)
     if (!match) throw new Error('grid-template-columns missing')
@@ -934,22 +938,28 @@ describe('issue list layout feedback 114-115', () => {
     const source = issueListSource()
     expect(source).toMatch(/\.issue-list-head,\s*\.issue-row\s*\{[^}]*grid-template-columns:/s)
     expect(source).toMatch(/\.issue-list-head,\s*\.issue-row\s*\{[^}]*min-width:\s*760px/s)
-    expect(source).toMatch(/\.issue-list\s*\{[^}]*overflow-x:\s*auto/s)
+    // The shared ListSurface owns the horizontal scroll model.
+    expect(listSurfaceSource()).toMatch(/\.ui-list-surface--scroll\s*\{[^}]*overflow:\s*auto/s)
     expect(source).toMatch(/\.issue-row-title\s*\{[^}]*min-width:\s*0/s)
   })
 
   it('147 gives issue-list its own bounded scroll container with a sticky header', async () => {
     const source = issueListSource()
-    const listRule = source.match(/\.issue-list\s*\{([^}]*)\}/)
-    expect(listRule, '.issue-list rule').toBeTruthy()
-    const body = listRule![1]!
-    expect(body).toMatch(/max-height:\s*(min\([^)]*\)|\d+px)/)
-    expect(body).toMatch(/overflow-y:\s*auto/)
-    expect(body).toMatch(/border:\s*1px solid var\(--hair\)/)
-    expect(body).toMatch(/border-radius:/)
-    expect(body).toMatch(/background:/)
-    const headRule = source.match(/\.issue-list-head\s*\{([^}]*)\}/)
-    expect(headRule, '.issue-list-head rule').toBeTruthy()
+    // Surface + sticky-head primitives are now shared (ListSurface + .ui-list-head).
+    const surface = listSurfaceSource()
+    const surfaceRule = surface.match(/\.ui-list-surface\s*\{([^}]*)\}/)
+    expect(surfaceRule, '.ui-list-surface rule').toBeTruthy()
+    expect(surfaceRule![1]!).toMatch(/border:\s*1px solid var\(--hair\)/)
+    expect(surfaceRule![1]!).toMatch(/border-radius:/)
+    expect(surfaceRule![1]!).toMatch(/background:/)
+    const scrollRule = surface.match(/\.ui-list-surface--scroll\s*\{([^}]*)\}/)
+    expect(scrollRule, '.ui-list-surface--scroll rule').toBeTruthy()
+    expect(scrollRule![1]!).toMatch(/max-height:\s*(min\([^)]*\)|\d+px)/)
+    expect(scrollRule![1]!).toMatch(/overflow:\s*auto/)
+    expect(source).toMatch(/<ListSurface[^>]*test-id="issue-list"/s)
+    expect(source).toMatch(/class="ui-list-head issue-list-head"/)
+    const headRule = appCssSource().match(/\.ui-list-head\s*\{([^}]*)\}/)
+    expect(headRule, '.ui-list-head rule').toBeTruthy()
     expect(headRule![1]).toMatch(/position:\s*sticky/)
     expect(headRule![1]).toMatch(/top:\s*0/)
     expect(headRule![1]).toMatch(/background:/)
@@ -1053,7 +1063,7 @@ describe('IssueList row accessible name', () => {
     const pendingRow = rows.find((row) => row.attributes('data-issue-id') === 'iss-a11y')!
     expect(pendingRow.text()).toContain('#7')
     expect(pendingRow.text()).toContain('可访问名称 issue')
-    expect(pendingRow.text()).toContain('进行中')
+    expect(pendingRow.text()).toContain('需求讨论 / 定稿中')
     expect(pendingRow.text()).toContain('等 CoS 批')
     expect(pendingRow.text()).toContain('Leader Alpha')
     expect(pendingRow.text()).toContain('2/5')

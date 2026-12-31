@@ -200,7 +200,8 @@ func TestAgentFacingPromptAndSkillGuidance(t *testing.T) {
 		"lead-niuma":        {"`task_create`", "`task_assign`", "ownerAgentId 填该 Niuma 的 agentId", "`mentions: [niumaAgentId]`", "空 = 全体 Niuma", "文本里的「@名字」不路由", "`worker_list`", "`lastError`", "`worker_config`", "`worker_restart`", "`worker_continue`", "`worker_reset_session`", "`worker_archive`", "换节点/权限找 CoS"},
 		"do-task":           {"`task_read`", "`playbook_read`", "taskId 填自己的任务"},
 		"kickoff-project":   {"`agent_start`", "Niuma 创建即启动"},
-		"advance-issue":     {"`issue_list`", "`hub_search`", "自检表", "交付范围", "字节数/sha"},
+		"advance-issue":     {"`issue_list`", "`hub_search`", "自检表", "交付范围", "字节数/sha", "不自行合 main", "按项目约定", "issue 验收请求"},
+		"review-frame":      {"验收请求", "沿用现有 request 卡", "不新增 kind", "项目侧合入成功后才", "不进 main"},
 		"write-frame":       {"`issue_update`", "只改 frame"},
 		"chat-requirements": {"`board_edit`", "`board_read`"},
 	}
@@ -548,7 +549,7 @@ func TestAgentFacingToolDescriptionsAndHints(t *testing.T) {
 	env := newAppEnv(t)
 	notCaughtUp := env.app.sayNotCaughtUpError(context.Background(), shared.Agent{}, []shared.Message{{
 		ID: "msg_blocking", RoomID: "room_not_caught_up", Seq: 4,
-	}})
+	}}, "")
 	guidanceContainsAll(t, "NOT_CAUGHT_UP hint", notCaughtUp.Hint,
 		[]string{"details.messages", "blocking new message", "already marked read", "room_say", "room_read", "roomId", "room_not_caught_up", "reply_to"},
 		[]string{"wait", "restart", "CoS", "cursor", "dead-letter", "envelope", "delivery", "room_enter", "agent_retry", "switch_model", "memory_capture"},
@@ -557,8 +558,28 @@ func TestAgentFacingToolDescriptionsAndHints(t *testing.T) {
 		t.Fatalf("NOT_CAUGHT_UP hint should lead with room_say (direct reply) before room_read: %q", notCaughtUp.Hint)
 	}
 	guidanceContainsAll(t, "delivery.failed hint", deliveryFailureHint,
-		[]string{"worker_start", "worker_continue", "agent_start", "agent_continue", "delivery_requeue", "CoS", "改派", "不会自动"},
-		[]string{"agent_retry", "switch_model", "memory_capture", "Boss"},
+		[]string{"未丢弃", "不会自动", "按管理链", "lead-niuma", "talk-to-leaders", "Niuma 找自己的 Leader"},
+		noticeHintStepToolWords,
+	)
+}
+
+// noticeHintStepToolWords are the recovery-step tool names (and Boss) that
+// agent.error / delivery.failed hints must no longer expand: the hints keep
+// only event facts plus a short skill reference, while the recovery steps
+// live in the role prompts and skills.
+var noticeHintStepToolWords = []string{
+	"worker_config", "worker_continue", "worker_restart", "worker_start", "worker_list",
+	"node_list", "agent_update", "agent_continue", "agent_restart", "agent_get", "agent_start",
+	"delivery_requeue", "switch_model", "agent_retry", "memory_capture", "Boss",
+}
+
+// TestDeliveryFailureHint pins that the delivery.failed hint is shortened to
+// the event facts (not dropped; no auto-restart/reassign/replay) plus a short
+// skill reference, without expanding recovery tools or naming Boss.
+func TestDeliveryFailureHint(t *testing.T) {
+	guidanceContainsAll(t, "delivery.failed hint", deliveryFailureHint,
+		[]string{"未丢弃", "不会自动", "重启", "改派", "重放", "按管理链", "lead-niuma", "talk-to-leaders", "Niuma 找自己的 Leader"},
+		noticeHintStepToolWords,
 	)
 }
 
@@ -795,44 +816,37 @@ func TestAgentHintsPutExecutablePathsBeforeBossSteps(t *testing.T) {
 	)
 }
 
-// TestAgentErrorNoticeHintsByRecipientRole pins the manager-runtime chain in
-// agent.error hints: Niuma errors tell its Leader to use worker_* tools, CoS
-// only assists/handles a Leader error with agent_*, and no hint names removed
-// tools or Boss. Each role gets only commands it can actually call.
+// TestAgentErrorNoticeHintsByRecipientRole pins the management-chain hint on
+// agent.error notices: each recipient branch keeps only the event fact, its
+// management-chain ownership and a short skill reference; recovery steps and
+// tool names live in role prompts/skills, and no hint names them or Boss.
 func TestAgentErrorNoticeHintsByRecipientRole(t *testing.T) {
-	banned := []string{"switch_model", "agent_retry", "memory_capture", "Boss"}
-	for _, kind := range []string{"model_unavailable", "runtime_error"} {
-		leaderHint := agentErrorNoticeHint(kind, shared.RoleNiuma, shared.RoleLeader)
-		wants := []string{"worker_list", "lastError", "worker_config", "worker_continue", "worker_restart", "CoS"}
-		if kind == "model_unavailable" {
-			wants = append(wants, "node_list")
-		}
-		guidanceContainsAll(t, "niuma->leader hint "+kind, leaderHint, wants, append(banned, "agent_update", "agent_start", "agent_continue"))
-		guidanceContainsAll(t, "niuma->leader hint "+kind, leaderHint,
-			[]string{"model", "runtime", "provider"}, nil)
+	banned := noticeHintStepToolWords
+	leaderHint := agentErrorNoticeHint(shared.RoleNiuma, shared.RoleLeader)
+	guidanceContainsAll(t, "niuma->leader hint", leaderHint,
+		[]string{"你名下 Niuma 出错", "按管理链", "lead-niuma", "「Niuma 出错」"}, banned)
 
-		cosNiumaHint := agentErrorNoticeHint(kind, shared.RoleNiuma, shared.RoleCoS)
-		cosWants := []string{"已通知它的 Leader", "agent_get", "agent_update", "agent_continue", "agent_restart", "worker_continue"}
-		if kind == "model_unavailable" {
-			cosWants = append(cosWants, "node_list")
-		}
-		guidanceContainsAll(t, "niuma->cos hint "+kind, cosNiumaHint, cosWants,
-			append(banned, "请 CoS 用 worker", "CoS 用 worker_config", "CoS 用 worker_start", "CoS 用 worker_restart", "CoS 用 worker_continue"))
+	cosNiumaHint := agentErrorNoticeHint(shared.RoleNiuma, shared.RoleCoS)
+	guidanceContainsAll(t, "niuma->cos hint", cosNiumaHint,
+		[]string{"已通知它的 Leader", "talk-to-leaders", "「Niuma 出错」", "兜底"}, banned)
 
-		cosLeaderHint := agentErrorNoticeHint(kind, shared.RoleLeader, shared.RoleCoS)
-		cosLeaderWants := []string{"agent_get", "lastError", "agent_update", "model", "runtime", "provider", "agent_continue", "agent_restart"}
-		if kind == "model_unavailable" {
-			cosLeaderWants = append(cosLeaderWants, "node_list")
-		}
-		guidanceContainsAll(t, "leader->cos hint "+kind, cosLeaderHint, cosLeaderWants,
-			append(banned, "worker_"))
+	cosLeaderHint := agentErrorNoticeHint(shared.RoleLeader, shared.RoleCoS)
+	guidanceContainsAll(t, "leader->cos hint", cosLeaderHint,
+		[]string{"按管理链", "由你处理", "talk-to-leaders", "「Leader 没回 / 出错」"}, banned)
+
+	defaultHint := agentErrorNoticeHint("", "")
+	guidanceContainsAll(t, "default hint", defaultHint,
+		[]string{"按管理链", "Niuma 找 Leader", "Leader 找 CoS"}, banned)
+
+	if leaderHint == cosNiumaHint || cosNiumaHint == cosLeaderHint || leaderHint == cosLeaderHint {
+		t.Fatalf("role hints must stay distinct: leader=%q cosNiuma=%q cosLeader=%q", leaderHint, cosNiumaHint, cosLeaderHint)
 	}
 }
 
 // TestAgentErrorNoticePayloadHintPerRecipient pins that one Niuma error
-// episode writes distinct per-recipient hints: the Leader notice names its
-// worker_* tools while the CoS notice describes the Leader-owned chain and
-// CoS's agent_* fallback.
+// episode writes distinct per-recipient hints: the Leader notice keeps the
+// event fact + lead-niuma reference while the CoS notice keeps "already
+// notified its Leader" + talk-to-leaders fallback, without expanding tools.
 func TestAgentErrorNoticePayloadHintPerRecipient(t *testing.T) {
 	f := newManagerFixture(t)
 	managerInjectError(t, f.env, f.niumaA)
@@ -855,11 +869,11 @@ func TestAgentErrorNoticePayloadHintPerRecipient(t *testing.T) {
 	leaderHint := payloadHint(f.leaderA)
 	cosHint := payloadHint(f.cosID)
 	guidanceContainsAll(t, "niuma error leader notice hint", leaderHint,
-		[]string{"worker_list", "lastError", "worker_config", "worker_continue", "worker_restart", "node_list", "CoS"},
-		[]string{"switch_model", "agent_retry", "memory_capture", "Boss", "agent_update", "agent_start"})
+		[]string{"你名下 Niuma 出错", "按管理链", "lead-niuma", "「Niuma 出错」"},
+		noticeHintStepToolWords)
 	guidanceContainsAll(t, "niuma error cos notice hint", cosHint,
-		[]string{"已通知它的 Leader", "agent_get", "agent_update", "agent_continue", "agent_restart", "worker_continue", "node_list"},
-		[]string{"switch_model", "agent_retry", "memory_capture", "Boss", "请 CoS 用 worker", "CoS 用 worker_config", "CoS 用 worker_start", "CoS 用 worker_restart"})
+		[]string{"已通知它的 Leader", "talk-to-leaders", "「Niuma 出错」", "兜底"},
+		noticeHintStepToolWords)
 	if leaderHint == cosHint {
 		t.Fatalf("leader and cos notices share one hint, want role-specific hints")
 	}

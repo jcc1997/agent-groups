@@ -1,3 +1,11 @@
+---
+id: write-frame
+title: 写 Frame
+description: 接到 issue 先看真实材料，先写怎样算完成，再倒推动哪里和拆哪些 task。
+defaultRoles: [leader]
+order: 6
+---
+
 # 写 Frame
 
 **什么时候用：** 接到 issue，或者做到一半发现原来的 Frame 不对。
