@@ -91,6 +91,8 @@ func (s *Server) handleNodeWS(w http.ResponseWriter, r *http.Request) {
 	// Bind the in-memory connection evidence to this hello's epoch (resets
 	// any previous connection's digest/pong timestamps).
 	s.app.RecordNodeConnected(node.ID, connEpoch)
+	// Additive lifecycle (old nodes omit it → "" and keep existing behavior).
+	s.app.RecordNodeLifecycle(node.ID, hello.Lifecycle)
 	s.log.Info("node websocket connected", "nodeId", node.ID, "name", node.Name, "agents", len(hello.Agents), "epoch", connEpoch)
 	// Build compatibility is advisory at handshake time: incompatible nodes
 	// still connect (so they can be updated), but the hub logs and surfaces it
