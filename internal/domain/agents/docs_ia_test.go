@@ -333,33 +333,14 @@ func TestDocsIAInternalDocsNotInRepo(t *testing.T) {
 		}
 	}
 
-	// No markdown records remain under the old record directories.
+	// No records remain under the old record directories: static reviews and
+	// trial records/evidence are team-internal (Hub-only). Trial evidence JSON
+	// was archived to the Hub project knowledge (the raw JSON stays in git
+	// history), so nothing may live under docs/project/trials in the repo.
 	for _, dir := range []string{"docs/project/static-reviews", "docs/project/trials"} {
-		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(dir))); err != nil {
-			continue
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(dir))); err == nil {
+			t.Errorf("%s must not exist in the repo (team records are Hub-only)", dir)
 		}
-		if got := docsIAMarkdownFilesUnder(t, root, dir); len(got) != 0 {
-			t.Errorf("%s must not contain markdown docs, found %v", dir, got)
-		}
-	}
-
-	// Trials evidence stays in the repo (kb_write only takes markdown): 14 JSON.
-	evidenceDir := filepath.Join(root, "docs", "project", "trials", "evidence")
-	jsonCount := 0
-	err := filepath.WalkDir(evidenceDir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if !d.IsDir() && strings.EqualFold(filepath.Ext(p), ".json") {
-			jsonCount++
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("walk %s: %v", evidenceDir, err)
-	}
-	if jsonCount != 14 {
-		t.Errorf("docs/project/trials/evidence should keep the 14 trial evidence JSON files, found %d", jsonCount)
 	}
 }
 
