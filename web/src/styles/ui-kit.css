@@ -157,6 +157,22 @@
 .ui-empty__actions:empty {
   display: none;
 }
+.ui-empty--compact {
+  gap: var(--space-1);
+  max-width: none;
+  padding: 0;
+}
+.ui-empty--compact .ui-empty__title {
+  font-family: var(--sans);
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-regular);
+  line-height: var(--line-height-base);
+  color: var(--muted);
+}
+.ui-empty--compact .ui-empty__desc {
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-base);
+}
 
 /* MessageBubble: keep compact discussion messages at their natural height */
 .ui-message,
