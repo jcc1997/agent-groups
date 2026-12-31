@@ -121,6 +121,8 @@ func TestValidateNodeRuntimeModelCodex(t *testing.T) {
 	}
 	codexOK := `{"id":"codex","version":"0.180.0","modelsSource":"probe","modelsStatus":"ok","models":["gpt-5-codex","gpt-5"]}`
 	codexUnsupported := `{"id":"codex","version":"0.180.0","modelsSource":"none","modelsStatus":"unsupported"}`
+	codexError := `{"id":"codex","version":"0.180.0","modelsSource":"probe","modelsStatus":"error","modelsError":"codex debug models failed"}`
+	codexErrorStale := `{"id":"codex","version":"0.180.0","modelsSource":"probe","modelsStatus":"error","models":["gpt-5-codex"],"modelsError":"codex debug models failed"}`
 	codexLegacy := `{"id":"codex","version":"0.180.0"}`
 	claudeOnly := `{"id":"claude","version":"2.1.0","modelsSource":"catalog","modelsStatus":"ok","models":["sonnet"]}`
 
@@ -138,6 +140,8 @@ func TestValidateNodeRuntimeModelCodex(t *testing.T) {
 		{"codex unlisted model rejected", nodeWith("codex-ok", codexOK), "codex", "gpt-4o", true, []string{"node_list", "refresh"}},
 		{"legacy codex not blocked", nodeWith("codex-legacy", codexLegacy), "codex", "whatever-model", false, nil},
 		{"unsupported codex not blocked", nodeWith("codex-unsupported", codexUnsupported), "codex", "whatever-model", false, nil},
+		{"probe error codex not blocked", nodeWith("codex-error", codexError), "codex", "e2e-model-x", false, nil},
+		{"probe error stale list not blocked", nodeWith("codex-error-stale", codexErrorStale), "codex", "e2e-model-x", false, nil},
 		{"codex not advertised rejected", nodeWith("claude-only", claudeOnly), "codex", "gpt-5-codex", true, []string{"node_list"}},
 	}
 
