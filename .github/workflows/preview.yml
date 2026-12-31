@@ -1,0 +1,431 @@
+name: preview
+
+# One-shot unified UI preview (issue #91): merge the requested PRs on top of
+# origin/main, build + start an isolated preview on the Hub host via
+# deploy/preview/preview.sh, verify health/version, seed a standard scenario
+# and publish an acceptance-doc skeleton as an artifact + job summary.
+#
+# The one-time preview `?token=` login link is only written to this run's job
+# summary/log — never into the doc or the artifact.
+on:
+  workflow_dispatch:
+    inputs:
+      name:
+        description: "Preview name ([a-z0-9][a-z0-9._-]*); used for preview/<name> and ag-preview-<name>"
+        required: true
+        type: string
+      prs:
+        description: "PR numbers and/or branch names to merge into origin/main, comma/space separated (empty = origin/main only)"
+        required: false
+        default: ""
+        type: string
+      scenario:
+        description: "Scenario manifest name (deploy/preview/scenarios/<name>.json), or 'none' for an empty Hub"
+        required: false
+        default: "ui-pack"
+        type: string
+      action:
+        description: "up = merge PRs + start preview; down = remove the preview and purge its data"
+        required: false
+        default: "up"
+        type: choice
+        options:
+          - up
+          - down
+  schedule:
+    - cron: "0 */6 * * *"
+
+permissions:
+  contents: read
+  # Read PR title/body (for the "关联 issue #NN" column via `gh pr view`);
+  # still read-only.
+  pull-requests: read
+
+concurrency:
+  group: preview-${{ inputs.name }}
+  cancel-in-progress: false
+
+jobs:
+  up:
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'up'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        with:
+          package_json_file: "web/package.json"
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: ".nvmrc"
+          cache: "pnpm"
+          cache-dependency-path: "web/pnpm-lock.yaml"
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: "go.mod"
+          cache: true
+
+      - name: Merge requested PRs into preview/<name>
+        id: merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIEW_NAME: ${{ inputs.name }}
+          PREVIEW_PRS: ${{ inputs.prs }}
+        run: |
+          set -euo pipefail
+          name="$PREVIEW_NAME"
+          case "$name" in
+            ''|*[!a-z0-9._-]*) echo "::error::invalid preview name '$name' (want [a-z0-9][a-z0-9._-]*)" >&2; exit 1 ;;
+          esac
+          case "$name" in
+            [a-z0-9]*) ;;
+            *) echo "::error::invalid preview name '$name' (want [a-z0-9][a-z0-9._-]*)" >&2; exit 1 ;;
+          esac
+
+          git config user.name "preview-bot"
+          git config user.email "preview-bot@users.noreply.github.com"
+
+          git fetch --no-tags --force origin +refs/heads/main:refs/remotes/origin/main
+          git switch -c "preview/$name" origin/main
+
+          meta_dir="$RUNNER_TEMP/preview"
+          mkdir -p "$meta_dir"
+          : > "$meta_dir/prs.tsv"
+
+          tokens="$(printf '%s' "$PREVIEW_PRS" | tr ',' ' ')"
+          set -f
+          for tok in $tokens; do
+            [ -n "$tok" ] || continue
+            case "$tok" in
+              *[!0-9]*)
+                case "$tok" in
+                  -*|*..*|*[!A-Za-z0-9._/-]*)
+                    echo "::error::invalid branch token '$tok'" >&2
+                    exit 1
+                    ;;
+                esac
+                kind="branch"
+                ref="refs/remotes/origin/$tok"
+                if ! git fetch --no-tags --force origin "refs/heads/$tok:$ref"; then
+                  echo "::error::cannot fetch branch '$tok'" >&2
+                  exit 1
+                fi
+                ;;
+              *)
+                kind="pr"
+                ref="refs/remotes/origin/pr-$tok"
+                if ! git fetch --no-tags --force origin "refs/pull/$tok/head:$ref"; then
+                  echo "::error::cannot fetch PR #$tok (refs/pull/$tok/head)" >&2
+                  exit 1
+                fi
+                ;;
+            esac
+
+            sha="$(git rev-parse --verify "$ref^{commit}")"
+            if ! git merge --no-ff --no-edit -m "preview/$name: merge $kind $tok" "$ref"; then
+              echo "::error::merge conflict merging $tok ($sha) into preview/$name; aborting (no preview URL is published)" >&2
+              git merge --abort || true
+              exit 1
+            fi
+
+            title=""
+            issues=""
+            if [ "$kind" = "pr" ]; then
+              info="$(gh pr view "$tok" --json title,body --jq '[.title, (.body // "")] | join("\n")' 2>/dev/null || true)"
+              title="$(printf '%s\n' "$info" | head -n1 | tr '\t' ' ')"
+              issues="$(printf '%s\n' "$info" | grep -oE '#[0-9]+' | sort -u | tr '\n' ' ' | sed 's/ *$//' || true)"
+            fi
+            printf '%s\t%s\t%s\t%s\t%s\n' "$kind" "$tok" "$sha" "$title" "$issues" >> "$meta_dir/prs.tsv"
+          done
+          set +f
+
+          echo "integration commit: $(git rev-parse HEAD)"
+          cat "$meta_dir/prs.tsv"
+
+      - name: Resolve scenario manifest
+        id: scenario
+        env:
+          PREVIEW_SCENARIO: ${{ inputs.scenario }}
+        run: |
+          set -euo pipefail
+          sc="$PREVIEW_SCENARIO"
+          if [ -z "$sc" ]; then
+            echo "::error::scenario is required (use 'none' for an empty Hub)" >&2
+            exit 1
+          fi
+          case "$sc" in
+            *[!a-z0-9._-]*) echo "::error::invalid scenario '$sc'" >&2; exit 1 ;;
+          esac
+          if [ "$sc" = "none" ]; then
+            {
+              echo "script=none"
+              echo "seed="
+              echo "name=none"
+              echo "description=Empty Hub (scenario=none): no fake-runtime script, no seed"
+              echo "covers<<PREVIEW_COVERS_EOF"
+              echo "- （scenario=none：空 Hub，无 fake 剧本、无 seed）"
+              echo "PREVIEW_COVERS_EOF"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          manifest="deploy/preview/scenarios/${sc}.json"
+          if [ ! -f "$manifest" ]; then
+            echo "::error::missing scenario manifest $manifest (contract: deploy/preview/scenarios/<name>.json)" >&2
+            exit 1
+          fi
+          if ! jq -e 'type == "object" and (.script | type == "string") and (.covers | type == "array")' "$manifest" >/dev/null 2>&1; then
+            echo "::error::invalid scenario manifest $manifest (need string .script and array .covers)" >&2
+            exit 1
+          fi
+
+          script="$(jq -r '.script' "$manifest")"
+          seed="$(jq -r '.seed // ""' "$manifest")"
+          sname="$(jq -r '.name // ""' "$manifest" | tr '\n' ' ')"
+          sdesc="$(jq -r '.description // ""' "$manifest" | tr '\n' ' ')"
+
+          case "$script" in
+            none) ;;
+            [a-z0-9]*)
+              case "$script" in
+                *[!a-z0-9._-]*) echo "::error::invalid scenario script '$script'" >&2; exit 1 ;;
+              esac
+              if [ ! -f "test/e2e/scripts/${script}.yaml" ]; then
+                echo "::error::scenario script $script not found at test/e2e/scripts/${script}.yaml" >&2
+                exit 1
+              fi
+              ;;
+            *)
+              echo "::error::invalid scenario script '$script' (want [a-z0-9][a-z0-9._-]* or none)" >&2
+              exit 1
+              ;;
+          esac
+
+          if [ -n "$seed" ]; then
+            case "$seed" in
+              /*|*..*|*[!A-Za-z0-9._/-]*) echo "::error::invalid seed path '$seed' (must be repo-relative)" >&2; exit 1 ;;
+            esac
+            if [ ! -f "$seed" ]; then
+              echo "::error::scenario seed script $seed not found" >&2
+              exit 1
+            fi
+          fi
+
+          {
+            echo "script=$script"
+            echo "seed=$seed"
+            echo "name=$sname"
+            echo "description=$sdesc"
+            echo "covers<<PREVIEW_COVERS_EOF"
+            jq -r '.covers[] | "- " + (tostring)' "$manifest"
+            echo "PREVIEW_COVERS_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Configure preview SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$DEPLOY_SSH_KEY"
+          test -n "$DEPLOY_KNOWN_HOSTS"
+          install -m 700 -d "$HOME/.ssh"
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$HOME/.ssh/preview_key"
+          chmod 600 "$HOME/.ssh/preview_key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+
+      - name: Start preview, verify health/version, seed and write the acceptance doc
+        id: preview
+        env:
+          PREVIEW_NAME: ${{ inputs.name }}
+          PREVIEW_SCENARIO: ${{ inputs.scenario }}
+          PREVIEW_SCRIPT: ${{ steps.scenario.outputs.script }}
+          PREVIEW_SEED: ${{ steps.scenario.outputs.seed }}
+          PREVIEW_COVERS: ${{ steps.scenario.outputs.covers }}
+          SCENARIO_NAME: ${{ steps.scenario.outputs.name }}
+          SCENARIO_DESCRIPTION: ${{ steps.scenario.outputs.description }}
+        run: |
+          set -euo pipefail
+          export PREVIEW_SSH_KEY="$HOME/.ssh/preview_key"
+          export PREVIEW_KNOWN_HOSTS="$HOME/.ssh/known_hosts"
+
+          name="$PREVIEW_NAME"
+          umask 022
+
+          echo "==> deploy/preview/preview.sh up --pr HEAD --name $name --script $PREVIEW_SCRIPT"
+          url="$(deploy/preview/preview.sh up --pr HEAD --name "$name" --script "$PREVIEW_SCRIPT")"
+          case "$url" in
+            https://*'?token='*) ;;
+            *) echo "::error::unexpected preview URL output: $url" >&2; exit 1 ;;
+          esac
+          base="${url%%\?*}"
+          base="${base%/}"
+          token="${url##*token=}"
+          full="$(git rev-parse HEAD)"
+          short="$(printf '%s' "$full" | cut -c1-7)"
+
+          echo "==> verifying $base/api/v1/health and /api/v1/meta"
+          curl -fsS --retry 5 --retry-delay 2 --retry-all-errors "$base/api/v1/health" >/dev/null
+          meta="$(curl -fsS -H "Authorization: Bearer $token" "$base/api/v1/meta")"
+          version="$(printf '%s' "$meta" | jq -r '.data.version // empty')"
+          if [ "$version" != "preview-$short" ]; then
+            echo "::error::preview version mismatch: got '$version', want 'preview-$short'" >&2
+            exit 1
+          fi
+
+          if [ -n "$PREVIEW_SEED" ]; then
+            echo "==> seeding preview with $PREVIEW_SEED"
+            PREVIEW_URL="$base" PREVIEW_TOKEN="$token" node "$PREVIEW_SEED"
+          else
+            echo "==> no seed script for scenario '$PREVIEW_SCENARIO'"
+          fi
+
+          mkdir -p previews
+          doc="previews/${name}.md"
+          created="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          {
+            echo "# Preview: ${name}"
+            echo
+            echo "- Base URL: \`${base}\`"
+            echo "- Login: 登录链接带一次性 \`?token=\`，只写在本次 GitHub Actions run 的 job summary / log（**不写入本文档与 artifact**）"
+            echo "- Version: \`${version}\` (commit \`${full}\`)"
+            echo "- Scenario: \`${PREVIEW_SCENARIO}\` — ${SCENARIO_DESCRIPTION}"
+            echo "- Created: ${created} (UTC)"
+            echo "- TTL: 24h（schedule 每 6 小时跑 \`preview.sh gc\`）"
+            echo
+            echo "## PRs"
+            echo
+            echo "| # | 输入 | commit | 关联 issue（PR 正文 #NN） |"
+            echo "|---|---|---|---|"
+            if [ -s "$RUNNER_TEMP/preview/prs.tsv" ]; then
+              awk -F '\t' '{printf "| %d | %s %s | %s | %s |\n", NR, ($1 == "pr" ? "PR" : "branch"), $2, substr($3, 1, 7), ($5 == "" ? "-" : $5)}' "$RUNNER_TEMP/preview/prs.tsv"
+            else
+              echo "| - | （无 PR，仅 origin/main） | ${short} | - |"
+            fi
+            echo
+            echo "## Scenario covers"
+            echo
+            printf '%s\n' "$PREVIEW_COVERS"
+            echo
+            echo "## 不在范围"
+            echo
+            echo "- （待 Leader 补充：本 preview 不覆盖的验收项 / 已知限制）"
+            echo "- 生产环境与发布火车不受影响；preview 用独立数据目录，每次 \`up\` 清空。"
+            echo "- GitHub Actions 只作为外部调用方，不引入 Hub GitHub 绑定。"
+            echo
+            echo "## 清理 / TTL"
+            echo
+            echo "- 手动清理：Actions → preview → Run workflow → \`action=down\`，\`name=${name}\`"
+            echo "- 等价本地命令：\`deploy/preview/preview.sh down --name ${name} --purge\`"
+            echo "- 定时清理：\`preview.yml\` 的 schedule 每 6 小时在 main 上跑 \`preview.sh gc\`（默认 24h TTL）"
+          } > "$doc"
+
+          if [ ! -s "$doc" ]; then
+            echo "::error::acceptance doc $doc is missing or empty; refusing to publish the preview URL" >&2
+            exit 1
+          fi
+
+          {
+            echo "## Preview \`${name}\` is ready"
+            echo
+            echo "- Base URL: ${base}"
+            echo "- Login URL (one-time token, 仅本次 run): ${url}"
+            echo "- Version: ${version}"
+            echo
+            cat "$doc"
+            echo
+            echo "> Acceptance doc artifact: \`preview-${name}-doc\`；\`?token=\` 只在本次 summary/log，不在文档/artifact 里。"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "doc=$doc" >> "$GITHUB_OUTPUT"
+          echo "base_url=$base" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Upload acceptance doc
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: preview-${{ inputs.name }}-doc
+          path: previews/${{ inputs.name }}.md
+          if-no-files-found: error
+          retention-days: 14
+
+  down:
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'down'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Configure preview SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$DEPLOY_SSH_KEY"
+          test -n "$DEPLOY_KNOWN_HOSTS"
+          install -m 700 -d "$HOME/.ssh"
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$HOME/.ssh/preview_key"
+          chmod 600 "$HOME/.ssh/preview_key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+
+      - name: Remove the preview (down --purge)
+        env:
+          PREVIEW_NAME: ${{ inputs.name }}
+        run: |
+          set -euo pipefail
+          export PREVIEW_SSH_KEY="$HOME/.ssh/preview_key"
+          export PREVIEW_KNOWN_HOSTS="$HOME/.ssh/known_hosts"
+          name="$PREVIEW_NAME"
+          case "$name" in
+            ''|*[!a-z0-9._-]*) echo "::error::invalid preview name '$name'" >&2; exit 1 ;;
+          esac
+          case "$name" in
+            [a-z0-9]*) ;;
+            *) echo "::error::invalid preview name '$name'" >&2; exit 1 ;;
+          esac
+          deploy/preview/preview.sh down --name "$name" --purge
+          echo "preview \`${name}\` removed (\`down --purge\`)." >> "$GITHUB_STEP_SUMMARY"
+
+  gc:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Configure preview SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test -n "$DEPLOY_SSH_KEY"
+          test -n "$DEPLOY_KNOWN_HOSTS"
+          install -m 700 -d "$HOME/.ssh"
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$HOME/.ssh/preview_key"
+          chmod 600 "$HOME/.ssh/preview_key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+
+      - name: Reclaim expired previews (gc)
+        run: |
+          set -euo pipefail
+          export PREVIEW_SSH_KEY="$HOME/.ssh/preview_key"
+          export PREVIEW_KNOWN_HOSTS="$HOME/.ssh/known_hosts"
+          deploy/preview/preview.sh gc
