@@ -60,19 +60,22 @@ func dashboardAgentArchived(ag shared.Agent) bool {
 	return strings.TrimSpace(ag.ArchivedAt) != "" || strings.EqualFold(ag.Status, shared.AgentArchived)
 }
 
-// dashboardAgentStatusBucket partitions a non-archived agent's persisted
-// status into the four dashboard summary buckets.
-func dashboardAgentStatusBucket(status string) string {
-	switch strings.ToLower(strings.TrimSpace(status)) {
-	case shared.AgentRunning, shared.AgentStarting, "busy":
-		return "working"
+// dashboardSummaryBucket partitions one non-archived agent into the four
+// mutually exclusive summary buckets, in this order: error → stalled →
+// working → idle. Error and stalled come from the persisted status; working
+// comes only from the in-memory working projection (the same source the agent
+// view uses), so a persisted "running" row with no active turn counts as idle.
+func (a *App) dashboardSummaryBucket(ag shared.Agent) string {
+	switch strings.ToLower(strings.TrimSpace(ag.Status)) {
 	case shared.AgentError, "failed":
 		return "error"
 	case shared.AgentStalled, "unreplied", "timeout":
 		return "stalled"
-	default:
-		return "idle"
 	}
+	if working, _, _ := a.workingProjection(ag.ID); working {
+		return "working"
+	}
+	return "idle"
 }
 
 func dashboardRoleRank(role string) int {
@@ -101,7 +104,7 @@ func (a *App) DashboardSummary(ctx context.Context) (shared.DashboardSummary, er
 		if dashboardAgentArchived(ag) {
 			continue
 		}
-		bucket := dashboardAgentStatusBucket(ag.Status)
+		bucket := a.dashboardSummaryBucket(ag)
 		rc, ok := byRole[ag.Role]
 		if !ok {
 			rc = &shared.DashboardRoleCounts{Role: ag.Role}
@@ -168,11 +171,11 @@ func (a *App) dashboardAgentProjects(ctx context.Context, list []shared.Agent) m
 			continue
 		}
 		projectID := strings.TrimSpace(self.DefaultProjectID)
+		// A niuma without its own default project falls back to its leader's,
+		// regardless of the inherit switch.
 		if projectID == "" && ag.Role == shared.RoleNiuma && ag.LeaderID != "" {
-			if self.InheritLeaderConfig == nil || *self.InheritLeaderConfig {
-				if leaderCfg, lok := load(ag.LeaderID); lok {
-					projectID = strings.TrimSpace(leaderCfg.DefaultProjectID)
-				}
+			if leaderCfg, lok := load(ag.LeaderID); lok {
+				projectID = strings.TrimSpace(leaderCfg.DefaultProjectID)
 			}
 		}
 		out[ag.ID] = projectID
@@ -472,11 +475,26 @@ func (a *App) loadDashboardSeriesData(ctx context.Context) (dashboardSeriesData,
 	if data.tasks, err = a.store.ListAllTasks(ctx); err != nil {
 		return data, internal(err)
 	}
-	if data.events, err = a.store.ListAgentTokenUsageEvents(ctx, ""); err != nil {
+	events, err := a.store.ListAgentTokenUsageEvents(ctx, "")
+	if err != nil {
 		return data, internal(err)
 	}
 	if data.agentList, err = a.store.ListAgents(ctx); err != nil {
 		return data, internal(err)
+	}
+	// The token series covers only non-archived Hub agents: drop events from
+	// archived agents and from agents no longer listed.
+	live := make(map[string]bool, len(data.agentList))
+	for _, ag := range data.agentList {
+		if !dashboardAgentArchived(ag) {
+			live[ag.ID] = true
+		}
+	}
+	data.events = make([]shared.AgentTokenUsageEvent, 0, len(events))
+	for _, ev := range events {
+		if live[ev.AgentID] {
+			data.events = append(data.events, ev)
+		}
 	}
 	data.agentProject = a.dashboardAgentProjects(ctx, data.agentList)
 	return data, nil

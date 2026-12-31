@@ -46,6 +46,8 @@ func TestDashboardSummaryCountsAndRoleBreakdown(t *testing.T) {
 		{ID: "ag_niuma_stalled", Role: shared.RoleNiuma, Name: "N3", Status: shared.AgentStalled},
 		{ID: "ag_niuma_stopped", Role: shared.RoleNiuma, Name: "N4", Status: shared.AgentStopped},
 		{ID: "ag_cos_idle", Role: shared.RoleCoS, Name: "Cos", Status: shared.AgentIdle},
+		// Persisted running with no active turn is idle, not working.
+		{ID: "ag_niuma_running_noturn", Role: shared.RoleNiuma, Name: "N6", Status: shared.AgentRunning},
 		// Archived agents (by status or archived_at) are excluded.
 		{ID: "ag_archived_status", Role: shared.RoleNiuma, Name: "N5", Status: shared.AgentArchived},
 		{ID: "ag_archived_at", Role: shared.RoleLeader, Name: "L3", Status: shared.AgentError, ArchivedAt: now},
@@ -53,15 +55,24 @@ func TestDashboardSummaryCountsAndRoleBreakdown(t *testing.T) {
 	for _, ag := range seed {
 		dashSeedAgent(t, env, ag, "{}")
 	}
+	// Working comes from the in-memory projection only.
+	env.app.workingMu.Lock()
+	env.app.working["ag_lead_run"] = workingState{RoomID: "room_x", Role: shared.RoleLeader}
+	env.app.working["ag_niuma_starting"] = workingState{RoomID: "room_x", Role: shared.RoleNiuma}
+	env.app.workingMu.Unlock()
 
 	got, err := env.app.DashboardSummary(ctx)
 	if err != nil {
 		t.Fatalf("DashboardSummary: %v", err)
 	}
-	// working = running + starting; idle = idle + stopped + cos idle;
-	// error = error; stalled = stalled. Archived excluded.
-	if got.Working != 2 || got.Idle != 3 || got.Error != 1 || got.Stalled != 1 || got.Total != 7 {
-		t.Fatalf("summary counts = %+v, want working=2 idle=3 error=1 stalled=1 total=7", got)
+	// working = projected turns (lead_run, niuma_starting); idle = idle +
+	// stopped + cos idle + persisted-running-without-turn; error = error;
+	// stalled = stalled. Archived excluded. Buckets are exclusive.
+	if got.Working != 2 || got.Idle != 4 || got.Error != 1 || got.Stalled != 1 || got.Total != 8 {
+		t.Fatalf("summary counts = %+v, want working=2 idle=4 error=1 stalled=1 total=8", got)
+	}
+	if got.Working+got.Idle+got.Error+got.Stalled != got.Total {
+		t.Fatalf("buckets do not sum to total: %+v", got)
 	}
 	byRole := map[string]shared.DashboardRoleCounts{}
 	for _, rc := range got.ByRole {
@@ -70,7 +81,7 @@ func TestDashboardSummaryCountsAndRoleBreakdown(t *testing.T) {
 	if l := byRole[shared.RoleLeader]; l.Working != 1 || l.Idle != 1 || l.Error != 0 || l.Stalled != 0 || l.Total != 2 {
 		t.Fatalf("leader role counts = %+v", l)
 	}
-	if n := byRole[shared.RoleNiuma]; n.Working != 1 || n.Idle != 1 || n.Error != 1 || n.Stalled != 1 || n.Total != 4 {
+	if n := byRole[shared.RoleNiuma]; n.Working != 1 || n.Idle != 2 || n.Error != 1 || n.Stalled != 1 || n.Total != 5 {
 		t.Fatalf("niuma role counts = %+v", n)
 	}
 	if c := byRole[shared.RoleCoS]; c.Idle != 1 || c.Total != 1 {
@@ -285,11 +296,15 @@ func TestDashboardSeriesBucketingAndProjectFilter(t *testing.T) {
 	seedTask("t3", "a5", shared.TaskDone, "2026-12-31T06:00:00Z")       // p2, 06:00
 	seedTask("t4", "a1", shared.TaskInProgress, "2026-12-31T09:00:00Z") // excluded
 
-	// Token events: p1 @09:00 = 17, p2 @06:00 = 2, unattributed @06:00 = 5.
+	// An archived agent's usage is excluded from the token series.
+	dashSeedAgent(t, env, shared.Agent{ID: "ag_archived_tok", Role: shared.RoleNiuma, Name: "Old", Status: shared.AgentArchived}, `{"defaultProjectId":"p2"}`)
+	// Token events: p1 @09:00 = 17, p2 @06:00 = 2. Excluded: the archived
+	// agent @06:00 and an event from an agent not in the Hub @06:00.
 	for _, ev := range []shared.AgentTokenUsageEvent{
 		{AgentID: "ag_p1", At: "2026-12-31T09:00:00Z", Input: 10, Output: 5, Reasoning: 2},
 		{AgentID: "ag_p2", At: "2026-12-31T06:00:00Z", Input: 1, Output: 1},
 		{AgentID: "ag_ghost", At: "2026-12-31T06:00:00Z", Input: 5},
+		{AgentID: "ag_archived_tok", At: "2026-12-31T06:00:00Z", Input: 100},
 	} {
 		if err := env.store.AddAgentTokenUsageEvent(ctx, ev); err != nil {
 			t.Fatalf("seed token event: %v", err)
@@ -327,9 +342,9 @@ func TestDashboardSeriesBucketingAndProjectFilter(t *testing.T) {
 	if v := dashSeriesValue(all.TaskThroughput, "2026-12-31T09:00:00Z"); v != 1 {
 		t.Fatalf("task 09:00 = %d, want 1", v)
 	}
-	// Token: 06:00 = 7 (p2 2 + ghost 5), 09:00 = 17 (p1).
-	if v := dashSeriesValue(all.Token, "2026-12-31T06:00:00Z"); v != 7 {
-		t.Fatalf("token 06:00 = %d, want 7", v)
+	// Token: 06:00 = 2 (p2 only; archived and unknown agents excluded), 09:00 = 17 (p1).
+	if v := dashSeriesValue(all.Token, "2026-12-31T06:00:00Z"); v != 2 {
+		t.Fatalf("token 06:00 = %d, want 2", v)
 	}
 	if v := dashSeriesValue(all.Token, "2026-12-31T09:00:00Z"); v != 17 {
 		t.Fatalf("token 09:00 = %d, want 17", v)
@@ -517,5 +532,32 @@ func TestMetricsQueryPermissionAndDimensions(t *testing.T) {
 	}
 	if _, terr := workCallToolFull(t, f.e, f.cosID, "metrics_query", map[string]any{"metric": "token", "granularity": "1h"}); terr == nil || terr.Code != shared.CodeBadArg {
 		t.Fatalf("bogus granularity error = %v, want BAD_ARG", terr)
+	}
+}
+
+func TestDashboardNiumaProjectFallbackIgnoresInheritSwitch(t *testing.T) {
+	env := newAppEnv(t)
+	ctx := context.Background()
+	dashSeedAgent(t, env, shared.Agent{ID: "ld_fb", Role: shared.RoleLeader, Name: "Leader", Status: shared.AgentIdle}, `{"defaultProjectId":"p9"}`)
+	dashSeedAgent(t, env, shared.Agent{ID: "nm_off", Role: shared.RoleNiuma, Name: "Off", Status: shared.AgentIdle, LeaderID: "ld_fb"}, `{"inheritLeaderConfig":false}`)
+	dashSeedAgent(t, env, shared.Agent{ID: "nm_on", Role: shared.RoleNiuma, Name: "On", Status: shared.AgentIdle, LeaderID: "ld_fb"}, `{"inheritLeaderConfig":true}`)
+	dashSeedAgent(t, env, shared.Agent{ID: "nm_none", Role: shared.RoleNiuma, Name: "None", Status: shared.AgentIdle, LeaderID: "ld_fb"}, `{}`)
+	dashSeedAgent(t, env, shared.Agent{ID: "nm_own", Role: shared.RoleNiuma, Name: "Own", Status: shared.AgentIdle, LeaderID: "ld_fb"}, `{"defaultProjectId":"p1","inheritLeaderConfig":false}`)
+
+	list, err := env.store.ListAgents(ctx)
+	if err != nil {
+		t.Fatalf("ListAgents: %v", err)
+	}
+	got := env.app.dashboardAgentProjects(ctx, list)
+	for id, want := range map[string]string{
+		"nm_off":  "p9", // inherit off, no own project: still falls back to the leader
+		"nm_on":   "p9",
+		"nm_none": "p9",
+		"nm_own":  "p1", // own project wins
+		"ld_fb":   "p9",
+	} {
+		if got[id] != want {
+			t.Fatalf("project for %s = %q, want %q", id, got[id], want)
+		}
 	}
 }
