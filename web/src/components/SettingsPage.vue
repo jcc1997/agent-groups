@@ -700,14 +700,14 @@ onBeforeUnmount(() => {
 <style scoped>
 .set-inline-error {
   margin: var(--space-2) 0 0;
-  font-size: 11px;
-  line-height: 1.6;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-relaxed);
   color: var(--red);
 }
 .set-inline-note {
   margin: var(--space-2) 0 0;
-  font-size: 11px;
-  line-height: 1.6;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-relaxed);
   color: var(--muted);
 }
 .set-text-btn {
@@ -742,13 +742,13 @@ onBeforeUnmount(() => {
 }
 .knowledge-dir-path {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: var(--font-size-xs);
   color: var(--ink-2);
   overflow-wrap: anywhere;
 }
 .knowledge-dir-note {
   font-size: 10.5px;
-  line-height: 1.5;
+  line-height: var(--line-height-base);
   color: var(--muted);
 }
 .autogit-status {
@@ -759,9 +759,9 @@ onBeforeUnmount(() => {
   margin: var(--space-1) 0 var(--space-2);
   padding: var(--space-2-5) var(--space-3);
   border: 1px solid var(--hair);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--sheet-2);
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   line-height: 1.55;
   color: var(--ink-2);
 }
@@ -783,8 +783,8 @@ onBeforeUnmount(() => {
 }
 .settings-about-title {
   font-family: var(--serif);
-  font-size: 14px;
-  font-weight: 500;
+  font-size: var(--font-size-xl);
+  font-weight: var(--font-weight-medium);
   color: var(--ink);
   margin-bottom: var(--space-1-5);
 }
