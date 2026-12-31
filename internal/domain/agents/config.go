@@ -3,8 +3,13 @@ package agents
 import (
 	"embed"
 	"encoding/json"
+	"fmt"
+	"io/fs"
+	"path"
 	"sort"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 
 	"agent-groups/internal/domain/shared"
 )
@@ -12,32 +17,200 @@ import (
 //go:embed skills/*.md
 var skillsFS embed.FS
 
-// BuiltinSkills lists the prompt-v10 built-in skill ids in the fixed UI order:
-// CoS 5 → Leader 3 → Niuma 1. The pre-prompt-v10 builtins and earlier retired
-// ids are no longer embedded; their platform rows are cleaned up by the sqlite
-// seed.
-var BuiltinSkills = []string{
-	"chat-requirements",
-	"kickoff-project",
-	"talk-to-leaders",
-	"review-frame",
-	"show-boss-page",
-	"write-frame",
-	"advance-issue",
-	"lead-niuma",
-	"do-task",
+// BuiltinSkillMeta is the single-source metadata for one embedded built-in
+// skill. It is parsed from the YAML frontmatter at the top of skills/<id>.md;
+// that same file drives BuiltinSkills, the role default lists, the sqlite seed,
+// skill_get/skill_reset defaults and GET /api/v1/skills/manifest. There is no
+// hard-coded fallback: missing/invalid frontmatter panics at init (tests fail).
+type BuiltinSkillMeta struct {
+	ID           string   `yaml:"id" json:"id"`
+	Title        string   `yaml:"title" json:"title"`
+	Description  string   `yaml:"description" json:"description"`
+	DefaultRoles []string `yaml:"defaultRoles" json:"defaultRoles"`
+	Order        int      `yaml:"order" json:"order"`
 }
 
-// Role default skill selections for newly created agents (prompt-v10). They
-// are the single source for the role defaults: new CoS gets the five CoS
-// skills, new Leader the three Leader skills, new Niuma the one Niuma skill.
-// The persisted skills.defaultSelected flags are seeded from
-// DefaultLeaderSkillIDs and remain the boss-tunable default for new Leaders.
+// BuiltinSkills lists the prompt-v10 built-in skill ids in the fixed UI order
+// (CoS 5 → Leader 3 → Niuma 1), derived from the embedded frontmatter `order`.
+var BuiltinSkills []string
+
+// Role default skill selections for newly created agents (prompt-v10),
+// derived from the embedded frontmatter `defaultRoles`. The persisted
+// skills.defaultSelected flags are seeded from DefaultLeaderSkillIDs and remain
+// the boss-tunable default for new Leaders.
 var (
-	DefaultCoSSkillIDs    = []string{"chat-requirements", "kickoff-project", "talk-to-leaders", "review-frame", "show-boss-page"}
-	DefaultLeaderSkillIDs = []string{"write-frame", "advance-issue", "lead-niuma"}
-	DefaultNiumaSkillIDs  = []string{"do-task"}
+	DefaultCoSSkillIDs    []string
+	DefaultLeaderSkillIDs []string
+	DefaultNiumaSkillIDs  []string
 )
+
+var (
+	builtinSkillMetas  []BuiltinSkillMeta
+	builtinSkillBodies map[string]string
+	builtinSkillIndex  map[string]BuiltinSkillMeta
+)
+
+func init() {
+	metas, bodies, err := parseBuiltinSkillsFS(skillsFS)
+	if err != nil {
+		panic("agents: invalid embedded builtin skill metadata: " + err.Error())
+	}
+	builtinSkillMetas = metas
+	builtinSkillBodies = bodies
+	builtinSkillIndex = make(map[string]BuiltinSkillMeta, len(metas))
+	for _, m := range metas {
+		builtinSkillIndex[m.ID] = m
+	}
+	BuiltinSkills = builtinSkillIDsFrom(metas)
+	DefaultCoSSkillIDs = roleDefaultSkillIDs(metas, shared.RoleCoS)
+	DefaultLeaderSkillIDs = roleDefaultSkillIDs(metas, shared.RoleLeader)
+	DefaultNiumaSkillIDs = roleDefaultSkillIDs(metas, shared.RoleNiuma)
+}
+
+// BuiltinSkillManifest returns the built-in skill metadata sorted by `order`.
+func BuiltinSkillManifest() []BuiltinSkillMeta {
+	out := make([]BuiltinSkillMeta, len(builtinSkillMetas))
+	copy(out, builtinSkillMetas)
+	return out
+}
+
+// BuiltinSkillMetaByID returns the metadata for one built-in skill id.
+func BuiltinSkillMetaByID(id string) (BuiltinSkillMeta, bool) {
+	m, ok := builtinSkillIndex[id]
+	return m, ok
+}
+
+func builtinSkillIDsFrom(metas []BuiltinSkillMeta) []string {
+	out := make([]string, 0, len(metas))
+	for _, m := range metas {
+		out = append(out, m.ID)
+	}
+	return out
+}
+
+func roleDefaultSkillIDs(metas []BuiltinSkillMeta, role string) []string {
+	out := []string{}
+	for _, m := range metas {
+		for _, r := range m.DefaultRoles {
+			if strings.TrimSpace(r) == role {
+				out = append(out, m.ID)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// parseBuiltinSkillsFS parses skills/*.md frontmatter + bodies into metadata
+// sorted by order. Duplicate ids/orders, unknown roles or missing fields are
+// errors.
+func parseBuiltinSkillsFS(fsys fs.FS) ([]BuiltinSkillMeta, map[string]string, error) {
+	paths, err := fs.Glob(fsys, "skills/*.md")
+	if err != nil {
+		return nil, nil, err
+	}
+	sort.Strings(paths)
+	metas := make([]BuiltinSkillMeta, 0, len(paths))
+	bodies := make(map[string]string, len(paths))
+	seenID := make(map[string]string, len(paths))
+	seenOrder := make(map[int]string, len(paths))
+	for _, p := range paths {
+		raw, rerr := fs.ReadFile(fsys, p)
+		if rerr != nil {
+			return nil, nil, rerr
+		}
+		meta, body, perr := parseBuiltinSkillDoc(string(raw))
+		if perr != nil {
+			return nil, nil, fmt.Errorf("%s: %w", p, perr)
+		}
+		wantID := strings.TrimSuffix(path.Base(p), ".md")
+		if meta.ID != wantID {
+			return nil, nil, fmt.Errorf("%s: frontmatter id %q does not match filename", p, meta.ID)
+		}
+		if prev, dup := seenID[meta.ID]; dup {
+			return nil, nil, fmt.Errorf("%s: duplicate skill id %q (also %s)", p, meta.ID, prev)
+		}
+		if prev, dup := seenOrder[meta.Order]; dup {
+			return nil, nil, fmt.Errorf("%s: duplicate order %d (also %s)", p, meta.Order, prev)
+		}
+		seenID[meta.ID] = p
+		seenOrder[meta.Order] = p
+		metas = append(metas, meta)
+		bodies[meta.ID] = body
+	}
+	sort.Slice(metas, func(i, j int) bool { return metas[i].Order < metas[j].Order })
+	return metas, bodies, nil
+}
+
+func parseBuiltinSkillDoc(raw string) (BuiltinSkillMeta, string, error) {
+	front, body, ok := splitSkillFrontmatter(raw)
+	if !ok {
+		return BuiltinSkillMeta{}, "", fmt.Errorf("missing YAML frontmatter")
+	}
+	var meta BuiltinSkillMeta
+	if err := yaml.Unmarshal([]byte(front), &meta); err != nil {
+		return BuiltinSkillMeta{}, "", fmt.Errorf("invalid frontmatter: %w", err)
+	}
+	if err := validateBuiltinSkillMeta(meta); err != nil {
+		return BuiltinSkillMeta{}, "", err
+	}
+	return meta, stripSkillH1(body), nil
+}
+
+func validateBuiltinSkillMeta(m BuiltinSkillMeta) error {
+	if strings.TrimSpace(m.ID) == "" {
+		return fmt.Errorf("frontmatter id is required")
+	}
+	if strings.TrimSpace(m.Title) == "" {
+		return fmt.Errorf("frontmatter title is required for %s", m.ID)
+	}
+	if strings.TrimSpace(m.Description) == "" {
+		return fmt.Errorf("frontmatter description is required for %s", m.ID)
+	}
+	if m.Order <= 0 {
+		return fmt.Errorf("frontmatter order must be positive for %s", m.ID)
+	}
+	if len(m.DefaultRoles) == 0 {
+		return fmt.Errorf("frontmatter defaultRoles is required for %s", m.ID)
+	}
+	for _, role := range m.DefaultRoles {
+		switch strings.TrimSpace(role) {
+		case shared.RoleCoS, shared.RoleLeader, shared.RoleNiuma:
+		default:
+			return fmt.Errorf("frontmatter defaultRoles has unknown role %q for %s", role, m.ID)
+		}
+	}
+	return nil
+}
+
+// splitSkillFrontmatter splits a leading YAML `---` block from the markdown
+// body; ok is false when the file has no frontmatter.
+func splitSkillFrontmatter(raw string) (front, body string, ok bool) {
+	text := strings.ReplaceAll(raw, "\r\n", "\n")
+	if !strings.HasPrefix(text, "---\n") {
+		return "", raw, false
+	}
+	rest := text[len("---\n"):]
+	if strings.HasPrefix(rest, "---\n") {
+		return "", rest[len("---\n"):], true
+	}
+	i := strings.Index(rest, "\n---\n")
+	if i < 0 {
+		return "", raw, false
+	}
+	return rest[:i], rest[i+len("\n---\n"):], true
+}
+
+// stripSkillH1 removes a leading markdown H1 (the human title) from a skill
+// body; it was never part of the rendered SkillContent body.
+func stripSkillH1(body string) string {
+	text := strings.TrimSpace(body)
+	lines := strings.Split(text, "\n")
+	if len(lines) > 0 && strings.HasPrefix(lines[0], "# ") {
+		text = strings.TrimSpace(strings.Join(lines[1:], "\n"))
+	}
+	return text
+}
 
 // CopyDefaultSkillIDs returns a copy of a role default skill list so callers
 // cannot mutate the shared definition.
@@ -625,19 +798,14 @@ func resolveSkills(ids []string) []Skill {
 	return out
 }
 
-// SkillContent returns the embedded title/content for a built-in skill.
+// SkillContent returns the embedded title/content for a built-in skill, both
+// derived from the same skills/<id>.md frontmatter + body.
 func SkillContent(id string) (title, content string) {
-	raw, err := skillsFS.ReadFile("skills/" + id + ".md")
-	if err != nil {
+	meta, ok := builtinSkillIndex[id]
+	if !ok {
 		return id, ""
 	}
-	text := strings.TrimSpace(string(raw))
-	lines := strings.Split(text, "\n")
-	if len(lines) > 0 && strings.HasPrefix(lines[0], "# ") {
-		title = strings.TrimSpace(strings.TrimPrefix(lines[0], "# "))
-		text = strings.TrimSpace(strings.Join(lines[1:], "\n"))
-	}
-	return firstNonEmpty(title, id), text
+	return meta.Title, builtinSkillBodies[id]
 }
 
 // SkillIDs returns the ids of resolved skills (for AgentSpec.Skills / env).

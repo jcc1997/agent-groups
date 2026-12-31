@@ -1,3 +1,11 @@
+---
+id: talk-to-leaders
+title: 和 Leader 沟通
+description: 派活、回答、追问、改方向、协调 Leader：先办哪一件、六种来回、怎么说到位。
+defaultRoles: [cos]
+order: 3
+---
+
 # 和 Leader 沟通
 
 **什么时候用：** 派活。
