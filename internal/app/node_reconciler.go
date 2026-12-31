@@ -402,18 +402,18 @@ func (a *App) observeAgentHealthTransition(ctx context.Context, agent shared.Age
 // ----- agent auto-recovery (wake / cancel) -----
 
 // agentRecoveryAction derives the bounded recovery action from fresh evidence.
-// Only agents on connected nodes with a fresh digest are passed here.
-func agentRecoveryAction(agent shared.Agent, h *shared.ChannelHealth, digest nodewire.AgentDigest, hasDigestEntry bool, proj nodeAgentProjection, hasProj bool) (action, reason string) {
+// Only agents on connected nodes with a fresh digest are passed here. A
+// sleeping/stopped agent is only woken when real work is waiting (a pending
+// delivery, a non-empty runtime queue, or an active turn) or when the health
+// evidence says the process is missing; a normal idle+sleeping+empty-queue
+// agent must not churn auto-wakes or burn hourly quota.
+func agentRecoveryAction(agent shared.Agent, h *shared.ChannelHealth, digest nodewire.AgentDigest, hasDigestEntry bool, proj nodeAgentProjection, hasProj bool, hasPendingDelivery bool) (action, reason string) {
 	if h == nil {
 		return "", ""
 	}
 	switch agent.Status {
 	case shared.AgentStopped, shared.AgentArchived, shared.AgentCreated:
 		return "", ""
-	}
-	digestState := ""
-	if hasDigestEntry {
-		digestState = strings.TrimSpace(digest.ProcessState)
 	}
 	// A silent active turn (digest TurnActive + LastEventAt beyond the agent
 	// silent window => health reason agent_silent). This only derives intent:
@@ -422,26 +422,54 @@ func agentRecoveryAction(agent shared.Agent, h *shared.ChannelHealth, digest nod
 	if h.Inbound == channelDown && h.Reason == reasonAgentSilent && hasDigestEntry && digest.TurnActive {
 		return "cancel", reasonAgentSilent
 	}
-	if autoWakeStatus(agent.Status) {
-		if h.Inbound == channelDown && h.Reason == reasonProcessMissing {
-			return "wake", reasonProcessMissing
-		}
-		switch digestState {
-		case nodewire.ProcessStateStopped:
-			return "wake", reasonProcessStopped
-		case nodewire.ProcessStateSleeping:
-			return "wake", reasonProcessSleeping
-		}
-		if digestState == "" && hasProj {
-			switch strings.TrimSpace(proj.ProcessState) {
-			case nodewire.ProcessStateStopped:
-				return "wake", reasonProcessStopped
-			case nodewire.ProcessStateSleeping:
-				return "wake", reasonProcessSleeping
-			}
-		}
+	if !autoWakeStatus(agent.Status) {
+		return "", ""
+	}
+	// Health exception: a runnable-status agent whose process is missing from
+	// the node digest is woken even without queued work.
+	if h.Inbound == channelDown && h.Reason == reasonProcessMissing {
+		return "wake", reasonProcessMissing
+	}
+	if !hasRealWork(digest, hasDigestEntry, proj, hasProj, hasPendingDelivery) {
+		return "", ""
+	}
+	switch recoveryWakeState(digest, hasDigestEntry, proj, hasProj) {
+	case nodewire.ProcessStateStopped:
+		return "wake", reasonProcessStopped
+	case nodewire.ProcessStateSleeping:
+		return "wake", reasonProcessSleeping
 	}
 	return "", ""
+}
+
+// recoveryWakeState returns the process state a wake would act on: the fresh
+// digest first, with the broker projection as the old-node fallback.
+func recoveryWakeState(digest nodewire.AgentDigest, hasDigestEntry bool, proj nodeAgentProjection, hasProj bool) string {
+	if hasDigestEntry {
+		if state := strings.TrimSpace(digest.ProcessState); state != "" {
+			return state
+		}
+	}
+	if hasProj {
+		return strings.TrimSpace(proj.ProcessState)
+	}
+	return ""
+}
+
+// hasRealWork reports whether an agent has queued work that justifies waking a
+// sleeping/stopped runtime: a pending delivery, a non-empty runtime queue, or
+// an active turn (digest first, broker projection as the old-node fallback).
+func hasRealWork(digest nodewire.AgentDigest, hasDigestEntry bool, proj nodeAgentProjection, hasProj bool, hasPendingDelivery bool) bool {
+	if hasPendingDelivery {
+		return true
+	}
+	if hasDigestEntry && (digest.QueueDepth > 0 || digest.TurnActive) {
+		return true
+	}
+	if hasProj && proj.TurnActive != nil && *proj.TurnActive {
+		return true
+	}
+	return false
 }
 
 func (a *App) reconcileAgentRecovery(ctx context.Context, agent shared.Agent, h *shared.ChannelHealth, now time.Time) {
@@ -462,7 +490,12 @@ func (a *App) reconcileAgentRecovery(ctx context.Context, agent shared.Agent, h 
 	}
 	digest, hasDigestEntry := ev.Digest[agent.ID]
 	proj, hasProj := a.broker.agentProjection(agent.ID)
-	action, reason := agentRecoveryAction(agent, h, digest, hasDigestEntry, proj, hasProj)
+	wakeState := recoveryWakeState(digest, hasDigestEntry, proj, hasProj)
+	hasPendingDelivery := false
+	if autoWakeStatus(agent.Status) && (wakeState == nodewire.ProcessStateStopped || wakeState == nodewire.ProcessStateSleeping) {
+		hasPendingDelivery = a.hasPendingDeliveries(ctx, agent.ID)
+	}
+	action, reason := agentRecoveryAction(agent, h, digest, hasDigestEntry, proj, hasProj, hasPendingDelivery)
 	if action == "" {
 		a.resetAgentRecoveryCondition(agent.ID)
 		return
