@@ -31,6 +31,7 @@ export const MODULE_ORDER = [
   'runtime-adapters',
   'knowledge',
   'agent-guidance',
+  'work-domain',
   'app',
   'sqlite-domain',
   'scripts-architecture-workflows',
@@ -108,6 +109,7 @@ export function classifyPath(rawFile) {
   if (/^internal\/node\//.test(f)) return 'node';
   if (/^internal\/runtime\//.test(f)) return 'runtime-adapters';
   if (/^internal\/infra\/sqlite\//.test(f) || /^internal\/domain\/delivery\//.test(f)) return 'sqlite-domain';
+  if (/^internal\/domain\/work\//.test(f)) return 'work-domain';
   if (/^internal\/app\//.test(f)) return 'app';
   if (
     f === 'web/src/router.ts' ||
@@ -323,6 +325,18 @@ function planForModule(module, files, context) {
           reason: 'architecture contract for changed guidance files',
         },
       ];
+    case 'work-domain':
+      // internal/domain/work holds the starter Playbook template (go:embed
+      // templates/starter.md), StarterPlaybook and task-truth rules. The
+      // package tests are fast; starter/project_create contract coverage is
+      // added separately by planStarterContractChecks below.
+      return [
+        {
+          id: 'go-test-work-domain',
+          command: 'go test ./internal/domain/work -count=1',
+          reason: 'internal/domain/work changed',
+        },
+      ];
     case 'app': {
       const prefixes = [...new Set(files.map(appTestPrefix))].sort().join('|');
       return [
@@ -426,6 +440,118 @@ function planForModule(module, files, context) {
   }
 }
 
+// --- issue #118: race + starter contract selection -------------------------
+//
+// Release verify kept catching what the pr-gate plan missed:
+//   - race-prone app/runtime/node/hub code changed without a -race run;
+//   - starter playbook / project_create / inline-budget changes that broke
+//     project_create's inline response budget only at release time.
+// These selectors add narrow extra checks on top of the module plan; they
+// never widen a docs-only or unrelated plan.
+
+// extractGoTestFuncNames pulls the top-level `func TestXxx(` names out of a Go
+// test file's source. Used to narrow `go test -run` for a changed
+// internal/app/*_test.go to the tests it actually defines (a name like
+// team_test.go has no useful appTestPrefix, so the prefix fallback would be
+// the whole package: `-run 'Test'`, i.e. a full `-race ./internal/app` run).
+export function extractGoTestFuncNames(source) {
+  const names = [];
+  for (const m of String(source || '').matchAll(/^func\s+(Test\w+)\s*\(/gm)) names.push(m[1]);
+  return [...new Set(names)].sort();
+}
+
+// racePackages reports the bounded `go test -race` targets for changed
+// concurrency-sensitive packages. app is narrowed by the same -run prefixes
+// as the normal app check (full `-race ./internal/app` is ~6 min); changed
+// app *_test.go files are narrowed to the Test funcs they define. node and
+// hub run their own package; runtime runs the touched adapter package(s) or
+// `./internal/runtime` when shared runtime files changed.
+export function planRaceChecks(rawFiles, context = {}) {
+  const files = rawFiles.map(normalize).filter(Boolean).sort();
+  const out = [];
+  const appFiles = files.filter((f) => /^internal\/app\//.test(f));
+  if (appFiles.length > 0) {
+    const parts = new Set();
+    for (const f of appFiles) {
+      if (/_test\.go$/.test(f)) {
+        const names = context?.appTestNames?.[f];
+        if (Array.isArray(names) && names.length > 0) {
+          parts.add(`^(${[...new Set(names)].sort().join('|')})$`);
+          continue;
+        }
+      }
+      parts.add(appTestPrefix(f));
+    }
+    const prefixes = [...parts].sort().join('|');
+    out.push({
+      id: 'go-test-race-app',
+      command: `go test -race ./internal/app -run '${prefixes}' -count=1`,
+      reason: `internal/app changed (${appFiles.join(', ')}): affected app tests under -race`,
+    });
+  }
+  if (files.some((f) => /^internal\/node\//.test(f))) {
+    out.push({
+      id: 'go-test-race-node',
+      command: 'go test -race ./internal/node -count=1',
+      reason: 'internal/node changed: package race run',
+    });
+  }
+  if (files.some((f) => /^internal\/hub\//.test(f))) {
+    out.push({
+      id: 'go-test-race-hub',
+      command: 'go test -race ./internal/hub -count=1',
+      reason: 'internal/hub changed: package race run',
+    });
+  }
+  const runtimeFiles = files.filter((f) => /^internal\/runtime\//.test(f));
+  if (runtimeFiles.length > 0) {
+    const pkgs = new Set();
+    let shared = false;
+    for (const f of runtimeFiles) {
+      const m = f.match(/^internal\/runtime\/adapters\/([^/]+)/);
+      if (m && m[1] !== 'adapterutil') pkgs.add(`./internal/runtime/adapters/${m[1]}`);
+      else shared = true;
+    }
+    const targets = shared || pkgs.size === 0 ? ['./internal/runtime'] : [...pkgs].sort();
+    out.push({
+      id: 'go-test-race-runtime',
+      command: `go test -race ${targets.join(' ')} -count=1`,
+      reason: `internal/runtime changed (${runtimeFiles.join(', ')}): race run (${targets.join(' ')})`,
+    });
+  }
+  return out;
+}
+
+// starterContractFiles: a change to the starter Playbook template,
+// StarterPlaybook, the app inline byte budget (knowledge_tools.go) or the
+// project_create/project_read wiring must run the fast contract tests that
+// caught the alpha.9 regression (project_create response over the 1KB inline
+// budget). A full distributed run (`make test-distributed-only`) would need a
+// rebuilt binary and add minutes to every such PR; these contract tests cover
+// the same budget/starter/tool-isolation behaviour in seconds, so the cheap
+// contract is the selected check.
+export const STARTER_CONTRACT_PATTERNS = [
+  /^internal\/domain\/work\/templates\//,
+  /^internal\/domain\/work\/work\.go$/,
+  /^internal\/app\/knowledge_tools\.go$/,
+  /^internal\/app\/tools_work\.go$/,
+  /^internal\/app\/projects\.go$/,
+];
+
+export function planStarterContractChecks(rawFiles) {
+  const files = rawFiles.map(normalize).filter(Boolean).sort();
+  const hits = files.filter((f) => STARTER_CONTRACT_PATTERNS.some((re) => re.test(f)));
+  if (hits.length === 0) return [];
+  return [
+    {
+      id: 'go-test-starter-contract',
+      command:
+        "go test ./internal/domain/work -run 'TestStarterPlaybookPRDV10' -count=1 && go test ./internal/app -run 'TestProjectToolsInlineBudget|TestProjectPlaybookStarterToolsAndIsolation' -count=1",
+      reason: `starter playbook / inline budget / project tools changed (${hits.join(', ')}): fast contract (distributed skipped: needs a rebuilt binary)`,
+    },
+  ];
+}
+
 function dedupePlan(plan) {
   const seen = new Set();
   const out = [];
@@ -492,6 +618,11 @@ export function buildPlan(rawChangedFiles, context = {}) {
     const files = classified.filter((c) => c.module === module).map((c) => c.file);
     plan.push(...planForModule(module, files, context));
   }
+  // issue #118: bounded -race + starter/project_create contract checks are
+  // additive (they never replace the module plan and never trigger a fallback
+  // on their own).
+  plan.push(...planRaceChecks(changedFiles, context));
+  plan.push(...planStarterContractChecks(changedFiles));
   return {
     changedFiles,
     modules,
@@ -581,6 +712,23 @@ function discoverScriptSelfTests() {
     .sort();
 }
 
+// discoverAppTestNames maps each changed internal/app/*_test.go file to the
+// Test funcs it defines, so the -race check can run those tests instead of
+// the whole app package. Unreadable / no-test files map to [] and fall back
+// to the appTestPrefix heuristic.
+function discoverAppTestNames(changedFiles) {
+  const out = {};
+  for (const f of changedFiles) {
+    if (!/^internal\/app\/[^/]*_test\.go$/.test(f)) continue;
+    try {
+      out[f] = extractGoTestFuncNames(fs.readFileSync(f, 'utf8'));
+    } catch {
+      out[f] = [];
+    }
+  }
+  return out;
+}
+
 function parseArgs(argv) {
   const out = { base: '', json: false };
   for (let i = 0; i < argv.length; i += 1) {
@@ -639,6 +787,7 @@ async function main() {
       ...buildPlan(changedFiles, {
         webTestFiles: discoverWebTestFiles(),
         scriptSelfTests: discoverScriptSelfTests(),
+        appTestNames: discoverAppTestNames(changedFiles),
       }),
     };
   } catch (err) {
