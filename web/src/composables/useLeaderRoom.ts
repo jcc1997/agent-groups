@@ -591,6 +591,7 @@ export function useLeaderRoom(options: LeaderRoomOptions) {
     const mentions = mentionsFor(payload)
     const result = await rooms.sendText(targetRoomId, payload.text, {
       mentions: mentions.length ? mentions : undefined,
+      issueRefs: payload.issueRefs,
       threadRootId,
       images: images.length ? images : undefined,
       reference: payload.reference,

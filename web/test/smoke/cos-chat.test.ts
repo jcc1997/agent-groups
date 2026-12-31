@@ -1108,7 +1108,7 @@ describe('Message bubble corner radii (075) and skill tag label (071)', () => {
 })
 
 
-describe('CoSChat # person reference and role wording (072)', () => {
+describe('CoSChat @ person reference and # issue search (108)', () => {
   function seedPeople(): void {
     useAgentsStore().agents = [
       testAgent({ id: 'cos-1', name: 'CoS', role: 'cos' }),
@@ -1118,20 +1118,14 @@ describe('CoSChat # person reference and role wording (072)', () => {
     ]
   }
 
-  it('opens # member candidates (Leader/Niuma, excluding CoS and archived) and no longer opens @', async () => {
+  it('opens @ member candidates (Leader/Niuma, excluding CoS and archived) and keeps # for issues', async () => {
     const { wrapper } = await mountChat()
     seedPeople()
     expect(wrapper.text()).not.toContain('助理 / 文书')
     const composer = wrapper.get('[data-testid="chat-composer"]')
 
-    // @ no longer opens a CoS mention picker.
+    // @ lists real team members only as plain person-ref tokens (no notifications).
     setEditor(wrapper, '@', '@')
-    await composer.trigger('input')
-    await flushPromises()
-    expect(document.body.querySelector('[data-testid="composer-candidates"]')).toBeNull()
-
-    // # lists real team members only.
-    setEditor(wrapper, '#', '#')
     await composer.trigger('input')
     await flushPromises()
     const listbox = document.body.querySelector('[data-testid="composer-candidates"]') as HTMLElement | null
@@ -1148,9 +1142,20 @@ describe('CoSChat # person reference and role wording (072)', () => {
     expect(text).toContain('niuma · 财务')
     expect(text).not.toContain('CoS')
     expect(text).not.toContain('旧周')
+
+    // # opens issue search, never team members (this stub has no issues).
+    setEditor(wrapper, '#', '#')
+    await composer.trigger('input')
+    await flushPromises()
+    const issueList = document.body.querySelector('[data-testid="composer-candidates"]') as HTMLElement | null
+    expect(issueList).toBeTruthy()
+    expect(issueList!.getAttribute('aria-label')).toBe('Issue 候选')
+    expect(issueList!.querySelectorAll('[data-testid="composer-candidate"]')).toHaveLength(0)
+    expect(issueList!.querySelector('[data-testid="composer-candidates-empty"]')).toBeTruthy()
+    expect(issueList!.textContent).not.toContain('小周')
   })
 
-  it('sends "#小周 的模型要改为 xxx" as plain text without any mention notification', async () => {
+  it('sends "@小周 的模型要改为 xxx" as plain text without any mention notification', async () => {
     const { wrapper, hub } = await mountChat()
     seedPeople()
     const editor = wrapper.get('[data-testid="chat-composer"]').element as HTMLElement
@@ -1167,7 +1172,7 @@ describe('CoSChat # person reference and role wording (072)', () => {
     await flushPromises()
 
     expect(hub.state.posts).toHaveLength(1)
-    expect(hub.state.posts[0]!.content).toEqual(['#小周 的模型要改为 xxx'])
+    expect(hub.state.posts[0]!.content).toEqual(['@小周 的模型要改为 xxx'])
     expect(hub.state.posts[0]!.mentions).toBeUndefined()
     expect(JSON.stringify(hub.state.posts[0])).not.toContain('leader-1')
   })
