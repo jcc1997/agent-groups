@@ -119,6 +119,9 @@ const offlineCount = computed(() => {
 </template>
 
 <style scoped>
+.nav-label {
+  margin-bottom: var(--space-2-5);
+}
 .foot-nodes {
   display: grid;
   gap: var(--space-1);
