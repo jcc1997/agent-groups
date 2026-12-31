@@ -1114,15 +1114,20 @@ func (a *Adapter) handleClaudeResult(ctx context.Context, gen int, ev *claudeEve
 		if code == "" {
 			code = "RUNTIME_ERROR"
 		}
+		retryable := false
 		if authFailure {
 			code = "AUTH_REQUIRED"
 		} else {
-			code, _ = adapterutil.NormalizeError(code, message, false)
+			code, retryable = adapterutil.NormalizeError(code, message, false)
 		}
 		// Exactly one terminal error event per failed turn: auth precedence is
 		// decided before classification and FinishTurn emits the sole event.
 		a.turns.SetUsage(usage)
-		a.turns.FinishTurn("error", map[string]any{"code": code, "message": adapterutil.Truncate(redact(message), 2000)}, "")
+		a.turns.FinishTurn("error", map[string]any{
+			"code":      code,
+			"message":   adapterutil.Truncate(redact(message), 2000),
+			"retryable": retryable,
+		}, "")
 		return
 	}
 	if a.turns.ActiveTurn() == nil {
