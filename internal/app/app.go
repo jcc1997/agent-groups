@@ -394,6 +394,10 @@ func (a *App) Start(ctx context.Context) {
 	// (open/accepting/rejected/closed → the issue lifecycle); reports to log
 	// and an issue.status.migrate audit row when rows actually move.
 	a.migrateIssueStatusesOnStartup(runCtx)
+	// #92 P2b: one-time idempotent cleanup of legacy pending requests that can
+	// no longer be decided (Handbacks on done tasks, old Final Rollups on
+	// closed issues) → superseded so they stop showing up as pending.
+	a.reconcileStalePendingRequestsOnStartup(runCtx)
 	// Pending "restart when idle" intents are persisted on the agent row and
 	// survive a Hub restart: re-apply them for idle agents now (node mode waits
 	// for the node's hello before touching an unreachable node's agents).

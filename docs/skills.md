@@ -41,7 +41,7 @@
 - **职责与关键工具**：
   - 已有项目先自己了解（读代码、文档、知识和已有 issue），直接提 Track 分法和 Playbook 初稿给 Boss 确认；不先问「接下来做什么」，也不只列方向选项。
   - 分 Track（通常 3–7 条，先定 Track 再写其余各节）；写 Playbook 从起步稿改，Track 和 Frame 两节和 Boss 聊清，其余自己拟好给 Boss 看。
-  - 建首批 issue：每个都能单独看到结果，写背景和想要的结果、不写怎么做，谁等谁也写上。
+  - 建首批 issue：每个都能单独看到结果，写背景和目标、不写怎么做，谁等谁也写上。
   - 复述一遍（要做成什么、先做哪几个、这次不做什么、打算用几位 Leader），然后等「开工」。
   - 开工后先用 `node_list` 看机器和模型，再创建 Leader（项目在某台机器的目录里，Leader 就建在那台机器上）。
   - 用 `project_create` / `project_update`、`playbook_update`、`issue_create`、`agent_create` 落地（Leader 创建后需 `agent_start`，Niuma 创建即启动），用 `page_router` 翻给 Boss 看刚建好的内容。

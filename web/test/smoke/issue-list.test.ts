@@ -480,7 +480,7 @@ describe('issue list empty states and create dialog', () => {
     expect(hub.writes()).toEqual([])
 
     await titleInput.setValue('  新 issue  ')
-    await dialog.get('[data-testid="issue-goal-input"]').setValue('背景和想要的结果')
+    await dialog.get('[data-testid="issue-goal-input"]').setValue('背景和目标')
     await trackSelect.setValue('前端')
     await prioritySelect.setValue('high')
     await leaderSelect.setValue('leader-a')
@@ -495,7 +495,7 @@ describe('issue list empty states and create dialog', () => {
     expect(writes[0]).toMatchObject({ method: 'POST', path: '/api/v1/projects/proj-1/issues' })
     expect(writes[0]!.body).toEqual({
       title: '新 issue',
-      goal: '背景和想要的结果',
+      goal: '背景和目标',
       track: '前端',
       priority: 'high',
       ownerAgentId: 'leader-a',

@@ -963,7 +963,7 @@ onBeforeUnmount(() => {
 
     <section class="issue-block issue-edit-section" data-testid="issue-goal-section">
       <div class="issue-block-head">
-        <h3>背景和想要的结果</h3>
+        <h3>背景和目标</h3>
       </div>
       <template v-if="goalEditing">
         <textarea
@@ -971,7 +971,7 @@ onBeforeUnmount(() => {
           v-model="goalDraft"
           class="textarea ui-control issue-edit-textarea"
           data-testid="issue-goal-input"
-          aria-label="背景和想要的结果"
+          aria-label="背景和目标"
           :disabled="goalSaving"
           @keydown="onGoalKeydown"
           @blur="onGoalBlur"
@@ -1006,7 +1006,7 @@ onBeforeUnmount(() => {
         class="issue-direct-edit"
         data-testid="issue-goal-view"
         tabindex="0"
-        aria-label="编辑背景和想要的结果"
+        aria-label="编辑背景和目标"
         @click="onGoalViewClick"
         @keydown="onGoalViewKeydown"
       >
