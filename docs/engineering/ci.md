@@ -186,6 +186,7 @@ Review 默认是**静态 diff review + 证据核对**：先读 PR/分支 diff，
 - 证据缺失或矛盾：先让 Niuma 补证（给出要补的命令/SHA）；确有必要时 Leader 才做**最小定向补跑**，并记录「补跑了什么、为什么、命令与结果」。
 - **同 SHA 同检查不重跑**：同 SHA 同命令已有可复核结果就直接复用，不要求每个 reviewer 再跑一遍整包/全量。
 - **基线红项记为已知不重撞**：已在「已解决红项与已知 flake」或 issue 里记录的基线红项，不要求每个 PR 把它重新跑红一遍；在 review 结论里注明即可。
+- **界面/验收证据的截图走 Hub 图片池**：用 `image_upload`（CoS/Leader）或 Boss `POST /api/v1/images` 上传，在文档里写 `![alt](/api/v1/images/<id>)`，不要写本机路径；做法、权限与限制见 [知识/验收文档的图片证据](image-evidence.md)。
 
 ### 验证分层（不重复跑全量）
 
