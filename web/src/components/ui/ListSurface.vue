@@ -44,4 +44,12 @@ const props = withDefaults(
   max-height: min(46vh, 460px);
   overflow: auto;
 }
+/* Phones (<=720): the issue list becomes a free-flowing page list instead of a
+   capped inner scroller — avoids page scroll + inner scroll stacking. */
+@media (max-width: 720px) {
+  .ui-list-surface--scroll {
+    max-height: none;
+    overflow: hidden;
+  }
+}
 </style>

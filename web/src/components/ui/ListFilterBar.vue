@@ -130,13 +130,29 @@ const emit = defineEmits<{
   outline: 2px solid var(--copper);
   outline-offset: 1px;
 }
-@media (max-width: 640px) {
-  .ui-list-filter__field {
-    flex: 1 1 calc(50% - var(--space-3));
+/* Phones (<=720): one horizontally scrollable filter rail (~48px tall) instead
+   of a 2x2 grid + clear button that ate ~180px and pushed the list down. */
+@media (max-width: 720px) {
+  .ui-list-filter {
+    flex-wrap: nowrap;
+    align-items: flex-end;
+    gap: var(--space-2);
+    overflow-x: auto;
+    padding-bottom: var(--space-1);
+    scrollbar-width: thin;
   }
+  .ui-list-filter__field { flex: 0 0 auto; }
   .ui-list-filter__select {
-    width: 100%;
-    max-width: none;
+    width: auto;
+    min-width: 0;
+    max-width: 152px;
+    height: 32px;
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+  .ui-list-filter__clear {
+    flex: 0 0 auto;
+    height: 32px;
   }
 }
 </style>

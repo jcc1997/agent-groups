@@ -1876,7 +1876,17 @@ onBeforeUnmount(() => {
 .issue-related-doc-link {
   font-size: 13.5px;
   font-weight: 500;
+  color: var(--copper-ink);
   overflow-wrap: anywhere;
+}
+.issue-related-doc-link:hover {
+  color: var(--copper);
+  text-decoration: underline;
+}
+.issue-related-doc-link:focus-visible {
+  outline: 2px solid var(--copper);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
 }
 .issue-related-doc-path {
   color: var(--muted);
@@ -1986,7 +1996,8 @@ onBeforeUnmount(() => {
 }
 @media (max-width: 720px) {
   .issue-detail-title {
-    font-size: 26px;
+    font-size: 20px;
+    line-height: 1.3;
   }
   .issue-detail-head {
     padding-bottom: var(--space-3-5);
@@ -1998,6 +2009,18 @@ onBeforeUnmount(() => {
   .task-field {
     grid-template-columns: 1fr;
     gap: var(--space-0-5);
+  }
+  /* Task row: keep number + title left-aligned and push the meta right instead
+     of spreading three blocks across the full width (space-between). */
+  .task-summary {
+    justify-content: flex-start;
+  }
+  .task-title {
+    flex: 1 1 auto;
+    text-align: left;
+  }
+  .task-meta {
+    margin-left: auto;
   }
 }
 </style>
