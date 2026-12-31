@@ -50,7 +50,8 @@ import (
 // #99 adds metrics_query (CoS-only dashboard metrics tool, +1) = 82.
 // #70 T3 adds watchdog_create/list/update/cancel (+4) = 84.
 // issue 54 compact adds agent_compact/worker_compact/agent_request_compact (+3) = 89.
-const wantToolCount = 89
+// #128 T2 adds lead_time (CoS-only read-only lead time metrics tool, +1) = 90.
+const wantToolCount = 90
 
 // fakeRuntime implements runtime.Port for HTTP/MCP tests.
 type fakeRuntime struct {
