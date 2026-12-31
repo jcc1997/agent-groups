@@ -359,6 +359,32 @@ check('e2e impact: node models / validation paths select m7-03-settings-cos', ()
   }
 });
 
+check('e2e impact: reference card / in-app link surfaces select their e2e specs', () => {
+  // alpha.16 verify: #119 changed ReferenceCard openFile to the current window
+  // but pr-gate never ran 28-reference-cards; these rules close that gap.
+  for (const f of [
+    'web/src/components/ui/ReferenceCard.vue',
+    'web/src/components/ui/MessageImages.vue',
+    'web/src/lib/referenceCards.ts',
+    'web/src/lib/chatImages.ts',
+    'web/src/lib/chatQuotes.ts',
+  ]) {
+    const out = buildPlan([f]);
+    const step = e2eImpactStep(out.plan);
+    assert.ok(step, `${f} should schedule e2e-impact (${planIds(out.plan)})`);
+    assert.deepEqual(e2eImpactSpecs(out.plan), ['tests/28-reference-cards.spec.mjs'], f);
+    assert.ok(step.reason.includes(f), step.reason);
+  }
+  for (const f of ['web/src/components/room/RequestCard.vue']) {
+    const out = buildPlan([f]);
+    assert.deepEqual(e2eImpactSpecs(out.plan), ['tests/31-card-title-markdown.spec.mjs'], f);
+  }
+  for (const f of ['web/src/components/ui/LinkCard.vue']) {
+    const out = buildPlan([f]);
+    assert.deepEqual(e2eImpactSpecs(out.plan), ['tests/p0-happy-flow.spec.mjs'], f);
+  }
+});
+
 check('e2e impact: multiple categories combine into one sorted spec list', () => {
   const out = buildPlan([
     'web/src/components/ui/Composer.vue',
