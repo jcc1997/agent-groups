@@ -169,6 +169,44 @@ E2E_HUB_PORT=46400 npx playwright test tests/12-team.spec.mjs
 
 测试放在最靠近规则的一层：领域规则写 domain 单测，事务和工具入口写 app 集成测试，前端行为写 store 或组件测试，整条流程才用 E2E。真实模型调用单独控制凭据和成本，不和确定性回归混跑。
 
+## 测试编写规范
+
+异步测试要可重复：同一份代码在空闲机器、高负载共享机器和 `-race` 下必须得到同样的结论。写异步相关测试时守三条：
+
+### 1. 等状态出现用轮询，不用固定 `time.Sleep`
+
+不要在断言前用固定 `time.Sleep` 猜「异步这会儿应该做完了」——投递有合并窗口，事件循环和后台任务都有调度延迟，负载一高或跑 `-race` 时固定等待就会偶发失败。用带 deadline 的轮询 helper 等到预期状态出现：`internal/app` 的 `waitUntil(t, what, cond)` 每 10ms 轮询一次、15s deadline，超时 `t.Fatalf` 并报出等的是哪件事；其它包用同风格的 `waitUntil` / `eventually` helper。
+
+```go
+// 反例：固定 sleep 只是猜时间，慢一点就 flake（断言没变，等的时间不够）
+time.Sleep(120 * time.Millisecond)
+if got := env.rt.sendsFor(leader); len(got) == 0 {
+	t.Fatalf("reminder delivery = %+v", got)
+}
+
+// 正例：轮询到条件成立；超时会说明在等什么
+waitUntil(t, "no_reply reminder delivery", func() bool {
+	return len(env.rt.sendsFor(leader)) > before
+})
+```
+
+轮询只是为了对齐异步时序，不是绕过断言：条件成立后再做精确断言，断言本身不弱化，不加 skip / retry 掩盖失败。
+
+### 2. fake runtime / stub / 依赖在 `App.Start` 之前装好
+
+`App.Start` 会启动事件循环、投递 dispatcher 等后台 goroutine。测试要在 `New` / `Start` 之前把 fake runtime、stub 和依赖注入好（例如 `internal/app` 的 `newTestEnv` 先组装 `Deps{Runtime: rt, ...}`，再 `a.Start(ctx)`）；不要在 `App.Start` 之后替换 runtime、改写它的内部字段——那是与后台 goroutine 的并发读写，`go test -race` 会报 DATA RACE。启动后要驱动的事件和消息走正式入口（`rt.events <- runtime.Event{...}`、store 写入等）。
+
+### 3. 并发 / 异步相关测试本地跑 `-race`
+
+新增或修改并发、runtime、delivery、watchdog 等异步路径的测试时，提交前在本机跑 `go test -race <pkg>`（包大时用 `-run` 缩窄到相关用例）：
+
+```sh
+go test -race ./internal/app -run 'TestTurnReplyContract' -count=1
+go test -race ./internal/runtime/... -count=1
+```
+
+`-race` 只能发现问题真正跑到的并发路径：`-run` 选中的用例要覆盖改动的分支和 goroutine 边界；整包 `make test-race` 是候选版本门禁的全量版本，不要求每个 task 重跑。
+
 ## Review 与验证分层
 
 Review 默认是**静态 diff review + 证据核对**：先读 PR/分支 diff，对照 Frame/Brief/任务 Brief 与 Handback 证据，不默认重跑作者已经跑过的检查。只有证据缺失、互相矛盾或高风险改动，才补跑最小定向检查并写明原因。
