@@ -153,6 +153,23 @@ func agentErrorNoticeHint(targetRole, recipientRole string) string {
 	}
 }
 
+// agentUpstreamUnavailableNoticeHint is the recipient-facing hint for an
+// upstream_unavailable episode (#97). This is an upstream outage, not a config
+// mistake: the recipient must not loop on config+continue; inspect the impact
+// surface, wait/back off then retry once, or switch provider/model.
+func agentUpstreamUnavailableNoticeHint(targetRole, recipientRole string) string {
+	switch {
+	case targetRole == shared.RoleNiuma && recipientRole == shared.RoleLeader:
+		return "上游 503 / 无健康上游，不是你名下 Niuma 的配置问题：不要按「修配置+continue」循环；用 node_list / error-events 看影响面，等待退避后重试一次，或切换 provider/model；持续失败再上报 CoS。"
+	case targetRole == shared.RoleNiuma && recipientRole == shared.RoleCoS:
+		return "上游 503 / 无健康上游（已通知它的 Leader）：不要按「修配置+continue」循环；用 node_list / error-events 看影响面，等待退避后重试一次，或切换 provider/model；Leader 无法处理时按 talk-to-leaders skill 兜底。"
+	case targetRole == shared.RoleLeader && recipientRole == shared.RoleCoS:
+		return "上游 503 / 无健康上游，不是配置错误：不要按「修配置+continue」循环；用 node_list / error-events 看影响面，等待退避后重试一次，或切换 provider/model。"
+	default:
+		return "上游 503 / 无健康上游：不要按「修配置+continue」循环；用 node_list / error-events 看影响面，等待退避后重试一次，或切换 provider/model。"
+	}
+}
+
 // leaderStatusLabel renders a non-error Leader status for the CoS hint: the
 // healthy lifecycle states read as "正常", anything else surfaces verbatim so
 // the CoS sees an accurate snapshot (e.g. stopped/archived).
@@ -417,6 +434,9 @@ func (a *App) sendAgentErrorNotices(ctx context.Context, agent shared.Agent, ev 
 		hint := agentErrorNoticeHint(agent.Role, role)
 		if agent.Role == shared.RoleNiuma && role == shared.RoleCoS {
 			hint = a.agentErrorNoticeHintForCoS(ctx, agent, ev)
+		}
+		if ev.Kind == "upstream_unavailable" {
+			hint = agentUpstreamUnavailableNoticeHint(agent.Role, role)
 		}
 		payload := map[string]any{
 			"agentId":   ev.AgentID,
