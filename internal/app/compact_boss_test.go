@@ -236,15 +236,25 @@ func TestBossCompactRunningQueuesNewMessagesInOrder(t *testing.T) {
 		t.Fatalf("compact did not start")
 	}
 
-	// New messages arrive while the CoS is compacting.
+	ctx := context.Background()
+	// New messages arrive while the CoS is compacting. Send them in separate
+	// coalescing windows (wait for the first delivery row to flush) so the
+	// back-to-back sends do not collapse into one batch row, then assert both
+	// stay pending in seq order (not lost, not reordered).
 	if _, err := env.bossText(bossRoomID, "msg-one", ""); err != nil {
 		t.Fatalf("bossText(msg-one): %v", err)
 	}
+	waitUntil(t, "msg-one queued as a pending delivery row", func() bool {
+		rows, rerr := env.store.ListDeliveriesForAgentAfterSeq(ctx, cosID, 0, 100)
+		return rerr == nil && len(rows) == 1
+	})
 	if _, err := env.bossText(bossRoomID, "msg-two", ""); err != nil {
 		t.Fatalf("bossText(msg-two): %v", err)
 	}
-	time.Sleep(150 * time.Millisecond) // longer than the delivery window
-	ctx := context.Background()
+	waitUntil(t, "msg-two queued as a second pending delivery row", func() bool {
+		rows, rerr := env.store.ListDeliveriesForAgentAfterSeq(ctx, cosID, 0, 100)
+		return rerr == nil && len(rows) == 2
+	})
 	if sends := env.rt.sendsFor(cosID); len(sends) != 0 {
 		t.Fatalf("delivered %d batches to the CoS while compaction runs: %+v", len(sends), sends)
 	}
