@@ -996,7 +996,7 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 	if rerr != nil {
 		return nil, rerr
 	}
-	out, serr := a.sendRoomSay(ctx, agent, room, batch, false)
+	out, serr := a.sendRoomSay(ctx, agent, room, batch, false, false)
 	if serr != nil {
 		return nil, serr
 	}
@@ -1005,8 +1005,11 @@ func toolRoomSay(ctx context.Context, a *App, agentID string, raw json.RawMessag
 
 // sendRoomSay validates and posts one room_say batch into one room (the
 // single-room path). broadcast scopes the clientRequestId dedupe keys by room
-// so one broadcast call can target several rooms (#88 T1).
-func (a *App) sendRoomSay(ctx context.Context, agent shared.Agent, room shared.Room, batch rooms.SayBatch, broadcast bool) (map[string]any, *shared.Error) {
+// so one broadcast call can target several rooms (#88 T1). skipUnreadGate is
+// set by a broadcast whose batch is classified as announce by the shared #87
+// T1 helper: membership, role and content validation still run, only the
+// room's unrelated unread gate is skipped (#88 T2).
+func (a *App) sendRoomSay(ctx context.Context, agent shared.Agent, room shared.Room, batch rooms.SayBatch, broadcast, skipUnreadGate bool) (map[string]any, *shared.Error) {
 	agentID := agent.ID
 	if merr := a.requireMember(ctx, room.ID, agentID); merr != nil {
 		return nil, merr
@@ -1084,36 +1087,46 @@ func (a *App) sendRoomSay(ctx context.Context, agent shared.Agent, room shared.R
 	}
 	// A dead-letter resolves a message without delivering it: cursor stays put,
 	// so "caught up" is max(cursor, resolved watermark). See delivery_resolved.go.
-	resolved, err := a.store.CursorGet(ctx, agentID, resolvedScope(room.ID))
-	if err != nil {
-		return nil, internal(err)
-	}
-	targets, terr := a.sayBatchTargets(ctx, a.store, room.ID, batch, autoRoots)
-	if terr != nil {
-		if e, ok := shared.AsError(terr); ok {
-			return nil, e
+	var (
+		targets  []sayGateTarget
+		blocking BlockingUnreadResult
+		err      error
+	)
+	if !skipUnreadGate {
+		var resolved int64
+		resolved, err = a.store.CursorGet(ctx, agentID, resolvedScope(room.ID))
+		if err != nil {
+			return nil, internal(err)
 		}
-		return nil, internal(terr)
-	}
-	gateScopes := sayGateScopes(targets)
-	// The previous attempt with this clientRequestId was rejected by the gate
-	// (its blockers were already returned in details.messages and marked read).
-	// Let the first retry through once so newer unread messages cannot trap the
-	// caller in a NOT_CAUGHT_UP loop (#87 T2).
-	if a.consumeSayGateRetry(agentID, room.ID, clientRequestID, time.Now()) {
-		gateScopes = GateScopes{Threads: map[string]bool{}}
-	}
-	blocking, berr := a.inbox.BlockingUnread(ctx, a.store, Viewer{
-		Agent:    agent,
-		Room:     room,
-		Floor:    resolved,
-		Inflight: a.isInflight(agentID, room.ID),
-	}, gateScopes)
-	if berr != nil {
-		if e, ok := shared.AsError(berr); ok {
-			return nil, e
+		var terr error
+		targets, terr = a.sayBatchTargets(ctx, a.store, room.ID, batch, autoRoots)
+		if terr != nil {
+			if e, ok := shared.AsError(terr); ok {
+				return nil, e
+			}
+			return nil, internal(terr)
 		}
-		return nil, internal(berr)
+		gateScopes := sayGateScopes(targets)
+		// The previous attempt with this clientRequestId was rejected by the gate
+		// (its blockers were already returned in details.messages and marked read).
+		// Let the first retry through once so newer unread messages cannot trap the
+		// caller in a NOT_CAUGHT_UP loop (#87 T2).
+		if a.consumeSayGateRetry(agentID, room.ID, clientRequestID, time.Now()) {
+			gateScopes = GateScopes{Threads: map[string]bool{}}
+		}
+		b, berr := a.inbox.BlockingUnread(ctx, a.store, Viewer{
+			Agent:    agent,
+			Room:     room,
+			Floor:    resolved,
+			Inflight: a.isInflight(agentID, room.ID),
+		}, gateScopes)
+		if berr != nil {
+			if e, ok := shared.AsError(berr); ok {
+				return nil, e
+			}
+			return nil, internal(berr)
+		}
+		blocking = b
 	}
 	blockers := blocking.Messages
 	if len(blockers) > 0 {
@@ -1355,12 +1368,17 @@ func roomSayToolError(err error) *shared.Error {
 // and posts the same batch into each room, returning per-room results so
 // partial failures stay distinguishable and retryable (#88 T1). Each room goes
 // through the same membership, role, validation and unread-gate path as a
-// single-room room_say.
+// single-room room_say; the unread gate reuses #87 T1's unified classification
+// once for the whole broadcast: an announce/notice broadcast never trips a
+// room's unrelated unread gate, while a conversation batch keeps the per-room
+// gate inside sendRoomSay (#88 T2).
 func (a *App) broadcastRoomSay(ctx context.Context, agent shared.Agent, batch rooms.SayBatch) (any, *shared.Error) {
 	roomIDs, terr := a.resolveBroadcastTargets(ctx, agent, batch)
 	if terr != nil {
 		return nil, terr
 	}
+	// #87 T1's shared gate classification, decided once for the broadcast.
+	skipUnreadGate := !sayGateNeedsCatchUp(sayBatchGateClass(batch))
 	results := make([]map[string]any, 0, len(roomIDs))
 	succeeded := 0
 	for _, roomID := range roomIDs {
@@ -1376,7 +1394,7 @@ func (a *App) broadcastRoomSay(ctx context.Context, agent shared.Agent, batch ro
 			})
 			continue
 		}
-		out, serr := a.sendRoomSay(ctx, agent, room, batch, true)
+		out, serr := a.sendRoomSay(ctx, agent, room, batch, true, skipUnreadGate)
 		if serr != nil {
 			results = append(results, map[string]any{
 				"roomId": roomID,

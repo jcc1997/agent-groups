@@ -327,16 +327,17 @@ type AgentErrorEvent struct {
 
 // Skill is one shared-repo skill row (Stage4 skills v2; schema v4).
 type Skill struct {
-	ID              string `json:"id"`
-	Name            string `json:"name"`
-	Description     string `json:"description"`
-	Body            string `json:"body"`
-	CreatedBy       string `json:"createdBy"`
-	CreatedByKind   string `json:"createdByKind"`
-	DefaultSelected bool   `json:"defaultSelected"`
-	Enabled         bool   `json:"enabled"`
-	CreatedAt       string `json:"createdAt"`
-	UpdatedAt       string `json:"updatedAt"`
+	ID                 string `json:"id"`
+	Name               string `json:"name"`
+	Description        string `json:"description"`
+	Body               string `json:"body"`
+	CreatedBy          string `json:"createdBy"`
+	CreatedByKind      string `json:"createdByKind"`
+	DefaultSelected    bool   `json:"defaultSelected"`
+	Enabled            bool   `json:"enabled"`
+	PlatformOverridden bool   `json:"platformOverridden,omitempty"`
+	CreatedAt          string `json:"createdAt"`
+	UpdatedAt          string `json:"updatedAt"`
 }
 
 // PersonaTemplate is a reusable role/persona prompt template (M9, schema v9
@@ -1040,9 +1041,21 @@ type IssuePendingRequest struct {
 
 // WorkOverview is the compact global read model returned by the CoS-only
 // work_overview tool. All arrays are non-nil (empty arrays when no data).
+// The projects/awaitingCoS fields keep their original shape; agents,
+// attention and gate are additive #66 fields.
 type WorkOverview struct {
 	Projects    []WorkOverviewProject  `json:"projects"`
 	AwaitingCoS []WorkOverviewAwaiting `json:"awaitingCoS"`
+	// Agents lists every active Leader/Niuma with in-hand work and runtime
+	// status (derived, read-only).
+	Agents []WorkOverviewAgent `json:"agents"`
+	// Attention is the merged, deduped "needs CoS attention" queue (pending
+	// requests, stalled/error agents, idle-but-in-progress owners, stale
+	// issues/tasks), grouped by issue when issue-scoped or by agent.
+	Attention []WorkOverviewAttention `json:"attention"`
+	// Gate is the #51 gate holder/queue placeholder. It is nil (JSON null)
+	// until the gate projection is wired; never fabricated by the MVP.
+	Gate *WorkOverviewGate `json:"gate"`
 }
 
 // WorkOverviewProject is one active project with issue state counts and its
@@ -1072,6 +1085,25 @@ type WorkOverviewIssue struct {
 	TaskDone         int                  `json:"taskDone"`
 	TaskTotal        int                  `json:"taskTotal"`
 	PendingRequest   *IssuePendingRequest `json:"pendingRequest,omitempty"`
+
+	// Derived read-only progress fields (#66 T1). All are optional so existing
+	// consumers keep the old shape when they are empty.
+	//
+	//   stage       developing|awaiting_gate|gate_passed|awaiting_evidence|awaiting_acceptance|accepted
+	//   lastUpdate  newest issue/task updatedAt
+	//   waitingOn   cos|issue|leader (who the issue is blocked on, if anyone)
+	//   branch/mrUrl newest non-empty task branch / PR link
+	//   sha/evidence/previewUrl/unverified are reserved for structured sources
+	//   that do not exist yet in the model; they stay empty until one does.
+	Stage      string   `json:"stage,omitempty"`
+	LastUpdate string   `json:"lastUpdate,omitempty"`
+	WaitingOn  string   `json:"waitingOn,omitempty"`
+	Branch     string   `json:"branch,omitempty"`
+	MrURL      string   `json:"mrUrl,omitempty"`
+	SHA        string   `json:"sha,omitempty"`
+	Evidence   []string `json:"evidence,omitempty"`
+	PreviewURL string   `json:"previewUrl,omitempty"`
+	Unverified []string `json:"unverified,omitempty"`
 }
 
 // WorkOverviewAwaiting is one item waiting on CoS: an undecided Final Rollup
@@ -1092,6 +1124,67 @@ type WorkOverviewAwaiting struct {
 	IssueID   string `json:"issueId,omitempty"`
 	Number    int    `json:"number,omitempty"`
 	Status    string `json:"status,omitempty"`
+}
+
+// WorkOverviewAgent is one active Leader or Niuma in the work_overview read
+// model: in-hand work plus derived runtime status/activity.
+type WorkOverviewAgent struct {
+	AgentID           string                  `json:"agentId"`
+	Name              string                  `json:"name"`
+	Role              string                  `json:"role"`
+	LeaderID          string                  `json:"leaderId,omitempty"`
+	Status            string                  `json:"status"`
+	CurrentIssueID    string                  `json:"currentIssueId,omitempty"`
+	CurrentIssueNum   int                     `json:"currentIssueNumber,omitempty"`
+	CurrentIssueTitle string                  `json:"currentIssueTitle,omitempty"`
+	CurrentTaskID     string                  `json:"currentTaskId,omitempty"`
+	CurrentTaskTitle  string                  `json:"currentTaskTitle,omitempty"`
+	InHandTasks       []WorkOverviewAgentTask `json:"inHandTasks"`
+	InHandIssueIDs    []string                `json:"inHandIssueIds"`
+	LastActivityAt    string                  `json:"lastActivityAt,omitempty"`
+	WorkingSince      string                  `json:"workingSince,omitempty"`
+	LastError         string                  `json:"lastError,omitempty"`
+	LastErrorAt       string                  `json:"lastErrorAt,omitempty"`
+}
+
+// WorkOverviewAgentTask is one non-terminal task currently owned by an agent.
+type WorkOverviewAgentTask struct {
+	TaskID      string `json:"taskId"`
+	TaskNumber  int    `json:"taskNumber,omitempty"`
+	Title       string `json:"title"`
+	Status      string `json:"status"`
+	IssueID     string `json:"issueId"`
+	IssueNumber int    `json:"issueNumber,omitempty"`
+	IssueTitle  string `json:"issueTitle,omitempty"`
+}
+
+// WorkOverviewAttention is one merged "needs CoS attention" item. Items are
+// grouped by issue when issue-scoped, otherwise by agent; Kind is the most
+// urgent merged kind and Kinds/Reasons hold every deduped signal in order.
+type WorkOverviewAttention struct {
+	Kind             string   `json:"kind"`
+	Kinds            []string `json:"kinds"`
+	IssueID          string   `json:"issueId,omitempty"`
+	IssueNumber      int      `json:"issueNumber,omitempty"`
+	IssueTitle       string   `json:"issueTitle,omitempty"`
+	ProjectID        string   `json:"projectId,omitempty"`
+	AgentID          string   `json:"agentId,omitempty"`
+	AgentName        string   `json:"agentName,omitempty"`
+	TaskID           string   `json:"taskId,omitempty"`
+	TaskTitle        string   `json:"taskTitle,omitempty"`
+	WaitingOn        string   `json:"waitingOn,omitempty"`
+	RequestMessageID string   `json:"requestMessageId,omitempty"`
+	RequestKind      string   `json:"requestKind,omitempty"`
+	IssueIDs         []string `json:"issueIds,omitempty"`
+	RoomID           string   `json:"roomId,omitempty"`
+	Reasons          []string `json:"reasons"`
+	At               string   `json:"at,omitempty"`
+}
+
+// WorkOverviewGate is the reserved #51 gate holder/queue projection. It is a
+// placeholder: WorkOverview.Gate stays nil until the gate module lands.
+type WorkOverviewGate struct {
+	Available bool `json:"available"`
 }
 
 // Task is a work task (D4 tasks).

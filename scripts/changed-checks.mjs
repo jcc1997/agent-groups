@@ -354,7 +354,11 @@ function planForModule(module, files, context) {
           reason: 'scripts/Makefile/architecture/workflow change',
         },
       ];
-      const selfTestSet = new Set(files.filter((f) => /^scripts\/test-.+\.(sh|py|mjs)$/.test(f)));
+      const selfTestSet = new Set(
+        files.filter(
+          (f) => /^scripts\/test-.+\.(sh|py|mjs)$/.test(f) && !NON_SELF_TEST_SCRIPTS.has(f),
+        ),
+      );
       // A fixture change under scripts/fixtures/<name>/ exercises the matching
       // scripts/test-<name>.{sh,py,mjs} helper self-test (when it exists), so
       // keeping fixture batches on the small plan does not drop that coverage.
@@ -551,6 +555,12 @@ function discoverWebTestFiles() {
   return out.sort();
 }
 
+// scripts/test-frontend.mjs is the unified frontend runner (build + typecheck +
+// vitest + e2e), not a helper self-test: running it from the gate would nest a
+// full build/e2e inside the gate (and fail in CI where e2e deps are absent).
+// Keep the name-based self-test discovery from treating it as one.
+const NON_SELF_TEST_SCRIPTS = new Set(['scripts/test-frontend.mjs']);
+
 // discoverScriptSelfTests lists the helper self-tests under scripts/ so a
 // fixture change can pick up its matching scripts/test-<name>.* self-test.
 function discoverScriptSelfTests() {
@@ -561,7 +571,12 @@ function discoverScriptSelfTests() {
     return [];
   }
   return entries
-    .filter((e) => e.isFile() && /^test-.+\.(sh|py|mjs)$/.test(e.name))
+    .filter(
+      (e) =>
+        e.isFile() &&
+        /^test-.+\.(sh|py|mjs)$/.test(e.name) &&
+        !NON_SELF_TEST_SCRIPTS.has(`scripts/${e.name}`),
+    )
     .map((e) => `scripts/${e.name}`)
     .sort();
 }

@@ -25,18 +25,18 @@
 
 不能拿正式标签试验发布流程。
 
-## 历史发布记录（v0.2.0-alpha.1 / alpha.2 / alpha.3）
+## 历史发布记录（v0.2.0-alpha.1 起）
 
-2026-12-30（#84 T2）起，**逐版本发布记录归 Hub 项目知识库**，本页不再维护版本明细（避免两套并行）：
+2026-12-31（#84 T4）起，**版本历史 / 变更归 Hub 项目知识库**，本页不再维护逐版本明细（避免两套并行）：
 
-- 已发布版本索引：Hub 项目知识库 `operations/releases/released.md`
-- 版本 changelog：Hub `operations/releases/changelog.md`
-- 待发布候选：Hub `operations/releases/incoming.md`
-- 各版本详情：Hub `operations/releases/<version>.md`（如 `v0.2.0-alpha.5.md`）
+- 版本历史与变更（已发布版本的日期、tag、run 链接与主要变更）：Hub 项目知识库 `operations/releases/changelog.md`
+- 已合入 main、尚未发布的变更：Hub `operations/releases/incoming.md`
+- Release Train 规则（main 不停 / 候选→tag→自动发布 / 授权 / 文档结构 / 维护者）：Hub `operations/releases/README.md`
+- 完整验证 / 部署 / 产物证据：对应 GitHub Actions run 与 artifact（知识库不重复抄录）
 
-历史 `v0.2.0-alpha.1` / `alpha.2` / `alpha.3` 的部署记录正文保留在 git 历史（本页 2026-12-30 之前的版本：`git log --follow -- docs/engineering/release.md`）。Hub `operations/releases/released.md` 已登记 alpha.1（GitHub Actions tag 发布）与 alpha.2–alpha.4（本地手工部署、未打 tag）；alpha.5 起为当前生产基线。
+历史 `v0.2.0-alpha.1` / `alpha.2` / `alpha.3` 的部署记录正文保留在 git 历史（本页 2026-12-31 之前的版本：`git log --follow -- docs/engineering/release.md`）。Hub `operations/releases/changelog.md` 目前记到 v0.2.0-alpha.6（2026-12-30 09:50Z，tag → GitHub Actions 发布火车）及 v0.2.0-alpha.5（2026-12-30 00:02Z，当时为本地 make release + deploy 的历史方式）。
 
-**职责分工**：**CoS** 维护 Hub `operations/releases/**`（`released` / `changelog` / `incoming` / `<version>.md`）；**文档 Track** 维护仓库 `docs/engineering/` 下的流程页（本页、`ci.md`、`runbook.md`），与 Hub 互链、不重复正文。本页保留：发布火车 / 发布构建 / 发布检查表 / 真实 runtime 证据检查点 / 回退 / 事故。
+**职责分工**：**CoS** 维护 Hub `operations/releases/**`（`README` / `incoming` / `changelog`）；**文档 Track** 维护仓库 `docs/engineering/` 下的流程页（本页、`ci.md`、`runbook.md`），与 Hub 互链、不重复正文。本页保留：发布火车 / 发布构建 / 发布检查表 / 真实 runtime 证据检查点 / 回退 / 事故。
 
 ## 发布构建
 
