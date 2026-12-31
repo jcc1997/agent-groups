@@ -276,7 +276,7 @@ test('P1 F16 whiteboard conversation: auto-open, quote, concurrent edits, confli
     const cos = await createCoSApi(hub, { runtime: 'fake', name: COS_NAME });
     expect(cos.token).toBeTruthy();
 
-    await openApp(page, { hub });
+    await openApp(page, { hub, path: '/rooms' });
     await expect(page).toHaveURL(/\/rooms$/, { timeout: 30_000 });
     await expect(page.getByTestId('app-shell')).toBeVisible({ timeout: 25_000 });
     const cosChat = page.locator('[data-testid="cos-chat"]');
