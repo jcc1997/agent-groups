@@ -218,6 +218,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/projects/{id}/board/ops", s.requireBoss(http.HandlerFunc(s.handleEditProjectBoard)))
 	mux.Handle("GET /api/v1/skills", s.requireBoss(http.HandlerFunc(s.handleListSkills)))
 	mux.Handle("POST /api/v1/skills", s.requireBoss(http.HandlerFunc(s.handleCreateSkill)))
+	mux.Handle("GET /api/v1/skills/manifest", s.requireBoss(http.HandlerFunc(s.handleSkillManifest)))
 	mux.Handle("GET /api/v1/skills/{id}", s.requireBoss(http.HandlerFunc(s.handleGetSkill)))
 	mux.Handle("PATCH /api/v1/skills/{id}", s.requireBoss(http.HandlerFunc(s.handlePatchSkill)))
 	mux.Handle("DELETE /api/v1/skills/{id}", s.requireBoss(http.HandlerFunc(s.handleDeleteSkill)))

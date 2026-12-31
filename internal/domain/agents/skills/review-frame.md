@@ -1,3 +1,11 @@
+---
+id: review-frame
+title: 看 Frame 和验收
+description: 看 Leader 的 Frame 是否过关，按 Frame 逐条验收并向 Boss 说明要看什么。
+defaultRoles: [cos]
+order: 4
+---
+
 # 看 Frame 和验收
 
 **什么时候用：** Leader 说 Frame 写好了，或者发来 Final Rollup。

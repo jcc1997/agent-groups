@@ -1,3 +1,11 @@
+---
+id: kickoff-project
+title: 立项开工
+description: 已有项目先自己了解并提 Track 分法和 Playbook 初稿；需求聊清后，分 Track、写 Playbook、建首批 issue 并复述等 Boss 说开工。
+defaultRoles: [cos]
+order: 2
+---
+
 # 立项开工
 
 **什么时候用：** 已有项目要接入，或者需求聊清了要变成项目、Playbook 和 issue；Boss 说「开工」后再派活。
