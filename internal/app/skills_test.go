@@ -9,6 +9,7 @@ import (
 
 	"agent-groups/internal/domain/agents"
 	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/infra/sqlite"
 )
 
 // appSkillIDs decodes the effective-config skills ids.
@@ -96,7 +97,9 @@ func TestSkillRepositoryOwnershipAndAudit(t *testing.T) {
 	}); toolErr != nil {
 		t.Fatalf("owner skill_update: %v", toolErr)
 	}
-	list, toolErr := env.callTool(leader1, "skill_list", map[string]any{})
+	// skill_list now includes the per-skill "overridden" flag, so a full list
+	// can exceed the 1KB inline cap; callToolFull reads the materialized JSON.
+	list, toolErr := env.callToolFull(leader1, "skill_list", map[string]any{})
 	if toolErr != nil {
 		t.Fatalf("skill_list: %v", toolErr)
 	}
@@ -105,7 +108,7 @@ func TestSkillRepositoryOwnershipAndAudit(t *testing.T) {
 			t.Fatalf("disabled skill shown in enabled-only list: %v", item)
 		}
 	}
-	list, _ = env.callTool(leader1, "skill_list", map[string]any{"includeDisabled": true})
+	list, _ = env.callToolFull(leader1, "skill_list", map[string]any{"includeDisabled": true})
 	foundDisabled := false
 	for _, item := range list.(map[string]any)["skills"].([]any) {
 		if item.(map[string]any)["id"] == "team-coding-style" && item.(map[string]any)["enabled"] == false {
@@ -590,8 +593,11 @@ func TestSkillPermissionMatrixAndDefaultSelectedLock(t *testing.T) {
 			t.Fatalf("%s description must say leader/cos and the niuma limit, got %q", name, desc)
 		}
 	}
-	if len(descriptions) != 5 {
-		t.Fatalf("skill_* tool count = %d, want 5", len(descriptions))
+	if len(descriptions) != 6 {
+		t.Fatalf("skill_* tool count = %d, want 6", len(descriptions))
+	}
+	if resetDesc, ok := descriptions["skill_reset"]; !ok || !strings.Contains(resetDesc, "cos") || !strings.Contains(resetDesc, "platform") {
+		t.Fatalf("skill_reset description = %q (present=%v), want cos/platform wording", resetDesc, ok)
 	}
 	// The corrected matrix is visible in the write tools' descriptions.
 	for _, name := range []string{"skill_update", "skill_delete"} {
@@ -928,10 +934,20 @@ func TestSkillPermissionMatrixAndDefaultSelectedLock(t *testing.T) {
 	if got := latestAuditActor(t, env, "skill.delete", "sec-style-v2"); got != secID {
 		t.Fatalf("cos skill.delete audit actor = %q, want %q", got, secID)
 	}
-	// platform stays fixed for the cos.
-	wantSkillForbidden(t, env, secID, "skill_update", map[string]any{"id": "chat-requirements", "name": "hacked"}, "cos update platform-fixed skill")
+	// platform content is an editable initial template for the cos: update
+	// name/description/body succeeds and marks the row overridden; delete stays
+	// forbidden and the management-plane fields stay boss-only.
+	if _, toolErr := env.callTool(secID, "skill_update", map[string]any{"id": "chat-requirements", "description": "cos 覆盖初始模板"}); toolErr != nil {
+		t.Fatalf("cos update platform skill content: %v", toolErr)
+	}
+	if got, err := env.app.GetSkillRepo(ctx, "chat-requirements"); err != nil || got.CreatedByKind != "platform" || got.Description != "cos 覆盖初始模板" || !got.PlatformOverridden {
+		t.Fatalf("cos platform update = %+v err=%v, want platform row overridden", got, err)
+	}
 	wantSkillForbidden(t, env, secID, "skill_delete", map[string]any{"id": "chat-requirements"}, "cos delete platform-fixed skill")
-	if got, err := env.app.GetSkillRepo(ctx, "chat-requirements"); err != nil || got.CreatedByKind != "platform" || got.Name == "hacked" {
+	wantSkillForbidden(t, env, secID, "skill_update", map[string]any{"id": "chat-requirements", "slug": "cr-renamed"}, "cos rename platform skill")
+	wantSkillForbidden(t, env, secID, "skill_update", map[string]any{"id": "chat-requirements", "enabled": false}, "cos disable platform skill")
+	wantSkillForbidden(t, env, secID, "skill_update", map[string]any{"id": "chat-requirements", "defaultSelected": true}, "cos default-select platform skill")
+	if got, err := env.app.GetSkillRepo(ctx, "chat-requirements"); err != nil || got.CreatedByKind != "platform" || got.ID != "chat-requirements" || !got.Enabled {
 		t.Fatalf("platform skill changed by forbidden cos mutation: %+v err=%v", got, err)
 	}
 
@@ -961,5 +977,261 @@ func TestSkillPermissionMatrixAndDefaultSelectedLock(t *testing.T) {
 	}
 	if _, err := env.app.GetSkillRepo(ctx, "leader-style-v2"); err == nil {
 		t.Fatalf("leader-style-v2 still resolvable after boss delete")
+	}
+}
+
+func TestSkillUpdatePlatformOverrideAndGetDefaults(t *testing.T) {
+	env := newAppEnv(t)
+	ctx := context.Background()
+	secID, _ := env.seedCoS()
+	leader1, _, _ := env.createLeader("leader-1")
+
+	wantName, wantDesc, wantBody, ok := sqlite.PlatformSkillDefaults("chat-requirements")
+	if !ok || strings.TrimSpace(wantBody) == "" {
+		t.Fatalf("PlatformSkillDefaults(chat-requirements) ok=%v body=%q", ok, wantBody)
+	}
+
+	// Fresh platform row: skill_get exposes the embedded defaults and
+	// overridden=false.
+	raw, toolErr := env.callToolFull(secID, "skill_get", map[string]any{"id": "chat-requirements"})
+	if toolErr != nil {
+		t.Fatalf("skill_get platform: %v", toolErr)
+	}
+	before := skillFromToolResult(t, raw)
+	if before["overridden"] != false || before["defaultName"] != wantName ||
+		before["defaultDescription"] != wantDesc || before["defaultBody"] != wantBody {
+		t.Fatalf("fresh platform skill_get defaults = %v", before)
+	}
+
+	// CoS edits the platform initial template: body/name/description apply and
+	// the row is marked overridden.
+	newBody := "# 聊需求\n\nCOS-OVERRIDE-BODY\n"
+	updatedRaw, toolErr := env.callToolFull(secID, "skill_update", map[string]any{
+		"id": "chat-requirements", "name": "聊需求（CoS 版）", "description": "CoS 覆盖描述", "body": newBody,
+	})
+	if toolErr != nil {
+		t.Fatalf("cos skill_update platform: %v", toolErr)
+	}
+	updated := skillFromToolResult(t, updatedRaw)
+	if updated["overridden"] != true || updated["body"] != newBody || updated["name"] != "聊需求（CoS 版）" ||
+		updated["defaultBody"] != wantBody || updated["defaultName"] != wantName || updated["defaultDescription"] != wantDesc {
+		t.Fatalf("cos-updated platform skill_get = %v", updated)
+	}
+	row, err := env.app.GetSkillRepo(ctx, "chat-requirements")
+	if err != nil {
+		t.Fatalf("GetSkillRepo after cos platform update: %v", err)
+	}
+	if !row.PlatformOverridden || row.Body != newBody || row.Name != "聊需求（CoS 版）" || row.CreatedByKind != skillKindPlatform {
+		t.Fatalf("stored overridden platform row = %+v", row)
+	}
+	if got := latestAuditActor(t, env, "skill.update", "chat-requirements"); got != secID {
+		t.Fatalf("skill.update audit actor = %q, want cos %q", got, secID)
+	}
+	var detail string
+	if err := env.db.QueryRow(`SELECT detail FROM audit_log WHERE action = 'skill.update' AND target = 'chat-requirements' ORDER BY id DESC LIMIT 1`).Scan(&detail); err != nil {
+		t.Fatalf("skill.update detail: %v", err)
+	}
+	if !strings.Contains(detail, `"changedBy":"`+secID+`"`) || !strings.Contains(detail, `"overridden":true`) {
+		t.Fatalf("skill.update detail = %s, want changedBy/overridden", detail)
+	}
+
+	// The edited content is what the effective resolution serves next turn.
+	eff, _, _, serr := env.app.effectiveConfigFor(ctx, env.agent(secID))
+	if serr != nil {
+		t.Fatalf("effectiveConfigFor cos: %v", serr)
+	}
+	_ = eff // CoS does not select chat-requirements in the seeded test config.
+	if _, gerr := env.app.UpdateAgentConfig(ctx, leader1, []byte(`{"skills":["chat-requirements"]}`)); gerr != nil {
+		t.Fatalf("assign platform skill to leader: %v", gerr)
+	}
+	effLeader, _, _, serr := env.app.effectiveConfigFor(ctx, env.agent(leader1))
+	if serr != nil {
+		t.Fatalf("effectiveConfigFor leader: %v", serr)
+	}
+	if !strings.Contains(strings.Join(effLeader.SkillIDs(), ","), "chat-requirements") {
+		t.Fatalf("leader effective skills = %v, want chat-requirements", effLeader.SkillIDs())
+	}
+	found := false
+	for _, sk := range effLeader.Skills {
+		if sk.ID == "chat-requirements" {
+			found = true
+			if sk.Content != newBody || sk.Title != "聊需求（CoS 版）" || sk.Description != "CoS 覆盖描述" {
+				t.Fatalf("hydrated overridden skill = %+v", sk)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("hydrated effective skills missing chat-requirements: %+v", effLeader.Skills)
+	}
+
+	// Leader still cannot edit platform rows.
+	wantSkillForbidden(t, env, leader1, "skill_update", map[string]any{"id": "chat-requirements", "body": "hacked"}, "leader update platform skill")
+}
+
+func TestSkillResetPlatformRestoresDefault(t *testing.T) {
+	env := newAppEnv(t)
+	ctx := context.Background()
+	secID, _ := env.seedCoS()
+	leader1, _, _ := env.createLeader("leader-1")
+	niumaID, _, _ := env.spawnWorker(leader1, map[string]any{"name": "开发"})
+	if err := env.store.UpdateAgentStatus(ctx, leader1, shared.AgentIdle, "sess-reset", nowString()); err != nil {
+		t.Fatalf("set leader idle: %v", err)
+	}
+	if _, err := env.app.UpdateAgentConfig(ctx, leader1, []byte(`{"skills":["chat-requirements"]}`)); err != nil {
+		t.Fatalf("assign chat-requirements: %v", err)
+	}
+	if _, toolErr := env.callTool(secID, "skill_update", map[string]any{
+		"id": "chat-requirements", "name": "改过的名字", "description": "改过的描述", "body": "# 改过\n\nOVERRIDE\n",
+	}); toolErr != nil {
+		t.Fatalf("override platform skill: %v", toolErr)
+	}
+
+	// Leader and niuma cannot reset; non-platform rows are rejected.
+	wantSkillForbidden(t, env, leader1, "skill_reset", map[string]any{"id": "chat-requirements"}, "leader skill_reset")
+	wantSkillForbidden(t, env, niumaID, "skill_reset", map[string]any{"id": "chat-requirements"}, "niuma skill_reset")
+	created, cerr := env.app.CreateRepoSkill(ctx, secID, shared.RoleCoS, SkillWriteInput{
+		Slug: "cos-custom", Name: "自建", Body: "b",
+	})
+	if cerr != nil {
+		t.Fatalf("create cos skill: %v", cerr)
+	}
+	if _, toolErr := env.callTool(secID, "skill_reset", map[string]any{"id": created.ID}); toolErr == nil || toolErr.Code != shared.CodeBadArg {
+		t.Fatalf("skill_reset on non-platform row = %v, want BAD_ARG", toolErr)
+	}
+
+	wantName, wantDesc, wantBody, ok := sqlite.PlatformSkillDefaults("chat-requirements")
+	if !ok {
+		t.Fatalf("missing embedded defaults for chat-requirements")
+	}
+	raw, toolErr := env.callToolFull(secID, "skill_reset", map[string]any{"id": "chat-requirements"})
+	if toolErr != nil {
+		t.Fatalf("cos skill_reset: %v", toolErr)
+	}
+	got := skillFromToolResult(t, raw)
+	if got["name"] != wantName || got["description"] != wantDesc || got["body"] != wantBody ||
+		got["overridden"] != false || got["defaultBody"] != wantBody {
+		t.Fatalf("reset platform skill = %v", got)
+	}
+	row, err := env.app.GetSkillRepo(ctx, "chat-requirements")
+	if err != nil {
+		t.Fatalf("GetSkillRepo after reset: %v", err)
+	}
+	if row.Name != wantName || row.Description != wantDesc || row.Body != wantBody || row.PlatformOverridden {
+		t.Fatalf("stored reset row = %+v", row)
+	}
+	if got := latestAuditActor(t, env, "skill.reset", "chat-requirements"); got != secID {
+		t.Fatalf("skill.reset audit actor = %q, want cos %q", got, secID)
+	}
+	var detail string
+	if err := env.db.QueryRow(`SELECT detail FROM audit_log WHERE action = 'skill.reset' AND target = 'chat-requirements' ORDER BY id DESC LIMIT 1`).Scan(&detail); err != nil {
+		t.Fatalf("skill.reset detail: %v", err)
+	}
+	if !strings.Contains(detail, `"changedBy":"`+secID+`"`) || !strings.Contains(detail, `"overridden":false`) {
+		t.Fatalf("skill.reset detail = %s, want changedBy/overridden", detail)
+	}
+	// Reset publishes the restored content for next-turn refresh on the selected
+	// idle leader.
+	rows := skillPublishRowsForTest(t, env, "chat-requirements")
+	if len(rows) == 0 {
+		t.Fatalf("skill_reset wrote no skill.publish audit")
+	}
+	last := rows[len(rows)-1]
+	refresh, _ := last.detail["nextTurnRefresh"].([]any)
+	hasLeader := false
+	for _, v := range refresh {
+		if v == leader1 {
+			hasLeader = true
+		}
+	}
+	if !hasLeader {
+		t.Fatalf("skill.publish nextTurnRefresh = %v, want leader %s", refresh, leader1)
+	}
+}
+
+func TestCoSSelfSkillConfig(t *testing.T) {
+	env := newAppEnv(t)
+	ctx := context.Background()
+	secID, _ := env.seedCoS()
+
+	// Repo skills the CoS wants to attach (the embedded 9 do not include them).
+	for _, id := range []string{"grill-requirements", "cos-work-orchestration"} {
+		if _, toolErr := env.callTool(secID, "skill_create", map[string]any{
+			"slug": id, "name": id, "body": "# " + id + "\n\nBODY-" + id + "\n",
+		}); toolErr != nil {
+			t.Fatalf("cos skill_create %s: %v", id, toolErr)
+		}
+	}
+
+	// CoS updates its own skills list through the existing agent_update tool.
+	if _, toolErr := env.callToolFull(secID, "agent_update", map[string]any{
+		"agentId": secID,
+		"skills":  []string{"grill-requirements", "cos-work-orchestration"},
+	}); toolErr != nil {
+		t.Fatalf("cos agent_update self skills: %v", toolErr)
+	}
+	eff, _, _, serr := env.app.effectiveConfigFor(ctx, env.agent(secID))
+	if serr != nil {
+		t.Fatalf("effectiveConfigFor cos: %v", serr)
+	}
+	if got := strings.Join(eff.SkillIDs(), ","); got != "cos-work-orchestration,grill-requirements" {
+		t.Fatalf("cos effective skills = %q, want the configured pair", got)
+	}
+	for _, sk := range eff.Skills {
+		if sk.Content == "" || sk.Title == "" {
+			t.Fatalf("cos effective skill not hydrated: %+v", sk)
+		}
+	}
+	// The change is audited by the CoS actor (config audit + agent.update log).
+	var changedBy string
+	if err := env.db.QueryRow(`SELECT changed_by FROM agent_config_audits WHERE agent_id = ? ORDER BY id DESC LIMIT 1`, secID).Scan(&changedBy); err != nil {
+		t.Fatalf("agent_config_audits query: %v", err)
+	}
+	if changedBy != secID {
+		t.Fatalf("agent_config_audits changed_by = %q, want cos %q", changedBy, secID)
+	}
+	if got := latestAuditActor(t, env, "agent.update", secID); got != secID {
+		t.Fatalf("agent.update audit actor = %q, want cos %q", got, secID)
+	}
+
+	// Roll back to the role default list.
+	if _, toolErr := env.callToolFull(secID, "agent_update", map[string]any{
+		"agentId": secID,
+		"skills":  agents.CopyDefaultSkillIDs(agents.DefaultCoSSkillIDs),
+	}); toolErr != nil {
+		t.Fatalf("cos agent_update rollback defaults: %v", toolErr)
+	}
+	eff, _, _, serr = env.app.effectiveConfigFor(ctx, env.agent(secID))
+	if serr != nil {
+		t.Fatalf("effectiveConfigFor cos after rollback: %v", serr)
+	}
+	wantDefaults := append([]string{}, agents.DefaultCoSSkillIDs...)
+	sort.Strings(wantDefaults)
+	if got := strings.Join(eff.SkillIDs(), ","); got != strings.Join(wantDefaults, ",") {
+		t.Fatalf("cos effective skills after rollback = %q, want %q", got, strings.Join(wantDefaults, ","))
+	}
+
+	// Unknown and disabled ids are rejected with BAD_ARG and leave the config
+	// unchanged.
+	if _, toolErr := env.callTool(secID, "agent_update", map[string]any{
+		"agentId": secID, "skills": []string{"no-such-skill"},
+	}); toolErr == nil || toolErr.Code != shared.CodeBadArg {
+		t.Fatalf("cos self skills unknown id = %v, want BAD_ARG", toolErr)
+	}
+	if _, cerr := env.app.CreateRepoSkill(ctx, "boss", "boss", SkillWriteInput{
+		Slug: "disabled-one", Name: "禁用", Body: "b", Enabled: boolPtrTest(false),
+	}); cerr != nil {
+		t.Fatalf("create disabled skill: %v", cerr)
+	}
+	if _, toolErr := env.callTool(secID, "agent_update", map[string]any{
+		"agentId": secID, "skills": []string{"disabled-one"},
+	}); toolErr == nil || toolErr.Code != shared.CodeBadArg {
+		t.Fatalf("cos self skills disabled id = %v, want BAD_ARG", toolErr)
+	}
+	eff, _, _, serr = env.app.effectiveConfigFor(ctx, env.agent(secID))
+	if serr != nil {
+		t.Fatalf("effectiveConfigFor cos after rejected updates: %v", serr)
+	}
+	if got := strings.Join(eff.SkillIDs(), ","); got != strings.Join(wantDefaults, ",") {
+		t.Fatalf("rejected self skill updates changed config: %q, want %q", got, strings.Join(wantDefaults, ","))
 	}
 }

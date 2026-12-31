@@ -134,7 +134,8 @@ type migration struct {
 const BaseVersion = 100
 
 // migrations is append-only for versions after BaseVersion: never edit or
-// remove a released entry; the first entry after release is v101.
+// remove a released entry. v101 is the knowledge-doc-images migration (#60);
+// v102 is the platform-skill override marker (#58).
 var migrations = []migration{
 	{
 		version: 101,
@@ -152,6 +153,7 @@ CREATE TABLE knowledge_doc_images (
 CREATE INDEX idx_knowledge_doc_images_image ON knowledge_doc_images(image_id);
 `,
 	},
+	{version: 102, name: "skills platform override marker", sql: "ALTER TABLE skills ADD COLUMN platform_overridden INTEGER NOT NULL DEFAULT 0;"},
 }
 
 func latestVersion(migs []migration) int {
@@ -392,6 +394,28 @@ var platformSkillDescriptions = map[string]string{
 	"advance-issue":     "接手 issue、决定先做哪个，发出 Rollup、Final Rollup 和 Proposal。",
 	"lead-niuma":        "派 task、写 Brief、按 Handback 看结果并安排独立复核。",
 	"do-task":           "按 Brief 做 task，自检后交回先写没做到和没验证的 Handback。",
+}
+
+// PlatformSkillDefaults returns the embedded canonical name, description and
+// body for a builtin platform skill id. ok is false when id has no embedded
+// skill body (not a builtin platform skill).
+func PlatformSkillDefaults(id string) (name, description, body string, ok bool) {
+	title, content := agents.SkillContent(id)
+	if strings.TrimSpace(content) == "" {
+		return "", "", "", false
+	}
+	name = platformSkillNames[id]
+	if name == "" {
+		name = title
+	}
+	if name == "" {
+		name = id
+	}
+	description = platformSkillDescriptions[id]
+	if description == "" {
+		description = seedSkillDescription(content)
+	}
+	return name, description, content, true
 }
 
 // isGoalLine reports whether line is a skill's leading Goal sentence
