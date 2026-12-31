@@ -1,7 +1,7 @@
-# Runtime 接入标准（2026-12-17，boss 确认）
+# Runtime 接入标准
 
 **适用范围**：所有现有与未来接入 Agent Groups 的 runtime（当前 Claude / Codex / Pi / DSH / OpenCode，以及以后新增的 runtime）。
-**规矩**：runtime 一律按 **per-agent 常驻 driver** 接入；**不接受每 turn spawn 一次 one-shot CLI**，也不保留 one-shot fallback 路径（2026-12-17 boss 明确：OpenCode 直接删掉 `opencode run` 路径，只接受 persistent）。
+**规矩**：runtime 一律按 **per-agent 常驻 driver** 接入；**不接受每 turn spawn 一次 one-shot CLI**，也不保留 one-shot fallback 路径（OpenCode 的 `opencode run` 路径已删除，只接受 persistent）。
 
 ## 必须满足
 
@@ -41,7 +41,7 @@
 - 以服务端校验为准，界面上能选不等于有权限。
 - 工具结果对远端节点也要可读，不能只依赖 Hub 本机的临时路径。
 
-## 当前状态（2026-12-17）
+## 当前状态
 
 | Runtime | 进程模型 | 合规 |
 |---|---|---|
@@ -49,18 +49,17 @@
 | Codex | 长驻 `codex app-server` JSON-RPC | ✅ |
 | Pi | 长驻 `pi --mode rpc` | ✅ |
 | DSH | 长驻 Host + plugin socket | ✅ |
-| **OpenCode** | **per-agent 常驻 `opencode serve --stdio --port 0 --hostname 127.0.0.1`（v2 HTTP API + SSE）；`opencode run` one-shot 路径已删除，不保留 fallback（M10，`c8fbab9`）** | ✅ **已符合常驻标准（M10 收口，2026-12-17）** |
+| **OpenCode** | **per-agent 常驻 `opencode serve --stdio --port 0 --hostname 127.0.0.1`（v2 HTTP API + SSE）；`opencode run` one-shot 路径已删除，不保留 fallback** | ✅ **已符合常驻标准** |
 
-**OpenCode 整改结果（M10 已完成，2026-12-17）**：按上述要求改为 per-agent 常驻 driver（`opencode serve --stdio` v2 HTTP API + SSE；历史 spike 与收口记录见 [history.md](history.md)）；**`opencode run` one-shot 路径已删除，不保留 fallback**。真实 2-turn smoke 通过（同 session / 同常驻 server、MCP 工具、instructions marker、stop→start 恢复），M10 收口条件已满足；现有 one-shot 评测数据仍只作 provisional，不作正式结论。
+**OpenCode 整改结果**：按上述要求改为 per-agent 常驻 driver（`opencode serve --stdio` v2 HTTP API + SSE）；**`opencode run` one-shot 路径已删除，不保留 fallback**。真实 2-turn smoke 通过（同 session / 同常驻 server、MCP 工具、instructions marker、stop→start 恢复）；现有 one-shot 评测数据仍只作 provisional，不作正式结论。
 
 ## 为什么（教训）
 
 OpenCode one-shot 版暴露：每轮冷启动（PONG ~14s、真实任务 80s+、t1 240s 超时）；无法 steer；session 首轮假 quota；`--auto` 让模型能读 hub.log/env token；模型未直接看到 platform MCP 工具时转 shell/curl；token/cost 观测不全。以上都是常驻 driver 应当避免/控制的事项。
 
-M10 常驻 driver 的对应处理：同一 agent 复用常驻 server 与 session（不再每轮冷启动）；steer 走 v2 中途注入；`--auto` 替换为显式 permission ruleset + `permission.asked` 审批（runtime 默认 `danger-full-access`，敏感读取仍拒绝；显式 `workspace-write` 拒绝 bash/shell）；平台 MCP 直连挂载；空 model 仍默认免费模型。真实 mid-turn steer/cancel 已真机验收（2026-12-28，见 [runtime.md](runtime.md)「真实 runtime 矩阵验证」）；`permission.asked` 与敏感文件读取尚未完整真机验收（fake server 单测 + 真实 v2.6.0 规则层 permission 测试覆盖；当前 own-tmp `ask`/symlink 守卫见 [runtime.md](runtime.md)）。
+常驻 driver 的对应处理：同一 agent 复用常驻 server 与 session（不再每轮冷启动）；steer 走 v2 中途注入；`--auto` 替换为显式 permission ruleset + `permission.asked` 审批（runtime 默认 `danger-full-access`，敏感读取仍拒绝；显式 `workspace-write` 拒绝 bash/shell）；平台 MCP 直连挂载；空 model 仍默认免费模型。真实 mid-turn steer/cancel 已真机验收（见 [runtime.md](runtime.md)「真实 runtime 矩阵验证」）；`permission.asked` 与敏感文件读取尚未完整真机验收（fake server 单测 + 真实 v2.6.0 规则层 permission 测试覆盖；当前 own-tmp `ask`/symlink 守卫见 [runtime.md](runtime.md)）。
 
 ## 相关
 
 - [runtime.md](runtime.md)（5 个 runtime 当前矩阵与 OpenCode 现状）
-- [history.md](history.md)（已移出工作树的 M10 收口/常驻 spike/M8 接入历史归档，git 历史可查）
 - [README.md](../README.md)（产品简介与文档入口）

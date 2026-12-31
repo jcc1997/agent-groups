@@ -317,7 +317,7 @@ secret.
 - `deploy/preview/Dockerfile` pin
   `alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc`
   (the multi-arch manifest-list digest verified against Docker Hub / the
-  registry on 2026-12-28); update tag and digest together. The Caddy validate
+  registry); update tag and digest together. The Caddy validate
   log uses a unique `mktemp` file that is removed on exit.
 - `make test-preview` (also part of `make check`) runs the regression suite in
   `test/preview/preview_test.sh`: 25 cases using stubbed
