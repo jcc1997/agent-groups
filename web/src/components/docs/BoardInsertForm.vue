@@ -169,7 +169,7 @@ onMounted(() => {
   min-width: 0;
   padding: var(--space-3);
   border: 1px solid var(--hair-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--sheet);
   box-shadow: 0 10px 28px -22px rgba(20, 18, 14, 0.45);
 }
@@ -190,8 +190,8 @@ onMounted(() => {
   width: 100%;
   min-height: 76px;
   font-family: var(--mono);
-  font-size: 12px;
-  line-height: 1.6;
+  font-size: var(--font-size-md);
+  line-height: var(--line-height-relaxed);
   resize: vertical;
 }
 .docs-board-insert-error {

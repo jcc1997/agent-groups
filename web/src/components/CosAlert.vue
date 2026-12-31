@@ -120,11 +120,11 @@ const cosName = computed(() => cos.name || 'CoS')
   gap: var(--space-3);
   flex-wrap: wrap;
 }
-.cos-alert-copy { min-width: 0; display: grid; gap: 2px; }
-.cos-alert-message { font-size: 12px; font-weight: 600; line-height: 1.5; color: var(--ink); }
-.cos-alert-detail { font-size: 10.5px; line-height: 1.5; color: var(--ink-2); overflow-wrap: anywhere; }
+.cos-alert-copy { min-width: 0; display: grid; gap: var(--space-0-5); }
+.cos-alert-message { font-size: var(--font-size-md); font-weight: var(--font-weight-semibold); line-height: var(--line-height-base); color: var(--ink); }
+.cos-alert-detail { font-size: 10.5px; line-height: var(--line-height-base); color: var(--ink-2); overflow-wrap: anywhere; }
 .cos-alert-actions { display: flex; align-items: center; gap: var(--space-1-5); flex: 0 0 auto; }
-.cos-alert-error { font-size: 11px; line-height: 1.5; color: var(--red); }
+.cos-alert-error { font-size: var(--font-size-sm); line-height: var(--line-height-base); color: var(--red); }
 .cos-alert-model {
   position: absolute;
   top: calc(100% + 4px);
@@ -135,13 +135,13 @@ const cosName = computed(() => cos.name || 'CoS')
   gap: var(--space-2);
   padding: var(--space-2-5);
   border: 1px solid var(--hair-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--sheet);
   box-shadow: var(--shadow);
 }
 .cos-alert-model-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-2); }
-.cos-alert-model-title { display: grid; gap: 2px; font-size: 12px; font-weight: 600; color: var(--ink); }
-.cos-alert-model-title small { font-size: 10px; font-weight: 400; color: var(--muted); }
+.cos-alert-model-title { display: grid; gap: var(--space-0-5); font-size: var(--font-size-md); font-weight: var(--font-weight-semibold); color: var(--ink); }
+.cos-alert-model-title small { font-size: var(--font-size-xs); font-weight: var(--font-weight-regular); color: var(--muted); }
 .cos-alert-model-close {
   border: 0;
   background: none;
@@ -152,5 +152,5 @@ const cosName = computed(() => cos.name || 'CoS')
   cursor: pointer;
 }
 .cos-alert-model-close:hover { color: var(--ink); }
-.cos-alert-model-busy { font-size: 11px; color: var(--amber); }
+.cos-alert-model-busy { font-size: var(--font-size-sm); color: var(--amber); }
 </style>

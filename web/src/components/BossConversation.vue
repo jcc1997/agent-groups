@@ -4,15 +4,27 @@ import type { ComposerPayload, CoS } from '../types'
 import type { LeaderMessage } from '../lib/leaderView'
 import type { ReferenceCard } from '../lib/referenceCards'
 import type { PageFlipEntry } from '../stores/pageRouter'
-import { buildPersonRefSource } from '../lib/composerTokens'
+import { listIssues } from '../api/projects'
+import type { Issue } from '../api/types'
+import {
+  buildIssueRefSource,
+  buildPersonRefSource,
+  issueRefsFromTokens,
+} from '../lib/composerTokens'
 import { appendQuoteHtml, quoteReferenceCard } from '../lib/chatQuoteDraft'
-import { projectIdFromUrl } from '../lib/issueRefs'
+import {
+  issueRefTargetsFromData,
+  projectIdFromUrl,
+  type IssueRefTarget,
+} from '../lib/issueRefs'
+import { issueStatusLabel } from '../lib/status'
 import { buildMessageStream } from '../lib/messageStream'
 import { useChatScroll } from '../composables/useChatScroll'
 import { useRoomDraft } from '../composables/useRoomDraft'
 import { useAgentsStore } from '../stores/agents'
 import { useChatQuoteStore } from '../stores/chatQuotes'
 import { useCosChatStore } from '../stores/cosChat'
+import { useProjectsStore } from '../stores/projects'
 import Composer from './ui/Composer.vue'
 import ErrorBanner from './ui/ErrorBanner.vue'
 import Icon from './ui/Icon.vue'
@@ -65,6 +77,7 @@ const props = defineProps<{
 const agentsStore = useAgentsStore()
 const chatStore = useCosChatStore()
 const quoteStore = useChatQuoteStore()
+const projectsStore = useProjectsStore()
 
 const stopped = computed(() => props.cos.status === 'stopped')
 const draftKey = computed(() => props.roomId || `boss-room:${props.cos.id || 'cos'}`)
@@ -157,6 +170,13 @@ function messageIssueProjectId(message: LeaderMessage): string {
   return projectIdFromUrl(message.viewUrl) || props.fallbackProjectId || ''
 }
 
+/** Explicit issue refs chosen from `#` search (cross-project links). */
+function messageIssueRefs(message: LeaderMessage): IssueRefTarget[] {
+  const data = message.data
+  if (!data || typeof data !== 'object') return []
+  return issueRefTargetsFromData((data as Record<string, unknown>).issueRefs)
+}
+
 type TimelineItem =
   | { kind: 'message'; key: string; message: LeaderMessage }
   | { kind: 'flip'; key: string; flip: PageFlipEntry }
@@ -212,10 +232,86 @@ const bossSkillIds = computed(() => {
   return skills.length ? skills : ['__none__']
 })
 
-// CoS Chat has no @ mention: `#` references a team member (Leader/Niuma) as
-// plain-text name so CoS reads who is meant without notifying anyone.
+/* -------------------------------------------------------------------------- */
+/* # issue search + @ person references                                       */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * All accessible projects' issues, loaded once when the `#` picker first
+ * opens (BossIssues rejects an empty projectId, so we merge per project).
+ * A failed project only drops that project's candidates.
+ */
+const issueOptions = ref<Issue[]>([])
+const issueOptionsLoading = ref(false)
+const issueOptionsLoaded = ref(false)
+const issueQuery = ref<string | null>(null)
+let issueLoadPromise: Promise<void> | null = null
+
+async function loadIssueOptions(): Promise<void> {
+  if (issueOptionsLoaded.value) return
+  if (issueLoadPromise) return issueLoadPromise
+  issueOptionsLoading.value = true
+  issueLoadPromise = (async () => {
+    try {
+      const projectList = projectsStore.loaded
+        ? projectsStore.projects
+        : await projectsStore.loadProjects()
+      const results = await Promise.allSettled(
+        projectList.map((project) => listIssues(project.id)),
+      )
+      const merged: Issue[] = []
+      let anyFulfilled = false
+      for (const result of results) {
+        if (result.status === 'fulfilled') {
+          anyFulfilled = true
+          merged.push(...result.value)
+        }
+      }
+      issueOptions.value = merged
+      // Cache only when at least one project answered; otherwise retry next open.
+      issueOptionsLoaded.value = anyFulfilled
+    } catch {
+      // Leave the list empty: the picker shows its no-result state.
+    } finally {
+      issueOptionsLoading.value = false
+      issueLoadPromise = null
+    }
+  })()
+  return issueLoadPromise
+}
+
+function ensureIssueOptions(): void {
+  if (issueOptionsLoaded.value || issueOptionsLoading.value) return
+  void loadIssueOptions()
+}
+
+function onIssueQuery(query: string | null): void {
+  issueQuery.value = query
+}
+
+watch(
+  () => projectsStore.issueActivity,
+  (activity) => {
+    if (!activity) return
+    issueOptionsLoaded.value = false
+    if (issueQuery.value !== null) void loadIssueOptions()
+  },
+)
+
+const issueSource = computed(() =>
+  buildIssueRefSource(issueOptions.value, {
+    projectId: props.fallbackProjectId,
+    query: issueQuery.value ?? '',
+    projectName: (id) => projectsStore.projects.find((project) => project.id === id)?.name,
+    statusLabel: issueStatusLabel,
+  }),
+)
+
+// `#` searches issues; `@` references a team member (Leader/Niuma) as plain
+// text so CoS reads who is meant without any notification.
 const composerTokenSources = computed(() => [
   buildPersonRefSource(agentsStore.agents, { excludeIds: [props.cos.id, 'boss'] }),
+  issueSource.value,
 ])
 
 function quoteReference(card: ReferenceCard): void {
@@ -328,7 +424,9 @@ async function send(payload: ComposerPayload): Promise<string | null> {
     return '消息不能为空。'
   }
   sendError.value = ''
-  const result = await Promise.resolve(props.onSend(payload))
+  const issueRefs = issueRefsFromTokens(payload.tokens, issueOptions.value)
+  const outgoing: ComposerPayload = issueRefs.length ? { ...payload, issueRefs } : payload
+  const result = await Promise.resolve(props.onSend(outgoing))
   if (result) {
     // Pre-send failure (validation/upload): keep the composer content and draft
     // so the user can retry. A failure after the message entered the room is
@@ -442,6 +540,7 @@ defineExpose({ draftHasContent })
               :images="entry.message.images"
               :mentions="entry.message.mentions"
               :issue-project-id="messageIssueProjectId(entry.message)"
+              :issue-refs="messageIssueRefs(entry.message)"
               :reference="entry.message.reference"
               :on-ref-quote="quoteReference"
               :tone="entry.message.from === 'boss' ? 'boss' : entry.message.from === 'cos' ? 'cos' : 'leader'"
@@ -531,7 +630,7 @@ defineExpose({ draftHasContent })
           v-if="!stopped"
           ref="composerRef"
           input-label="给 CoS 发消息"
-          placeholder="对 CoS 说点什么…"
+          placeholder="对 CoS 说点什么…（# 搜索 issue，@ 引用成员）"
           allow-images
           borderless
           :model-value="draft.html"
@@ -542,6 +641,9 @@ defineExpose({ draftHasContent })
           :on-draft-change="updateDraftState"
           :on-send="send"
           :token-sources="composerTokenSources"
+          :issue-candidates-loading="issueOptionsLoading"
+          :on-issue-ref-open="ensureIssueOptions"
+          :on-issue-query="onIssueQuery"
           :skill-ids="bossSkillIds"
           :skill-options="props.skillOptions"
         />

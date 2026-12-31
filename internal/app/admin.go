@@ -272,12 +272,17 @@ func (a *App) BossIssueDetail(ctx context.Context, issueID string) (shared.Issue
 	if err != nil {
 		return shared.IssueDetail{}, err
 	}
+	relatedDocs, derr := a.ListIssueRelatedDocsForViewer(ctx, shared.BossMemberID, issueID)
+	if derr != nil {
+		return shared.IssueDetail{}, derr
+	}
 	return shared.IssueDetail{
-		Issue:    res.Issue,
-		Tasks:    res.Tasks,
-		Project:  res.Project,
-		Playbook: res.Playbook,
-		Tracks:   res.Tracks,
+		Issue:       res.Issue,
+		Tasks:       res.Tasks,
+		Project:     res.Project,
+		Playbook:    res.Playbook,
+		Tracks:      res.Tracks,
+		RelatedDocs: relatedDocs,
 	}, nil
 }
 

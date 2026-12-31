@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"strings"
 )
 
 // decisionEvent is one SSE event staged by a request-decision handler while
@@ -14,8 +15,10 @@ type decisionEvent struct {
 }
 
 type decisionEventCollector struct {
-	events []decisionEvent
-	seen   map[string]bool
+	events         []decisionEvent
+	seen           map[string]bool
+	messageUpdates []string
+	seenUpdates    map[string]bool
 }
 
 type decisionEventCollectorKey struct{}
@@ -43,6 +46,28 @@ func stageDecisionEvent(ctx context.Context, typ string, payload map[string]any)
 	}
 	collector.seen[key] = true
 	collector.events = append(collector.events, decisionEvent{typ: typ, payload: payload})
+}
+
+// stageRequestMessageUpdate records a request message id whose derived state
+// changed inside the decision transaction (for example a sibling handback
+// superseded by an approval). Callers publish message.updated for these ids
+// only after the transaction commits.
+func stageRequestMessageUpdate(ctx context.Context, ids ...string) {
+	collector, _ := ctx.Value(decisionEventCollectorKey{}).(*decisionEventCollector)
+	if collector == nil {
+		return
+	}
+	if collector.seenUpdates == nil {
+		collector.seenUpdates = map[string]bool{}
+	}
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" || collector.seenUpdates[id] {
+			continue
+		}
+		collector.seenUpdates[id] = true
+		collector.messageUpdates = append(collector.messageUpdates, id)
+	}
 }
 
 func (a *App) publishDecisionEvents(collector *decisionEventCollector) {

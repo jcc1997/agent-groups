@@ -89,7 +89,7 @@ async function enter(): Promise<void> {
 <style scoped>
 .gate-error {
   margin: 0 0 var(--space-3);
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   line-height: 1.65;
   color: var(--red);
 }

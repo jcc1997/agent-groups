@@ -601,3 +601,88 @@ func toolKnowledgeSearch(ctx context.Context, a *App, agentID string, raw json.R
 	}
 	return map[string]any{"root": root.Kind, "query": query, "hits": hits}, nil
 }
+
+// ----- Boss read-only API for one agent's private knowledge root -----
+
+// requireAgentExists validates the {id} path parameter of the Boss agent
+// knowledge API: an unknown agent is NOT_FOUND, not an empty tree.
+func (a *App) requireAgentExists(ctx context.Context, agentID string) error {
+	if _, found, err := a.store.GetAgent(ctx, agentID); err != nil {
+		return internal(err)
+	} else if !found {
+		return mapNotFound("agent not found")
+	}
+	return nil
+}
+
+// AgentKnowledgeTree returns one agent's private knowledge file tree for the
+// Boss UI (GET /api/v1/agents/{id}/knowledge/tree). Read-only: the caller
+// never sees a Hub-local path, and a missing agent root dir is an empty tree.
+func (a *App) AgentKnowledgeTree(ctx context.Context, agentID string) (map[string]any, error) {
+	agentID = strings.TrimSpace(agentID)
+	if agentID == "" {
+		return nil, shared.BadArg("agentId is required")
+	}
+	if err := a.requireAgentExists(ctx, agentID); err != nil {
+		return nil, err
+	}
+	list, err := a.docsStore().ListAll(ctx, files.DocRoot{Kind: "agent", AgentID: agentID}, "")
+	if err != nil {
+		return nil, knowledgePathError(err, "")
+	}
+	if list == nil {
+		list = []shared.KnowledgeFile{}
+	}
+	return map[string]any{"agentId": agentID, "files": list}, nil
+}
+
+// AgentKnowledgeFile reads one document from an agent's private knowledge root
+// for the Boss UI (GET /api/v1/agents/{id}/knowledge/file?path=...). Path
+// validation reuses files.ValidateRelPath and DocsStore's escape checks.
+func (a *App) AgentKnowledgeFile(ctx context.Context, agentID, relPath string) (map[string]any, error) {
+	agentID = strings.TrimSpace(agentID)
+	if agentID == "" {
+		return nil, shared.BadArg("agentId is required")
+	}
+	if err := a.requireAgentExists(ctx, agentID); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(relPath) == "" {
+		return nil, shared.BadArg("path is required")
+	}
+	clean, verr := files.ValidateRelPath(relPath)
+	if verr != nil {
+		return nil, knowledgePathError(verr, relPath)
+	}
+	rel := filepath.ToSlash(clean)
+	raw, err := a.docsStore().Read(ctx, files.DocRoot{Kind: "agent", AgentID: agentID}, rel)
+	if err != nil {
+		return nil, knowledgePathError(err, rel)
+	}
+	return map[string]any{"path": rel, "content": string(raw), "bytes": len(raw)}, nil
+}
+
+// AgentKnowledgeSearch full-text searches one agent's private knowledge root
+// for the Boss UI (GET /api/v1/agents/{id}/knowledge/search?q=...&limit=...),
+// reusing files.DocsStore.Search.
+func (a *App) AgentKnowledgeSearch(ctx context.Context, agentID, query string, limit int) (map[string]any, error) {
+	agentID = strings.TrimSpace(agentID)
+	if agentID == "" {
+		return nil, shared.BadArg("agentId is required")
+	}
+	if err := a.requireAgentExists(ctx, agentID); err != nil {
+		return nil, err
+	}
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return nil, shared.BadArg("q is required")
+	}
+	hits, err := a.docsStore().Search(ctx, files.DocRoot{Kind: "agent", AgentID: agentID}, query, limit)
+	if err != nil {
+		return nil, knowledgePathError(err, "")
+	}
+	if hits == nil {
+		hits = []files.DocHit{}
+	}
+	return map[string]any{"agentId": agentID, "query": query, "hits": hits}, nil
+}

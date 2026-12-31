@@ -237,6 +237,9 @@ type Agent struct {
 	CreatedAt  string `json:"createdAt"`
 	UpdatedAt  string `json:"updatedAt"`
 	ArchivedAt string `json:"archivedAt,omitempty"`
+	// RuntimeStartedAt is when the runtime last came up (starting -> idle or
+	// running). Empty when unknown; cleared on starting/stopped/error/archived.
+	RuntimeStartedAt string `json:"runtimeStartedAt,omitempty"`
 	// M6.4 read-only runtime projections (never persisted; filled by decorateAgent
 	// in node mode): ProcessState is the node's latest snapshot/ack state
 	// (active|sleeping|stopped; empty = unknown), SessionState is derived
@@ -471,14 +474,25 @@ type DecisionContent struct {
 }
 
 // Request decision states projected onto request messages (PRD 4.4). Pending
-// is derived when no decision row exists; withdrawn is reserved for modules
-// that cancel an issue/task before it is decided.
+// is derived when no decision row exists; withdrawn is set when the submitter
+// withdraws or a module cancels an issue/task before the request is decided;
+// superseded is set when the request is replaced or its target is closed.
 const (
 	RequestStatusPending   = "pending"
 	RequestStatusApproved  = "approved"
 	RequestStatusRejected  = "rejected"
 	RequestStatusWithdrawn = "withdrawn"
+	// RequestStatusSuperseded marks a pending request that was closed without
+	// a decision because it was replaced: a newer request for the same target
+	// was sent, the target task became done (Handback approval or a direct
+	// task_status), or the target was reassigned. The original request message
+	// is never rewritten; only the derived decision state changes.
+	RequestStatusSuperseded = "superseded"
 )
+
+// PendingHandbackStaleAfter is the age after which an undecided Handback
+// request is reported as stale in read models (work_overview / task_read).
+const PendingHandbackStaleAfter = 24 * 60 * 60 // seconds (24h)
 
 // RequestActor identifies who a request waits on or who decided it.
 type RequestActor struct {
@@ -500,7 +514,7 @@ type RequestResult struct {
 // MessageRequestState is the derived read-only state of one request part in a
 // message JSON (aligned with the message's request parts in content order).
 type MessageRequestState struct {
-	Status            string         `json:"status"` // pending|approved|rejected|withdrawn
+	Status            string         `json:"status"` // pending|approved|rejected|withdrawn|superseded
 	PendingWith       *RequestActor  `json:"pendingWith,omitempty"`
 	DecidedBy         *RequestActor  `json:"decidedBy,omitempty"`
 	DecidedAt         string         `json:"decidedAt,omitempty"`
@@ -847,6 +861,61 @@ type Notice struct {
 	DeliveredAt string          `json:"deliveredAt,omitempty"`
 }
 
+// Watchdog trigger kinds (#70, schema v105).
+const (
+	WatchdogTriggerSchedule = "schedule"
+	WatchdogTriggerDeadline = "deadline"
+	WatchdogTriggerCallback = "callback"
+)
+
+// Watchdog lifecycle statuses (#70).
+const (
+	WatchdogActive    = "active"
+	WatchdogPaused    = "paused"
+	WatchdogExpired   = "expired"
+	WatchdogCancelled = "cancelled"
+)
+
+// NoticeKindWatchdogFired is the Notice kind written when a watchdog fires
+// (#70). Payload: watchdogId/name/trigger/message/fireCount/targetId/at plus an
+// optional callback summary.
+const NoticeKindWatchdogFired = "watchdog.fired"
+
+// Watchdog is a scheduled/one-shot/callback reminder (#70, schema v105). A
+// watchdog fires a Notice to TargetAgentID and is then advanced (cron) or
+// retired (one-shot). CallbackSecretHash is store-only and never serialized;
+// CallbackURL is a read-path projection filled by the app layer for callback
+// watchdogs and is never persisted.
+type Watchdog struct {
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	CreatedBy     string `json:"createdBy"`
+	TargetAgentID string `json:"targetAgentId"`
+	// Trigger is schedule | deadline | callback.
+	Trigger string `json:"trigger"`
+	// Schedule is a 5-field UTC cron expression (schedule trigger, cron form).
+	Schedule string `json:"schedule,omitempty"`
+	// At is an RFC3339 one-shot time (schedule one-shot / deadline form).
+	At string `json:"at,omitempty"`
+	// AfterSeconds is the deadline delay from CreatedAt (deadline form).
+	AfterSeconds *int   `json:"afterSeconds,omitempty"`
+	Message      string `json:"message"`
+	// Status is active | paused | expired | cancelled.
+	Status      string `json:"status"`
+	ExpiresAt   string `json:"expiresAt,omitempty"`
+	NextFireAt  string `json:"nextFireAt,omitempty"`
+	LastFiredAt string `json:"lastFiredAt,omitempty"`
+	FireCount   int    `json:"fireCount"`
+	// CallbackSecretHash is only set for callback watchdogs; the plaintext
+	// secret is returned once on create and never stored or serialized.
+	CallbackSecretHash string `json:"-"`
+	// CallbackURL is a read-path projection for callback watchdogs, derived by
+	// the app layer (never persisted).
+	CallbackURL string `json:"callbackUrl,omitempty"`
+	CreatedAt   string `json:"createdAt"`
+	UpdatedAt   string `json:"updatedAt"`
+}
+
 // Delivery statuses (D8 §7.1, schema v8/M6.5). The legacy pre-M6.5 names
 // queued/sent are normalized by the store: queued→pending, sent→dispatched.
 const (
@@ -1039,6 +1108,183 @@ type IssuePendingRequest struct {
 	CreatedAt  string `json:"createdAt"`
 }
 
+// IssueRelatedDoc is one project-knowledge document linked to an issue (#73).
+// Path is a canonical relative path inside the issue's project knowledge root;
+// (issueId, path) is unique so adding the same document twice is idempotent.
+type IssueRelatedDoc struct {
+	IssueID   string `json:"issueId"`
+	Path      string `json:"path"`
+	Title     string `json:"title"`
+	AddedBy   string `json:"addedBy"`
+	AddedAt   string `json:"addedAt"`
+	SortOrder int    `json:"sortOrder"`
+	// Derived read-only projections (never persisted):
+	//   available  the referenced knowledge document exists and is readable
+	//              by the viewer
+	//   missing    the referenced document was deleted from the project
+	//              knowledge (the title is withheld: path-only stale entry)
+	Available bool `json:"available"`
+	Missing   bool `json:"missing,omitempty"`
+}
+
+// PendingHandback is the read-only lifecycle view of one undecided Handback
+// request (pending), derived from the stored request message plus the current
+// task state. AgeSeconds/Age are measured against the read time and Stale is
+// true once the request has been pending longer than
+// PendingHandbackStaleAfter. It is never persisted.
+type PendingHandback struct {
+	MessageID   string `json:"messageId"`
+	RoomID      string `json:"roomId,omitempty"`
+	TaskID      string `json:"taskId"`
+	IssueID     string `json:"issueId,omitempty"`
+	AuthorID    string `json:"authorId,omitempty"`
+	AuthorName  string `json:"authorName,omitempty"`
+	Body        string `json:"body,omitempty"`
+	URL         string `json:"url,omitempty"`
+	Status      string `json:"status"` // pending
+	CreatedAt   string `json:"createdAt,omitempty"`
+	AgeSeconds  int64  `json:"ageSeconds"`
+	Age         string `json:"age"`
+	Stale       bool   `json:"stale"`
+	TaskStatus  string `json:"taskStatus,omitempty"`
+	TaskNumber  int    `json:"taskNumber,omitempty"`
+	TaskTitle   string `json:"taskTitle,omitempty"`
+	IssueNumber int    `json:"issueNumber,omitempty"`
+	IssueTitle  string `json:"issueTitle,omitempty"`
+}
+
+// PendingRequestTarget is one target of a pending request: an issue (final
+// rollup), a task (handback) or both (a handback links its task to the issue).
+type PendingRequestTarget struct {
+	IssueID     string `json:"issueId,omitempty"`
+	IssueNumber int    `json:"issueNumber,omitempty"`
+	IssueTitle  string `json:"issueTitle,omitempty"`
+	TaskID      string `json:"taskId,omitempty"`
+	TaskNumber  int    `json:"taskNumber,omitempty"`
+	TaskTitle   string `json:"taskTitle,omitempty"`
+}
+
+// PendingRequest is the unified read-only "currently awaiting a decision" row
+// served by the pending_requests MCP tool and GET /api/v1/pending-requests
+// (Dashboard #99 "当前待审批" consumes the same App read model). It covers the
+// three undecided request kinds: handback, final_rollup and proposal. Age and
+// Stale are derived against the read time (stale = pending longer than
+// PendingHandbackStaleAfter); nothing here is persisted.
+type PendingRequest struct {
+	Kind             string                 `json:"kind"` // handback|final_rollup|proposal
+	RequestMessageID string                 `json:"requestMessageId"`
+	RoomID           string                 `json:"roomId"`
+	Title            string                 `json:"title,omitempty"`
+	Body             string                 `json:"body,omitempty"`
+	AuthorID         string                 `json:"authorId,omitempty"`
+	AuthorName       string                 `json:"authorName,omitempty"`
+	ProjectID        string                 `json:"projectId,omitempty"`
+	ProjectIDs       []string               `json:"projectIds,omitempty"`
+	MultiProject     bool                   `json:"multiProject,omitempty"`
+	Targets          []PendingRequestTarget `json:"targets"`
+	IssueID          string                 `json:"issueId,omitempty"`
+	IssueNumber      int                    `json:"issueNumber,omitempty"`
+	IssueTitle       string                 `json:"issueTitle,omitempty"`
+	IssueIDs         []string               `json:"issueIds,omitempty"`
+	TaskID           string                 `json:"taskId,omitempty"`
+	TaskNumber       int                    `json:"taskNumber,omitempty"`
+	TaskTitle        string                 `json:"taskTitle,omitempty"`
+	Status           string                 `json:"status"` // pending
+	CreatedAt        string                 `json:"createdAt,omitempty"`
+	AgeSeconds       int64                  `json:"ageSeconds"`
+	Age              string                 `json:"age"`
+	Stale            bool                   `json:"stale"`
+	URL              string                 `json:"url,omitempty"`
+	Link             string                 `json:"link,omitempty"`
+}
+
+// PendingRequestFilter narrows PendingRequests; the zero value returns every
+// pending request (oldest first).
+type PendingRequestFilter struct {
+	Kind      string // handback|final_rollup|proposal ("" = all)
+	IssueID   string // matches any target issue id
+	ProjectID string // matches any target issue's project (final_rollup: any issue)
+	AuthorID  string
+	StaleOnly bool
+	Limit     int
+}
+
+// PendingRequestsResult is the unified pending-request query result: total
+// matching rows plus the limit-capped page (oldest first).
+type PendingRequestsResult struct {
+	Total int              `json:"total"`
+	Limit int              `json:"limit"`
+	Items []PendingRequest `json:"items"`
+}
+
+// Attention classes for the unified attention query (#92 P2c).
+const (
+	AttentionClassApproval = "approval"
+	AttentionClassAnomaly  = "anomaly"
+)
+
+// AttentionItem is one unified attention row. class=approval rows are the
+// PendingRequests read model (same source, same fields: handback /
+// final_rollup / proposal, kind = the request kind); class=anomaly rows are
+// the work_overview attention anomaly kinds (agent_error, agent_stalled,
+// task_stale, idle_in_progress, stale_issue, stale_task). Read-only.
+type AttentionItem struct {
+	Class string `json:"class"` // approval|anomaly
+	Kind  string `json:"kind"`
+	// Kinds lists every anomaly kind grouped into this item (the most urgent
+	// one is Kind). Approval rows carry their single request kind.
+	Kinds []string `json:"kinds"`
+
+	// Approval / target fields (same shape as PendingRequest for approval).
+	Title            string                 `json:"title,omitempty"`
+	Body             string                 `json:"body,omitempty"`
+	AuthorID         string                 `json:"authorId,omitempty"`
+	AuthorName       string                 `json:"authorName,omitempty"`
+	RoomID           string                 `json:"roomId,omitempty"`
+	ProjectID        string                 `json:"projectId,omitempty"`
+	ProjectIDs       []string               `json:"projectIds,omitempty"`
+	MultiProject     bool                   `json:"multiProject,omitempty"`
+	Targets          []PendingRequestTarget `json:"targets,omitempty"`
+	IssueID          string                 `json:"issueId,omitempty"`
+	IssueNumber      int                    `json:"issueNumber,omitempty"`
+	IssueTitle       string                 `json:"issueTitle,omitempty"`
+	IssueIDs         []string               `json:"issueIds,omitempty"`
+	TaskID           string                 `json:"taskId,omitempty"`
+	TaskNumber       int                    `json:"taskNumber,omitempty"`
+	TaskTitle        string                 `json:"taskTitle,omitempty"`
+	AgentID          string                 `json:"agentId,omitempty"`
+	AgentName        string                 `json:"agentName,omitempty"`
+	RequestMessageID string                 `json:"requestMessageId,omitempty"`
+	WaitingOn        string                 `json:"waitingOn,omitempty"`
+	Reasons          []string               `json:"reasons,omitempty"`
+	Status           string                 `json:"status,omitempty"`
+	CreatedAt        string                 `json:"createdAt,omitempty"`
+	AgeSeconds       int64                  `json:"ageSeconds"`
+	Age              string                 `json:"age,omitempty"`
+	Stale            bool                   `json:"stale"`
+	At               string                 `json:"at,omitempty"`
+	URL              string                 `json:"url,omitempty"`
+	Link             string                 `json:"link,omitempty"`
+}
+
+// AttentionFilter narrows the unified attention query. Class defaults to all
+// (approval|anomaly); Kind matches the item kind (handback|final_rollup|
+// proposal or an anomaly kind); ProjectID matches the target project.
+type AttentionFilter struct {
+	Class     string // approval|anomaly|all ("" = all)
+	ProjectID string
+	Kind      string
+	Limit     int
+}
+
+// AttentionResult is the unified attention query result: total matching rows
+// plus the limit-capped page, most urgent first.
+type AttentionResult struct {
+	Total int             `json:"total"`
+	Limit int             `json:"limit"`
+	Items []AttentionItem `json:"items"`
+}
+
 // WorkOverview is the compact global read model returned by the CoS-only
 // work_overview tool. All arrays are non-nil (empty arrays when no data).
 // The projects/awaitingCoS fields keep their original shape; agents,
@@ -1056,6 +1302,11 @@ type WorkOverview struct {
 	// Gate is the #51 gate holder/queue placeholder. It is nil (JSON null)
 	// until the gate projection is wired; never fabricated by the MVP.
 	Gate *WorkOverviewGate `json:"gate"`
+	// PendingHandbacks lists every undecided Handback request across office
+	// rooms (grouped by issue/task through TaskID/IssueID, oldest first) with
+	// submitter, age and stale flag so the CoS can see what still waits on a
+	// Leader approval.
+	PendingHandbacks []PendingHandback `json:"pendingHandbacks"`
 }
 
 // WorkOverviewProject is one active project with issue state counts and its
@@ -1202,8 +1453,20 @@ type Task struct {
 	MRURL              string   `json:"mrUrl"`
 	DependsOn          string   `json:"dependsOn"`
 	DependsOnIDs       []string `json:"dependsOnIds,omitempty"`
-	CreatedAt          string   `json:"createdAt"`
-	UpdatedAt          string   `json:"updatedAt"`
+	// Dispatch anchors (nullable; empty for legacy rows): the message/room
+	// that dispatched this task and the thread to reply in. ThreadRootID is
+	// the designated reply entry (Handback) for the task.
+	ThreadRootID      string `json:"threadRootId,omitempty"`
+	DispatchMessageID string `json:"dispatchMessageId,omitempty"`
+	DispatchRoomID    string `json:"dispatchRoomId,omitempty"`
+	CreatedAt         string `json:"createdAt"`
+	UpdatedAt         string `json:"updatedAt"`
+	// DoneAt is the authoritative completion time: set when the task becomes
+	// done, kept while it stays done, cleared when it leaves done. DoneSource
+	// is "recorded" (written by the status path) or "audit" (backfilled from
+	// audit_log by migration). Both are empty when the time is unknown.
+	DoneAt     string `json:"doneAt,omitempty"`
+	DoneSource string `json:"doneSource,omitempty"`
 
 	// Derived task-truth projection (read model; never persisted). Filled by
 	// the application layer on task reads; raw store rows carry zero values.
@@ -1214,12 +1477,22 @@ type Task struct {
 	//                     (delivered work awaiting the Boss decision)
 	//   stale / staleReasons  stored state no longer reflects real work; an
 	//                     explicit audited reconcile or reassignment is needed.
+	//   handbackReplyHint  ready-to-use reply pointer for the dispatch thread
+	//                     ("room_say reply_to=<threadRootId>"); empty when the
+	//                     task has no anchor (legacy data, never blocking).
 	OwnerAgentStatus   string   `json:"ownerAgentStatus,omitempty"`
 	OwnerRunnable      bool     `json:"ownerRunnable"`
 	Unowned            bool     `json:"unowned"`
 	AwaitingAcceptance bool     `json:"awaitingAcceptance"`
 	Stale              bool     `json:"stale"`
 	StaleReasons       []string `json:"staleReasons,omitempty"`
+	HandbackReplyHint  string   `json:"handbackReplyHint,omitempty"`
+
+	// PendingHandback is the derived read-only view of the newest undecided
+	// Handback request waiting on this task's Leader (never persisted). Absent
+	// when none is pending or the task can no longer be approved (done,
+	// cancelled, or its issue cancelled/archived).
+	PendingHandback *PendingHandback `json:"pendingHandback,omitempty"`
 }
 
 // RuntimeInfo is the detection result for one runtime (G3 /api/v1/meta).
@@ -1536,6 +1809,10 @@ type IssueDetail struct {
 	Project  Project  `json:"project"`
 	Playbook string   `json:"playbook"`
 	Tracks   []string `json:"tracks"`
+	// RelatedDocs is the issue's linked project-knowledge document list (#73),
+	// filtered for the Boss viewer (deleted docs are flagged missing with their
+	// title withheld). Always non-nil.
+	RelatedDocs []IssueRelatedDoc `json:"relatedDocs"`
 }
 
 // IssueChange is one entry in GET /api/v1/issues/{id}/changes (newest first):

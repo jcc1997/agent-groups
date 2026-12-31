@@ -146,7 +146,7 @@ async function open(): Promise<void> {
   margin-top: var(--space-2);
   max-width: 440px;
   border: 1px solid var(--hair-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--sheet);
   overflow: hidden;
 }
@@ -162,8 +162,8 @@ async function open(): Promise<void> {
   text-align: left;
   cursor: pointer;
 }
-.reference-card-main:hover { background: var(--sheet-2); }
-.reference-card-main:focus-visible { outline: 2px solid var(--copper); outline-offset: -2px; }
+.reference-card-main:hover { background: var(--state-hover-bg); }
+.reference-card-main:focus-visible { outline: var(--focus-outline); outline-offset: -2px; }
 .reference-card-icon {
   flex: 0 0 auto;
   display: grid;
@@ -196,11 +196,11 @@ async function open(): Promise<void> {
 }
 .reference-card-quote {
   border: 1px solid var(--hair-strong);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: none;
   color: var(--muted);
-  font-size: 10px;
-  line-height: 1.6;
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-relaxed);
   padding: 0 var(--space-2);
   cursor: pointer;
 }

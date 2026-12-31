@@ -121,11 +121,13 @@ function reducedMotionBlock(source: string): string {
 // readable (WCAG AA >= 4.5:1) in both light and dark themes.
 
 const appCss = read('src/styles/app.css')
+// Token values are defined once in tokens.css (single source); app.css only consumes them.
+const tokensCss = read('src/styles/tokens.css')
 
 // Renamed from the smoke file's local `tokenBlock` (the css-tokens helper above
 // takes an explicit source argument).
-function appTokenBlock(selector: RegExp): Record<string, string> {
-  const match = appCss.match(selector)
+function tokensBlock(selector: RegExp): Record<string, string> {
+  const match = tokensCss.match(selector)
   const body = match?.[1] ?? ''
   const tokens: Record<string, string> = {}
   for (const entry of body.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) {
@@ -134,8 +136,8 @@ function appTokenBlock(selector: RegExp): Record<string, string> {
   return tokens
 }
 
-const lightTokens = appTokenBlock(/:root\s*\{([\s\S]*?)\}/)
-const darkTokens = appTokenBlock(/html\[data-theme="dark"\]\s*\{([\s\S]*?)\}/)
+const lightTokens = tokensBlock(/:root\s*\{([\s\S]*?)\}/)
+const darkTokens = tokensBlock(/html\[data-theme="dark"\]\s*\{([\s\S]*?)\}/)
 
 function hexToRgb(hex: string): [number, number, number] {
   let value = hex.replace('#', '')
@@ -228,7 +230,7 @@ describe('CSS custom properties (UI-04)', () => {
     const all = sourceFiles(srcRoot).map((file) => stripComments(readFileSync(file, 'utf8'))).join('\n')
     expect(all).not.toMatch(/var\(--(?:accent|amber-soft|knowledge-line-left)\b/)
 
-    const app = read('src/styles/app.css')
+    const app = read('src/styles/tokens.css')
     const light = tokenBlock(app, /:root\s*\{([\s\S]*?)\}/)
     const dark = tokenBlock(app, /html\[data-theme="dark"\]\s*\{([\s\S]*?)\}/)
     for (const [theme, tokens] of [['light', light], ['dark', dark]] as const) {
@@ -342,5 +344,127 @@ describe('theme contrast (UI-01 / UI-03)', () => {
     // Copper flips from dark in light mode to light in dark mode, so its
     // foreground must flip too rather than staying white.
     expect(darkTokens['--on-copper']).not.toBe(lightTokens['--on-copper'])
+  })
+})
+
+/* -------------------------------------------------------------------------- */
+/* issue #72 T1a Wave2: settings-sections source CSS contracts                */
+/* -------------------------------------------------------------------------- */
+
+// Moved verbatim from test/smoke/settings-sections.test.ts (pure CSS regex
+// assertions that read src/styles/settings.css). Assertions, regexes and
+// messages are unchanged.
+
+describe('issue #72 T1a Wave2: settings-sections source CSS contracts', () => {
+  it('233: settings page shares the page measure so title and directory align left', () => {
+    const css = read('src/styles/settings.css')
+    // A narrower max-width cap re-centred the 1000px shell, pushing the page
+    // title and directory off the far-left line used by Projects/Rooms.
+    expect(css).not.toContain('.settings-shell.settings-page { max-width: 1000px; }')
+    expect(css).toMatch(/\.settings-shell\.settings-page\s*\{\s*max-width:\s*var\(--layout-content-max\);/)
+    // The directory column starts on the page's left line (no extra left inset).
+    const indexRule = css.slice(css.indexOf('.settings-shell .ui-split__index {'), css.indexOf('.settings-shell .settings-content {'))
+    expect(indexRule).not.toMatch(/(?:margin-left|padding-left):/)
+  })
+
+  it('154/161: settings shell uses compact section heads and a narrow label column', () => {
+    // The values are defined once in tokens.css; settings.css must consume them via var().
+    const tokens = read('src/styles/tokens.css')
+    const css = read('src/styles/settings.css')
+    expect(tokens).toMatch(/--settings-head-num:\s*18px;/)
+    expect(tokens).toMatch(/--settings-head-gap:\s*6px;/)
+    expect(css).toMatch(/var\(--settings-head-num\)/)
+    expect(css).toMatch(/var\(--settings-head-gap\)/)
+    expect(tokens).toMatch(/--settings-label-col:\s*\d+px;/)
+    const labelCol = Number(tokens.match(/--settings-label-col:\s*(\d+)px;/)?.[1])
+    expect(labelCol).toBeGreaterThanOrEqual(72)
+    expect(labelCol).toBeLessThanOrEqual(88)
+  })
+
+  it('155: settings inputs are underline-only and turn copper on focus', () => {
+    const css = read('src/styles/settings.css')
+    const rule = css.slice(css.indexOf('/* --- controls: input / select / textarea ---'), css.indexOf('/* --- inline text actions'))
+    expect(rule).toContain('border: 0;')
+    expect(rule).toContain('border-bottom: 1px solid var(--hair-strong);')
+    expect(rule).toContain('border-radius: 0;')
+    expect(rule).toContain('background-color: transparent;')
+    expect(rule).toMatch(/\.settings-shell \.input:focus,[\s\S]*border-bottom-color: var\(--copper\);/)
+    expect(rule).toMatch(/:disabled[\s\S]*border-bottom-color: var\(--hair-strong\);/)
+    expect(rule).toMatch(/:disabled[\s\S]*opacity/);
+    expect(rule).toMatch(/is-error[\s\S]*border-bottom-color: var\(--red\);/)
+    expect(rule).not.toContain('border: 1px solid var(--hair-strong);')
+  })
+
+  it('157: restore-default persona is a small text action', () => {
+    const css = read('src/styles/settings.css')
+    const rule = css.slice(css.indexOf('.settings-shell .settings-text-btn {'), css.indexOf('/* --- buttons + icon buttons'))
+    expect(rule).toContain('font-size: 11px;')
+    expect(rule).toContain('line-height: 1.5;')
+    expect(rule).toContain('padding: 0;')
+  })
+})
+
+/* -------------------------------------------------------------------------- */
+/* issue #72 T1a Wave2: docs source CSS contracts                             */
+/* -------------------------------------------------------------------------- */
+
+// Moved verbatim from test/smoke/docs.test.ts (pure CSS regex assertions that
+// read SFC <style> blocks). Assertions, regexes and messages are unchanged.
+
+describe('issue #72 T1a Wave2: docs source CSS contracts', () => {
+  it('187 makes the tree restore toggle a 40px circular ghost like the back button, animates the tree and has no right divider (207)', () => {
+    const pageSource = read('src/components/project/DesktopProjectPage.vue')
+    const style = pageSource.slice(pageSource.indexOf('<style scoped>'))
+    const toggleRule = style.match(/\.knowledge-tree-toggle\s*\{([^}]*)\}/)
+    expect(toggleRule, '.knowledge-tree-toggle rule').toBeTruthy()
+    expect(toggleRule![1]).toMatch(/width:\s*40px/)
+    expect(toggleRule![1]).toMatch(/height:\s*40px/)
+    expect(toggleRule![1]).toMatch(/border-radius:\s*999px/)
+    expect(toggleRule![1]).toMatch(/border:\s*1px solid transparent/)
+    expect(toggleRule![1]).toMatch(/background:\s*transparent/)
+    expect(style).toMatch(/\.knowledge-tree-toggle:hover\s*\{[^}]*background:\s*var\(--sheet-2\)/s)
+    expect(style).toMatch(/\.knowledge-tree-toggle:focus-visible\s*\{[^}]*outline:/s)
+    // Animated collapse/expand: grid track + opacity transitions, not display: none.
+    expect(style).toMatch(/\.knowledge-browser\s*\{[^}]*transition:[^}]*grid-template-columns/s)
+    expect(style).toMatch(/\.knowledge-browser-index\s*\{[^}]*transition:[^}]*opacity/s)
+    expect(pageSource).not.toMatch(/class="knowledge-browser-index"[\s\S]{0,120}v-show=/)
+    // 207: the open tree panel has no right-side vertical divider; spacing separates
+    // the tree from the document.
+    const openIndexRule = style.match(/\.knowledge-browser\.tree-open \.knowledge-browser-index\s*\{([^}]*)\}/)
+    expect(openIndexRule, '.knowledge-browser.tree-open .knowledge-browser-index rule').toBeTruthy()
+    expect(openIndexRule![1]).not.toMatch(/border-right/)
+    expect(style).not.toMatch(/\.knowledge-browser-index\s*\{[^}]*border-right/s)
+  })
+
+  it('240 matches the collapse toggle height to the small search input', () => {
+    const pageSource = read('src/components/project/DesktopProjectPage.vue')
+    const style = pageSource.slice(pageSource.indexOf('<style scoped>'))
+    const headToggleRule = style.match(/\.knowledge-index-head \.knowledge-tree-toggle\s*\{([^}]*)\}/)
+    expect(headToggleRule, '.knowledge-index-head .knowledge-tree-toggle rule').toBeTruthy()
+    expect(headToggleRule![1]).toMatch(/width:\s*28px/)
+    expect(headToggleRule![1]).toMatch(/height:\s*28px/)
+
+    const inputCss = read('src/components/ui/TextInput.vue')
+    const smInputRule = inputCss.match(/\.ui-input--sm\s*\{([^}]*)\}/)
+    expect(smInputRule, '.ui-input--sm rule').toBeTruthy()
+    expect(smInputRule![1]).toMatch(/height:\s*28px/)
+  })
+
+  it('184 selected tree rows use a rounded tinted fill, never an inset left highlight bar', () => {
+    const tree = read('src/components/project/KnowledgeTree.vue')
+    const style = tree.slice(tree.indexOf('<style scoped>'))
+    const selectedRule = style.match(/\.knowledge-node\.selected\s*\{([^}]*)\}/)
+    expect(selectedRule, '.knowledge-node.selected rule').toBeTruthy()
+    expect(selectedRule![1]).not.toMatch(/box-shadow/)
+    expect(selectedRule![1]).not.toMatch(/border-left/)
+    expect(selectedRule![1]).toMatch(/background:\s*color-mix\(in srgb, var\(--copper\) 12%, var\(--sheet\)\)/)
+  })
+
+  it('199 knowledge tree hierarchy guides are positioned absolutely and drop the legacy chevron', () => {
+    const tree = read('src/components/project/KnowledgeTree.vue')
+    const treeCss = tree.slice(tree.indexOf('<style scoped>'))
+    expect(treeCss).toMatch(/\.knowledge-guide\s*\{[^}]*position:\s*absolute/s)
+    expect(treeCss).toMatch(/\.knowledge-guide\s*\{[^}]*top:\s*-1px/s)
+    expect(treeCss).not.toMatch(/\.knowledge-chevron/)
   })
 })

@@ -614,7 +614,10 @@ onBeforeUnmount(() => {
           <button type="button" class="create-close" aria-label="关闭" @click="closeJoin">×</button>
         </div>
 
-        <p class="node-join-desc">在目标机器上执行一次 join 命令。token 只显示一次。</p>
+        <p class="node-join-desc">
+          在目标机器上执行一次 join 命令。token 只显示一次。目标机器还没有 <code>ag</code> 时，先用仓库的
+          <code>scripts/install-node.sh</code> 一次装好 CLI、服务和 PATH（macOS launchd / Linux systemd 用户级，见 runbook §9.1）。
+        </p>
 
         <p v-if="joinLoading" class="node-join-status pending" role="status" data-testid="node-join-loading">
           <span class="dot busy"></span><span>正在生成一次性 token…</span>
@@ -686,13 +689,13 @@ onBeforeUnmount(() => {
 }
 .nodes-error {
   margin: 0;
-  font-size: 11px;
-  line-height: 1.6;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-relaxed);
   color: var(--red);
 }
 .nodes-note {
   margin: 0;
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   line-height: 1.65;
   color: var(--muted);
 }
@@ -717,7 +720,7 @@ onBeforeUnmount(() => {
   width: min(240px, 100%);
   height: 28px;
   padding: 0 var(--space-2);
-  font-size: 12px;
+  font-size: var(--font-size-md);
 }
 .node-rename-actions {
   display: inline-flex;
@@ -743,7 +746,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: var(--space-2);
   flex-wrap: wrap;
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   color: var(--muted);
 }
 .nodes-revoked-name {
@@ -768,7 +771,7 @@ onBeforeUnmount(() => {
   gap: var(--space-1);
   padding: var(--space-2);
   border: 1px solid var(--hair);
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: var(--sheet-2);
   min-width: 0;
 }
@@ -780,11 +783,11 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
 }
 .node-runtime-name {
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   color: var(--ink-2);
 }
 .node-runtime-status {
-  font-size: 9px;
+  font-size: var(--font-size-2xs);
   color: var(--muted);
 }
 .node-runtime-status[data-status='error'] {
@@ -793,14 +796,14 @@ onBeforeUnmount(() => {
 .node-runtime-error {
   margin: 0;
   font-size: 10.5px;
-  line-height: 1.5;
+  line-height: var(--line-height-base);
   color: var(--red);
   overflow-wrap: anywhere;
 }
 .node-runtime-empty {
   margin: 0;
   font-size: 10.5px;
-  line-height: 1.5;
+  line-height: var(--line-height-base);
   color: var(--muted);
 }
 .node-model-list {
@@ -814,17 +817,17 @@ onBeforeUnmount(() => {
   max-width: 100%;
   padding: 1px var(--space-1-5);
   border: 1px solid var(--hair);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: var(--sheet);
   font-size: 9.5px;
-  line-height: 1.5;
+  line-height: var(--line-height-base);
   color: var(--ink-2);
   overflow-wrap: anywhere;
   word-break: break-word;
 }
 .node-model-more {
   font-size: 9.5px;
-  line-height: 1.5;
+  line-height: var(--line-height-base);
   color: var(--muted);
 }
 .node-runtime-source {
@@ -835,12 +838,12 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   border: 1px solid var(--red);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   padding: var(--space-0-75) var(--space-1-75);
   background: var(--red-soft);
   color: var(--red);
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: var(--font-size-2xs);
   line-height: 1.2;
   letter-spacing: 0.02em;
   white-space: nowrap;

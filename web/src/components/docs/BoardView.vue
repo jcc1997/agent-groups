@@ -2707,7 +2707,7 @@ onBeforeUnmount(() => {
   max-height: calc(100vh - 156px);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-0-5);
   padding: 8px 8px 10px;
   border: 1px solid var(--hair);
   border-radius: 12px;
@@ -2728,7 +2728,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-1);
-  padding: 2px 0 4px var(--space-2);
+  padding: var(--space-0-5) 0 var(--space-1) var(--space-2);
   border-bottom: 1px solid var(--hair);
 }
 .board-toc-head--collapsed {
@@ -2737,7 +2737,7 @@ onBeforeUnmount(() => {
 }
 .board-toc-title {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: var(--font-size-xs);
   letter-spacing: 0.1em;
   color: var(--muted);
 }
@@ -2753,7 +2753,7 @@ onBeforeUnmount(() => {
   padding: var(--space-0-5) 0;
   margin: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: transparent;
   transition: background 0.2s ease, box-shadow 0.2s ease;
   overflow-wrap: anywhere;
@@ -2802,12 +2802,12 @@ onBeforeUnmount(() => {
   left: 0;
   z-index: 60;
   max-width: 360px;
-  padding: 6px 10px;
+  padding: var(--space-1-5) var(--space-2-5);
   border: 1px solid color-mix(in srgb, var(--copper) 45%, var(--hair));
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--sheet);
   color: var(--ink);
-  font-size: 13px;
+  font-size: var(--font-size-lg);
   line-height: 1.45;
   white-space: nowrap;
   overflow: hidden;
@@ -2830,7 +2830,7 @@ onBeforeUnmount(() => {
 .docs-board-tool-group {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--space-0-5);
   pointer-events: auto;
 }
 .docs-board-tool-group--left {
@@ -2841,8 +2841,8 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-columns: 24px 24px;
   grid-template-rows: 24px 24px;
-  column-gap: 2px;
-  row-gap: 2px;
+  column-gap: var(--space-0-5);
+  row-gap: var(--space-0-5);
   align-content: center;
   justify-content: end;
   align-items: center;
@@ -2870,11 +2870,11 @@ onBeforeUnmount(() => {
   height: 24px;
   padding: 0;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--muted);
   cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease;
+  transition: background var(--duration-fast) ease, color var(--duration-fast) ease;
 }
 .docs-board-tool-btn:hover:not(:disabled) {
   background: color-mix(in srgb, var(--ink) 10%, transparent);
@@ -2898,13 +2898,13 @@ onBeforeUnmount(() => {
 .docs-board-selection-quote {
   position: fixed;
   z-index: 45;
-  padding: 4px 10px;
+  padding: var(--space-1) var(--space-2-5);
   border: 1px solid var(--copper);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--sheet);
   color: var(--copper-ink);
   font-family: var(--sans);
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   line-height: 1.35;
   box-shadow: 0 4px 14px rgba(20, 18, 14, 0.14);
   cursor: pointer;
@@ -2920,13 +2920,13 @@ onBeforeUnmount(() => {
 .docs-board-btn {
   appearance: none;
   border: 1px solid var(--hair);
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: var(--sheet);
   color: var(--ink-2);
   font-family: var(--sans);
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   line-height: 1.35;
-  padding: 2px 7px;
+  padding: var(--space-0-5) var(--space-1-75);
   cursor: pointer;
   white-space: nowrap;
 }
@@ -2954,7 +2954,7 @@ onBeforeUnmount(() => {
   color: var(--on-copper);
 }
 .docs-board-insert-slot {
-  padding: 1px 0;
+  padding: var(--space-0-25) 0;
 }
 .docs-board-append {
   display: flex;
@@ -2968,7 +2968,7 @@ onBeforeUnmount(() => {
   min-width: 0;
   min-height: 24px;
   margin: 0;
-  padding: 2px 0;
+  padding: var(--space-0-5) 0;
   border: 0;
   outline: none;
   background: transparent;
@@ -3036,7 +3036,7 @@ onBeforeUnmount(() => {
 .docs-board-rich-editor :deep(.docs-board-prosemirror h4),
 .docs-board-rich-editor :deep(.docs-board-prosemirror h5),
 .docs-board-rich-editor :deep(.docs-board-prosemirror h6) {
-  font-size: 14px;
+  font-size: var(--font-size-xl);
   font-weight: 700;
   line-height: 1.55;
   color: var(--ink);
@@ -3053,11 +3053,11 @@ onBeforeUnmount(() => {
 .docs-board-rich-editor :deep(.docs-board-prosemirror ul),
 .docs-board-rich-editor :deep(.docs-board-prosemirror ol) {
   margin: 0;
-  padding-left: 24px;
+  padding-left: var(--space-6);
 }
 .board-markdown :deep(li),
 .docs-board-rich-editor :deep(.docs-board-prosemirror li) {
-  font-size: 14px;
+  font-size: var(--font-size-xl);
   line-height: 1.55;
   margin: 0;
 }
@@ -3066,7 +3066,7 @@ onBeforeUnmount(() => {
 }
 .board-markdown :deep(strong),
 .docs-board-rich-editor :deep(.docs-board-prosemirror strong) {
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
   color: var(--ink);
 }
 .board-markdown :deep(blockquote),
@@ -3085,7 +3085,7 @@ onBeforeUnmount(() => {
 .docs-board-rich-editor :deep(.docs-board-prosemirror pre) {
   margin: 0;
   padding: var(--space-2) var(--space-3);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--sheet-2);
   font-family: var(--mono);
   font-size: 12px;
@@ -3106,7 +3106,7 @@ onBeforeUnmount(() => {
 .board-markdown :deep(table) {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: var(--font-size-md);
 }
 .board-markdown :deep(img) {
   max-width: 100%;
@@ -3121,7 +3121,7 @@ onBeforeUnmount(() => {
   outline: none;
   color: inherit;
   font-family: var(--sans);
-  font-size: 14px;
+  font-size: var(--font-size-xl);
   line-height: 1.55;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
@@ -3172,8 +3172,8 @@ onBeforeUnmount(() => {
 }
 .docs-board-inline-editor.is-mono {
   font-family: var(--mono);
-  font-size: 12px;
-  line-height: 1.6;
+  font-size: var(--font-size-md);
+  line-height: var(--line-height-relaxed);
 }
 .docs-board-inline-editor--url {
   min-height: 24px;
@@ -3195,7 +3195,7 @@ onBeforeUnmount(() => {
   height: 24px;
   padding: 0;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--muted);
   cursor: pointer;
@@ -3213,15 +3213,15 @@ onBeforeUnmount(() => {
   cursor: not-allowed;
 }
 .docs-board-edit-hint {
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   color: var(--muted);
 }
 .docs-board-node-error,
 .docs-board-action-error,
 .docs-board-remote-hint,
-.docs-board-conflict {  font-size: 12px;
+.docs-board-conflict {  font-size: var(--font-size-md);
   line-height: 1.55;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   padding: var(--space-2) var(--space-2-5);
   overflow-wrap: anywhere;
 }
@@ -3251,11 +3251,11 @@ onBeforeUnmount(() => {
 .docs-board-conflict pre {
   margin: 0;
   padding: var(--space-2);
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: var(--sheet);
   border: 1px solid var(--hair);
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   max-height: 160px;
@@ -3274,15 +3274,15 @@ onBeforeUnmount(() => {
   position: fixed;
   z-index: 60;
   display: grid;
-  gap: 1px;
+  gap: var(--space-0-25);
   min-width: 196px;
-  padding: 6px;
+  padding: var(--space-1-5);
   border: 1px solid var(--hair-strong);
   border-radius: 9px;
   background: var(--sheet);
   box-shadow: 0 12px 32px rgba(20, 18, 14, 0.22);
   font-family: var(--sans);
-  font-size: 12px;
+  font-size: var(--font-size-md);
   color: var(--ink);
 }
 .docs-board-context-head {
@@ -3290,7 +3290,7 @@ onBeforeUnmount(() => {
   align-items: baseline;
   justify-content: space-between;
   gap: var(--space-2);
-  padding: 2px 8px 5px;
+  padding: var(--space-0-5) var(--space-2) var(--space-1-25);
   color: var(--muted);
   font-size: 10.5px;
 }
@@ -3304,18 +3304,18 @@ onBeforeUnmount(() => {
 }
 .docs-board-context-section {
   display: grid;
-  gap: 1px;
+  gap: var(--space-0-25);
 }
 .docs-board-context-label {
-  padding: 4px 8px 2px;
+  padding: var(--space-1) var(--space-2) var(--space-0-5);
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--font-size-xs);
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
 .docs-board-context-sep {
   height: 1px;
-  margin: 4px 2px;
+  margin: var(--space-1) var(--space-0-5);
   background: var(--hair);
 }
 .docs-board-context-item {
@@ -3325,14 +3325,14 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: var(--space-2);
   width: 100%;
-  padding: 5px 8px;
+  padding: var(--space-1-25) var(--space-2);
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--ink-2);
   font-family: inherit;
-  font-size: 12px;
-  line-height: 1.4;
+  font-size: var(--font-size-md);
+  line-height: var(--line-height-snug);
   text-align: left;
   cursor: pointer;
 }
@@ -3378,10 +3378,10 @@ onBeforeUnmount(() => {
   background: transparent;
   color: var(--muted);
   font-family: var(--sans);
-  font-size: 12px;
+  font-size: var(--font-size-md);
   line-height: 1;
   cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease;
+  transition: background var(--duration-fast) ease, color var(--duration-fast) ease;
 }
 .board-toc-toggle:hover {
   background: var(--sheet-2);
@@ -3395,7 +3395,7 @@ onBeforeUnmount(() => {
 .board-toc.is-collapsed .board-toc-toggle {
   width: auto;
   height: 36px;
-  padding: 0 12px 0 14px;
+  padding: 0 var(--space-3) 0 var(--space-3-5);
   border-color: var(--hair);
   background: var(--sheet);
   color: var(--ink-2);
@@ -3419,11 +3419,11 @@ onBeforeUnmount(() => {
   background: transparent;
   color: var(--ink-2);
   font-family: var(--sans);
-  font-size: 12px;
+  font-size: var(--font-size-md);
   line-height: 1.45;
   text-align: left;
   padding: 4px 8px;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3436,7 +3436,7 @@ onBeforeUnmount(() => {
 .board-toc-item.is-current {
   background: color-mix(in srgb, var(--copper) 12%, var(--sheet));
   color: var(--copper-ink);
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
 }
 .board-skeleton {
   display: grid;
@@ -3444,7 +3444,7 @@ onBeforeUnmount(() => {
 }
 .board-skeleton-line {
   height: 13px;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: var(--sheet-2);
   animation: board-pulse 1.3s ease-in-out infinite;
 }
@@ -3472,7 +3472,7 @@ onBeforeUnmount(() => {
 .docs-board-empty {
   padding: var(--space-6) var(--space-4);
   border: 1px dashed var(--hair-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   text-align: center;
   color: var(--muted);
 }
@@ -3480,7 +3480,7 @@ onBeforeUnmount(() => {
   display: block;
   font-family: var(--serif);
   font-size: 15px;
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
   color: var(--ink);
   margin-bottom: var(--space-1);
 }
@@ -3491,7 +3491,7 @@ onBeforeUnmount(() => {
 .board-bad-line {
   padding: var(--space-3);
   border: 1px solid color-mix(in srgb, var(--red) 40%, var(--hair));
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: color-mix(in srgb, var(--red) 6%, var(--sheet));
   font-size: 12.5px;
 }
@@ -3506,15 +3506,15 @@ onBeforeUnmount(() => {
 }
 .board-bad-line-details summary {
   cursor: pointer;
-  font-size: 11px;
+  font-size: var(--font-size-sm);
 }
 .board-bad-line-details pre {
   margin: var(--space-1-5) 0 0;
   padding: var(--space-2);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--sheet-2);
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -3523,7 +3523,7 @@ onBeforeUnmount(() => {
   max-width: 100%;
   height: auto;
   border: 1px solid var(--hair);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--sheet);
 }
 .board-image-fallback,
@@ -3531,9 +3531,9 @@ onBeforeUnmount(() => {
 .board-unknown {
   padding: var(--space-3);
   border: 1px solid var(--hair-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--sheet);
-  font-size: 12px;
+  font-size: var(--font-size-md);
   color: var(--muted);
   display: grid;
   gap: var(--space-1);
@@ -3546,7 +3546,7 @@ onBeforeUnmount(() => {
 .board-image-unsafe code,
 .board-unknown code {
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   color: var(--ink-2);
   overflow-wrap: anywhere;
 }

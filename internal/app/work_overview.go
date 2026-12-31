@@ -70,6 +70,14 @@ func (a *App) WorkOverview(ctx context.Context) (shared.WorkOverview, error) {
 // Everything is derived from existing issue/task/request/agent rows; nothing
 // is persisted or mutated.
 func (a *App) WorkOverviewFiltered(ctx context.Context, filter WorkOverviewFilter) (shared.WorkOverview, error) {
+	return a.workOverviewCore(ctx, filter, nil)
+}
+
+// workOverviewCore builds the overview. When candidates is non-nil it also
+// receives every attention candidate before grouping, so the unified attention
+// query can keep the anomalies of a group whose primary kind is
+// awaiting_request. The returned overview is the same either way.
+func (a *App) workOverviewCore(ctx context.Context, filter WorkOverviewFilter, candidates *[]shared.WorkOverviewAttention) (shared.WorkOverview, error) {
 	filterIssueID := strings.TrimSpace(filter.IssueID)
 	filterAgentID := strings.TrimSpace(filter.AgentID)
 	out := shared.WorkOverview{
@@ -78,11 +86,16 @@ func (a *App) WorkOverviewFiltered(ctx context.Context, filter WorkOverviewFilte
 		Agents:      []shared.WorkOverviewAgent{},
 		Attention:   []shared.WorkOverviewAttention{},
 		// Gate stays nil (JSON null) until #51 gate state is wired.
-		Gate: nil,
+		Gate:             nil,
+		PendingHandbacks: []shared.PendingHandback{},
 	}
 	pending, err := a.requests.PendingSnapshot(ctx, a.store)
 	if err != nil {
 		return out, internal(err)
+	}
+	handbackNow := pendingHandbackNow()
+	for _, entry := range pending.handback {
+		out.PendingHandbacks = append(out.PendingHandbacks, pendingHandbackView(entry, handbackNow))
 	}
 	projects, err := a.store.ListProjects(ctx)
 	if err != nil {
@@ -443,6 +456,9 @@ func (a *App) WorkOverviewFiltered(ctx context.Context, filter WorkOverviewFilte
 	}
 
 	// Sorting + filtering of the attention groups.
+	if candidates != nil {
+		*candidates = append((*candidates)[:0], attn.candidates...)
+	}
 	out.Attention = attn.finish(filterIssueID, filterAgentID)
 
 	// ----- awaitingCoS (existing shape, narrowed by the same filters) -----
@@ -783,6 +799,8 @@ type attentionGroup struct {
 
 type attentionBuilder struct {
 	groups map[string]*attentionGroup
+	// candidates keeps every item passed to add, before grouping.
+	candidates []shared.WorkOverviewAttention
 }
 
 func newAttentionBuilder() *attentionBuilder {
@@ -804,6 +822,14 @@ func attentionGroupKey(item shared.WorkOverviewAttention) string {
 // unioned (deduped), the most urgent kind becomes the primary and the oldest
 // timestamp is kept so ordering is stable.
 func (b *attentionBuilder) add(item shared.WorkOverviewAttention, agentIDs ...string) {
+	raw := item
+	raw.Kinds = appendUniqueStrings(nil, item.Kinds...)
+	if len(raw.Kinds) == 0 {
+		raw.Kinds = []string{item.Kind}
+	}
+	raw.Reasons = appendUniqueStrings(nil, item.Reasons...)
+	raw.IssueIDs = appendUniqueStrings(nil, item.IssueIDs...)
+	b.candidates = append(b.candidates, raw)
 	key := attentionGroupKey(item)
 	item.Kinds = appendUniqueStrings(nil, item.Kinds...)
 	item.Reasons = appendUniqueStrings(nil, item.Reasons...)

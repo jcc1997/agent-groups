@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { resolvePoolImageSrc } from '../../lib/chatImages'
 import { enhanceMarkdown } from '../../lib/enhanceMarkdown'
+import type { IssueRefTarget } from '../../lib/issueRefs'
 import { renderMarkdown } from '../../lib/markdown'
 import { buildMentionTargets } from '../../lib/mentionChips'
 import router, { routePath } from '../../router'
@@ -25,6 +26,11 @@ const props = defineProps<{
   /** Explicit project context for `#11` issue references; omitted = plain text. */
   issueProjectId?: string
   /**
+   * Explicit issue refs chosen from `#` search (message `data.issueRefs`).
+   * They win over the project-context map so cross-project `#123` links resolve.
+   */
+  issueRefs?: readonly IssueRefTarget[]
+  /**
    * Document mode: render Hub image-pool references through an authenticated
    * fetch (blob URL), reject local filesystem paths, and click-to-zoom images.
    */
@@ -44,7 +50,11 @@ const mentionTargets = computed(() =>
     cos: cosStore.agent,
   }),
 )
-const issueRefs = computed(() => issueRefsStore.targetsFor(props.issueProjectId))
+const issueRefs = computed(() => {
+  const merged = new Map(issueRefsStore.targetsFor(props.issueProjectId))
+  for (const ref of props.issueRefs ?? []) merged.set(ref.number, ref)
+  return merged
+})
 const html = computed(() =>
   renderMarkdown(props.source ?? '', {
     mentions: mentionTargets.value,
@@ -57,6 +67,16 @@ watch(
   () => props.issueProjectId,
   (projectId) => {
     if (projectId) issueRefsStore.ensure(projectId)
+  },
+  { immediate: true },
+)
+
+watch(
+  () => (props.issueRefs ?? []).map((ref) => ref.projectId).join(','),
+  () => {
+    for (const ref of props.issueRefs ?? []) {
+      if (ref.projectId) issueRefsStore.ensure(ref.projectId)
+    }
   },
   { immediate: true },
 )

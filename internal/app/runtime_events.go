@@ -47,8 +47,18 @@ func (a *App) handleRuntimeEvent(ctx context.Context, ev runtime.Event) {
 			a.noteTurnUsage(ev.AgentID, usage)
 			if counts, ok := tokenUsageFromMap(usage); ok {
 				dbCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-				if err := a.store.AddAgentTokenUsage(dbCtx, ev.AgentID, counts, nowString()); err != nil {
+				at := nowString()
+				if err := a.store.AddAgentTokenUsage(dbCtx, ev.AgentID, counts, at); err != nil {
 					a.log.Warn("record agent token usage failed", "agentId", ev.AgentID, "error", err)
+				}
+				// Append one time-series event per write (issue 99) so the
+				// dashboard token chart can bucket consumption over time.
+				if err := a.store.AddAgentTokenUsageEvent(dbCtx, shared.AgentTokenUsageEvent{
+					AgentID: ev.AgentID, At: at,
+					Input: counts.Input, Output: counts.Output, Reasoning: counts.Reasoning,
+					CacheRead: counts.CacheRead, CacheWrite: counts.CacheWrite,
+				}); err != nil {
+					a.log.Warn("record agent token usage event failed", "agentId", ev.AgentID, "error", err)
 				}
 				cancel()
 			}

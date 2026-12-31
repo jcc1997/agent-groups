@@ -165,6 +165,7 @@ describe('CoS Chat message context capsule is compact and centered (220)', () =>
 describe('CoS Chat divider, bubble measure and long-message fade (222/223/224/238)', () => {
   const source = () => readFileSync(resolve(process.cwd(), 'src/components/BossConversation.vue'), 'utf8')
   const widthCss = () => readFileSync(resolve(process.cwd(), 'src/styles/message-width.css'), 'utf8')
+  const tokensCss = () => readFileSync(resolve(process.cwd(), 'src/styles/tokens.css'), 'utf8')
   const appCss = () => readFileSync(resolve(process.cwd(), 'src/styles/app.css'), 'utf8')
 
   function ruleBody(css: string, selector: string): string {
@@ -191,7 +192,8 @@ describe('CoS Chat divider, bubble measure and long-message fade (222/223/224/23
 
   it('lets CoS bubbles use the full chat column while other rooms keep the 76% measure', () => {
     const css = widthCss()
-    expect(css.match(/:root\s*\{[^}]*--message-max:\s*76%/)).not.toBeNull()
+    // The 76% default is declared once in tokens.css; message-width.css only overrides it for CoS.
+    expect(tokensCss().match(/:root\s*\{[^}]*--message-max:\s*76%/)).not.toBeNull()
     expect(ruleBody(css, '.cos-chat-timeline')).toMatch(/--message-max:\s*100%/)
     // Shared rules still consume the capped measure for other rooms.
     expect(css).toMatch(

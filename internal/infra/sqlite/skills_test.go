@@ -120,6 +120,40 @@ func TestSkillsPlatformOverrideMarkerPersists(t *testing.T) {
 	}
 }
 
+// TestSeededPlatformSkillsComeFromEmbeddedMetadata pins seed + PlatformSkillDefaults
+// to the agents single source (skills/*.md frontmatter + body): deleting the old
+// sqlite name/description maps must not change any seeded value.
+func TestSeededPlatformSkillsComeFromEmbeddedMetadata(t *testing.T) {
+	store := openSkillsTestStore(t)
+	ctx := context.Background()
+	manifest := agents.BuiltinSkillManifest()
+	if len(manifest) == 0 {
+		t.Fatalf("empty agents.BuiltinSkillManifest()")
+	}
+	leaderDefault := map[string]bool{}
+	for _, id := range agents.DefaultLeaderSkillIDs {
+		leaderDefault[id] = true
+	}
+	for _, meta := range manifest {
+		row, found, err := store.GetSkill(ctx, meta.ID)
+		if err != nil || !found {
+			t.Fatalf("seeded skill %s missing: found=%v err=%v", meta.ID, found, err)
+		}
+		_, body := agents.SkillContent(meta.ID)
+		if row.Name != meta.Title || row.Description != meta.Description || row.Body != body {
+			t.Fatalf("seeded %s = name %q / desc %q / body %d bytes; want frontmatter %q / %q / body %d bytes",
+				meta.ID, row.Name, row.Description, len(row.Body), meta.Title, meta.Description, len(body))
+		}
+		if row.DefaultSelected != leaderDefault[meta.ID] {
+			t.Fatalf("seeded %s defaultSelected = %v, want %v", meta.ID, row.DefaultSelected, leaderDefault[meta.ID])
+		}
+		name, desc, defBody, ok := PlatformSkillDefaults(meta.ID)
+		if !ok || name != meta.Title || desc != meta.Description || defBody != body {
+			t.Fatalf("PlatformSkillDefaults(%s) = (%q,%q,%d bytes,ok=%v), want frontmatter+body", meta.ID, name, desc, len(defBody), ok)
+		}
+	}
+}
+
 func TestSkillsPlatformOverrideColumnMigratesExistingV100DB(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hub.db")
 	old, err := openWithMigrations(path, nil)

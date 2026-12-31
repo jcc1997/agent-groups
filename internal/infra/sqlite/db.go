@@ -135,7 +135,11 @@ const BaseVersion = 100
 
 // migrations is append-only for versions after BaseVersion: never edit or
 // remove a released entry. v101 is the knowledge-doc-images migration (#60);
-// v102 is the platform-skill override marker (#58).
+// v102 is the platform-skill override marker (#58); v103 is the task dispatch
+// anchors migration (#85); v104 is the issue related docs migration (#73);
+// v105 is the watchdogs migration (#70).
+// v106 is the agent token usage events (#99); v107 adds the authoritative task
+// done_at (#99); v108 adds the agent runtime start time (#99).
 var migrations = []migration{
 	{
 		version: 101,
@@ -154,6 +158,109 @@ CREATE INDEX idx_knowledge_doc_images_image ON knowledge_doc_images(image_id);
 `,
 	},
 	{version: 102, name: "skills platform override marker", sql: "ALTER TABLE skills ADD COLUMN platform_overridden INTEGER NOT NULL DEFAULT 0;"},
+	{
+		version: 103,
+		name:    "task dispatch anchors",
+		sql: `ALTER TABLE tasks ADD COLUMN thread_root_id TEXT;
+ALTER TABLE tasks ADD COLUMN dispatch_message_id TEXT;
+ALTER TABLE tasks ADD COLUMN dispatch_room_id TEXT;`,
+	},
+	{
+		version: 104,
+		name:    "issue related docs",
+		sql: `CREATE TABLE issue_related_docs (
+  issue_id   TEXT NOT NULL REFERENCES issues(id),
+  path       TEXT NOT NULL,
+  title      TEXT NOT NULL DEFAULT '',
+  added_by   TEXT NOT NULL DEFAULT '',
+  added_at   TEXT NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (issue_id, path)
+);
+CREATE INDEX idx_issue_related_docs_issue ON issue_related_docs(issue_id, sort_order, added_at);`,
+	},
+	{
+		version: 105,
+		name:    "watchdogs",
+		sql: `CREATE TABLE watchdogs (
+  id                   TEXT PRIMARY KEY,
+  name                 TEXT NOT NULL DEFAULT '',
+  created_by           TEXT NOT NULL DEFAULT '',
+  target_agent_id      TEXT NOT NULL DEFAULT '',
+  trigger_kind         TEXT NOT NULL DEFAULT '',
+  schedule             TEXT NOT NULL DEFAULT '',
+  at_time              TEXT NOT NULL DEFAULT '',
+  after_seconds        INTEGER,
+  message              TEXT NOT NULL DEFAULT '',
+  status               TEXT NOT NULL DEFAULT '',
+  expires_at           TEXT NOT NULL DEFAULT '',
+  next_fire_at         TEXT,
+  last_fired_at        TEXT NOT NULL DEFAULT '',
+  fire_count           INTEGER NOT NULL DEFAULT 0,
+  callback_secret_hash TEXT NOT NULL DEFAULT '',
+  created_at           TEXT NOT NULL,
+  updated_at           TEXT NOT NULL
+);
+CREATE INDEX idx_watchdogs_status_next_fire ON watchdogs(status, next_fire_at);
+CREATE INDEX idx_watchdogs_target ON watchdogs(target_agent_id);`,
+	},
+	{
+		version: 106,
+		name:    "agent token usage events",
+		sql: `
+-- Append-only per-write token usage events behind the dashboard token time
+-- series (issue 99). Historical usage before v106 has no events: the series
+-- starts from the first recorded event (existing cumulative totals stay in
+-- agent_token_usage and are not backfilled).
+CREATE TABLE agent_token_usage_events (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  agent_id    TEXT NOT NULL,
+  at          TEXT NOT NULL,
+  input       INTEGER NOT NULL DEFAULT 0,
+  output      INTEGER NOT NULL DEFAULT 0,
+  reasoning   INTEGER NOT NULL DEFAULT 0,
+  cache_read  INTEGER NOT NULL DEFAULT 0,
+  cache_write INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX idx_agent_token_usage_events_at ON agent_token_usage_events(at);
+CREATE INDEX idx_agent_token_usage_events_agent_at ON agent_token_usage_events(agent_id, at);
+`,
+	},
+	{
+		version: 107,
+		name:    "task done_at",
+		// Authoritative completion time for the dashboard task throughput. It is
+		// the latest real transition into done, matching the live rule in
+		// UpdateTask: a task reopened and completed again takes the later time.
+		// A transition is proven by its audit row: task.complete; task.status with
+		// status done and a fromStatus that is not done; task.update whose
+		// changes.status goes from a non-done value to done. Edits made while the
+		// task is already done do not count. Detail that is not valid JSON is
+		// skipped instead of failing the migration. A task with no proof keeps
+		// done_at NULL; updated_at is never used.
+		sql: `ALTER TABLE tasks ADD COLUMN done_at TEXT;
+ALTER TABLE tasks ADD COLUMN done_source TEXT;
+UPDATE tasks SET done_at = (SELECT MAX(a.created_at) FROM audit_log a
+  WHERE a.target = tasks.id
+    AND (
+      a.action = 'task.complete'
+      OR (a.action = 'task.status'
+          AND (CASE WHEN json_valid(a.detail) THEN json_extract(a.detail, '$.status') END) = 'done'
+          AND (CASE WHEN json_valid(a.detail) THEN json_extract(a.detail, '$.fromStatus') END) <> 'done')
+      OR (a.action = 'task.update'
+          AND (CASE WHEN json_valid(a.detail) THEN json_extract(a.detail, '$.changes.status.to') END) = 'done'
+          AND (CASE WHEN json_valid(a.detail) THEN json_extract(a.detail, '$.changes.status.from') END) <> 'done')
+    )) WHERE status = 'done' AND done_at IS NULL;
+UPDATE tasks SET done_source = 'audit' WHERE done_at IS NOT NULL AND done_source IS NULL;`,
+	},
+	{
+		version: 108,
+		name:    "agent runtime started_at",
+		// When the agent's runtime last came up (starting -> idle/running). Set
+		// by the status writers; no backfill, so pre-existing agents stay NULL
+		// (unknown) rather than borrowing updated_at.
+		sql: `ALTER TABLE agents ADD COLUMN runtime_started_at TEXT;`,
+	},
 }
 
 func latestVersion(migs []migration) int {
@@ -305,7 +412,9 @@ func (db *DB) seedPlatformSkills() error {
 		for _, id := range agents.DefaultLeaderSkillIDs {
 			defaultSelected[id] = true
 		}
-		for _, id := range agents.BuiltinSkills {
+		// Single source: embedded skills/*.md frontmatter (+ body) via agents.
+		for _, meta := range agents.BuiltinSkillManifest() {
+			id := meta.ID
 			var exists int
 			if err := tx.QueryRow(`SELECT count(*) FROM skills WHERE id = ?`, id).Scan(&exists); err != nil {
 				return err
@@ -313,17 +422,12 @@ func (db *DB) seedPlatformSkills() error {
 			if exists > 0 {
 				continue
 			}
-			title, body := agents.SkillContent(id)
-			name := platformSkillNames[id]
-			if name == "" {
-				name = title
+			_, body := agents.SkillContent(id)
+			if strings.TrimSpace(body) == "" {
+				return fmt.Errorf("embedded builtin skill %q body is empty", id)
 			}
-			if name == "" {
-				name = id
-			}
-			description := platformSkillDescriptions[id]
-			if description == "" {
-				description = seedSkillDescription(body)
+			if strings.TrimSpace(meta.Title) == "" || strings.TrimSpace(meta.Description) == "" {
+				return fmt.Errorf("embedded builtin skill %q metadata missing title/description", id)
 			}
 			sel := 0
 			if defaultSelected[id] {
@@ -332,7 +436,7 @@ func (db *DB) seedPlatformSkills() error {
 			if _, err := tx.Exec(
 				`INSERT INTO skills (id, name, description, body, created_by, created_by_kind, default_selected, enabled, created_at, updated_at)
 				 VALUES (?, ?, ?, ?, 'platform', 'platform', ?, 1, ?, ?)`,
-				id, name, description, body, sel, now, now); err != nil {
+				id, meta.Title, meta.Description, body, sel, now, now); err != nil {
 				return err
 			}
 		}
@@ -368,84 +472,20 @@ var retiredPlatformSkillIDs = []string{
 	"issue-design", "boss-communication",
 }
 
-// platformSkillNames are the human-readable (Chinese) titles for the embedded
-// platform skills; prompt artifacts render `### <name>`.
-var platformSkillNames = map[string]string{
-	"chat-requirements": "聊需求",
-	"kickoff-project":   "立项开工",
-	"talk-to-leaders":   "和 Leader 沟通",
-	"review-frame":      "看 Frame 和验收",
-	"show-boss-page":    "带 Boss 看页面",
-	"write-frame":       "写 Frame",
-	"advance-issue":     "推进 issue",
-	"lead-niuma":        "带 Niuma",
-	"do-task":           "做 task",
-}
-
-// platformSkillDescriptions holds explicit short descriptions for the nine
-// builtins (so the Settings/UI list never shows a raw body line).
-var platformSkillDescriptions = map[string]string{
-	"chat-requirements": "Boss 带来新想法或想改方向时，一问一答聊清目标、范围和白板；首次设置完成后主动开聊，已有项目先自己了解并提 Track 分法和 Playbook 初稿。",
-	"kickoff-project":   "已有项目先自己了解并提 Track 分法和 Playbook 初稿；需求聊清后，分 Track、写 Playbook、建首批 issue 并复述等 Boss 说开工。",
-	"talk-to-leaders":   "派活、回答、追问、改方向、协调 Leader：先办哪一件、六种来回、怎么说到位。",
-	"review-frame":      "看 Leader 的 Frame 是否过关，按 Frame 逐条验收并向 Boss 说明要看什么。",
-	"show-boss-page":    "在 Boss 正聊这件事时，用 page_router 把页面带到对应位置；页面上下文不随消息送达，需要时先 action=current 确认 Boss 当前页。",
-	"write-frame":       "接到 issue 先看真实材料，先写怎样算完成，再倒推动哪里和拆哪些 task。",
-	"advance-issue":     "接手 issue、决定先做哪个，发出 Rollup、Final Rollup 和 Proposal。",
-	"lead-niuma":        "派 task、写 Brief、按 Handback 看结果并安排独立复核。",
-	"do-task":           "按 Brief 做 task，自检后交回先写没做到和没验证的 Handback。",
-}
-
 // PlatformSkillDefaults returns the embedded canonical name, description and
-// body for a builtin platform skill id. ok is false when id has no embedded
-// skill body (not a builtin platform skill).
+// body for a builtin platform skill id, read from the single source
+// (agents.BuiltinSkillMetaByID + agents.SkillContent). ok is false when id has
+// no embedded builtin metadata/body.
 func PlatformSkillDefaults(id string) (name, description, body string, ok bool) {
-	title, content := agents.SkillContent(id)
-	if strings.TrimSpace(content) == "" {
+	meta, found := agents.BuiltinSkillMetaByID(id)
+	if !found {
 		return "", "", "", false
 	}
-	name = platformSkillNames[id]
-	if name == "" {
-		name = title
+	_, body = agents.SkillContent(id)
+	if strings.TrimSpace(body) == "" {
+		return "", "", "", false
 	}
-	if name == "" {
-		name = id
-	}
-	description = platformSkillDescriptions[id]
-	if description == "" {
-		description = seedSkillDescription(content)
-	}
-	return name, description, content, true
-}
-
-// isGoalLine reports whether line is a skill's leading Goal sentence
-// (`**Goal:** …` or `**目标：** …`). Skill descriptions skip it so the UI shows
-// the skill's own summary instead of its Goal.
-func isGoalLine(line string) bool {
-	trimmed := strings.TrimSpace(line)
-	lower := strings.ToLower(trimmed)
-	return strings.HasPrefix(lower, "**goal:**") ||
-		strings.HasPrefix(lower, "**goal**:") ||
-		strings.HasPrefix(trimmed, "**目标：**") ||
-		strings.HasPrefix(trimmed, "**目标:**") ||
-		strings.HasPrefix(trimmed, "**目标**：")
-}
-
-// seedSkillDescription derives a short description from the skill markdown
-// (first non-empty, non-heading line; 200 rune cap).
-func seedSkillDescription(body string) string {
-	for _, line := range strings.Split(body, "\n") {
-		line = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "- "))
-		if line == "" || strings.HasPrefix(line, "#") || isGoalLine(line) {
-			continue
-		}
-		runes := []rune(line)
-		if len(runes) > 200 {
-			line = string(runes[:200])
-		}
-		return line
-	}
-	return ""
+	return meta.Title, meta.Description, body, true
 }
 
 // migrateLegacyAgentConfigSkills rewrites the skills array of every existing

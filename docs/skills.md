@@ -4,6 +4,8 @@
 
 提示词怎么组装（CommonPrompt → RolePrompt → Persona → Skills → hardRules）、默认选择 / seed / 升级 / 权限 / 发布的机制细节见 [collaboration.md](collaboration.md) §4。
 
+内置 skill 的元数据（`id` / `title` / `description` / `defaultRoles` / `order`）**单一来源**在 `internal/domain/agents/skills/*.md` 顶部的 YAML frontmatter：`BuiltinSkills` 顺序、`DefaultCoSSkillIDs` / `DefaultLeaderSkillIDs` / `DefaultNiumaSkillIDs`、sqlite seed、`skill_get` / `skill_reset` 的默认值，以及只读接口 `GET /api/v1/skills/manifest` 都由它派生；改标题、描述、默认角色或顺序只改这一处（强调正文另在本页同步）。
+
 ## 一览
 
 按 UI 顺序：CoS 5 → Leader 3 → Niuma 1（即 `BuiltinSkills` 固定顺序）。
@@ -39,7 +41,7 @@
 - **职责与关键工具**：
   - 已有项目先自己了解（读代码、文档、知识和已有 issue），直接提 Track 分法和 Playbook 初稿给 Boss 确认；不先问「接下来做什么」，也不只列方向选项。
   - 分 Track（通常 3–7 条，先定 Track 再写其余各节）；写 Playbook 从起步稿改，Track 和 Frame 两节和 Boss 聊清，其余自己拟好给 Boss 看。
-  - 建首批 issue：每个都能单独看到结果，写背景和想要的结果、不写怎么做，谁等谁也写上。
+  - 建首批 issue：每个都能单独看到结果，写背景和目标、不写怎么做，谁等谁也写上。
   - 复述一遍（要做成什么、先做哪几个、这次不做什么、打算用几位 Leader），然后等「开工」。
   - 开工后先用 `node_list` 看机器和模型，再创建 Leader（项目在某台机器的目录里，Leader 就建在那台机器上）。
   - 用 `project_create` / `project_update`、`playbook_update`、`issue_create`、`agent_create` 落地（Leader 创建后需 `agent_start`，Niuma 创建即启动），用 `page_router` 翻给 Boss 看刚建好的内容。
@@ -55,6 +57,7 @@
   - 要教什么：说清要什么结果、为什么、何时回复，不教怎么做；要改的一次说完；退回说清哪条差在哪、怎样算行；决定写到 issue；有事找 Leader，不越过它指挥 Niuma。
   - `interrupt: true` 只在「停下」和「方向变了」时用。Leader 没回先看是在忙、离线还是出错；出错用 `agent_get`/`agent_list` 看 `lastError`，用 `agent_update` 修 model/runtime/provider，再 `agent_restart`/`agent_continue` 恢复（running/starting/stalled 不能 continue，先等或 stop/restart）；Niuma 由 Leader 用 `worker_*` 处理。
   - 裁决请求：同意发 `room_say` 的 `{"type":"decision","request":"请求 id","approve":true}`；不同意写 `approve:false` 并在同条写清理由；`work_overview` 看等在 CoS 的请求。
+  - 提醒：用 `watchdog_create` 给 Leader 注册巡检/回调 watch（cron 定时或 callback）；Niuma 不可写。
 - **源文件**：`internal/domain/agents/skills/talk-to-leaders.md`
 - **默认与生效**：CoS 默认 5 之一；改动在下一次真实投递随最新有效指令刷新生效，不 Stop/Start。
 
@@ -66,7 +69,7 @@
   - 验收：对着 Frame 一条一条来，亲自打开证据、跑检查，不只看汇报；自己打不开的请 Leader 补录屏或请 Boss 看一眼。
   - 请 Boss 验收：不只发一个链接，写清在验收环境里 Boss 会看到什么、看哪几处、每处该看到什么、哪些看不到/不在范围、这次请 Boss 验收什么。
   - 退回：写清哪一条、差在哪、改成什么样算行，一次说全；来回三次还不行就停下重新讲；通过后马上派下一个。
-  - 批准：Final Rollup 用请求卡交来；同意发 `room_say` 的 `{"type":"decision","request":"请求消息 id","approve":true}`，只回文字不会让 issue 变 accepted。
+  - 批准：`final_rollup` 就是 issue 验收请求（沿用现有 request 卡，不新增 kind）；核对证据，CoS 验收通过并项目侧合入成功后才发 `room_say` 的 `{"type":"decision","request":"请求消息 id","approve":true}` 让 issue accepted/关闭；拒绝、证据不足或合入失败保持 `in_progress`、退回 Leader；未被接受的 PR 不进 main。
 - **源文件**：`internal/domain/agents/skills/review-frame.md`
 - **默认与生效**：CoS 默认 5 之一；改动在下一次真实投递随最新有效指令刷新生效，不 Stop/Start。
 
@@ -103,8 +106,11 @@
   - 接手：先看已经有什么（Frame、task、没看的 Handback、答应过的事）；答应过的先兑现。
   - 先做哪个：坏了会影响别人的 → 答应了没做完的 → 对目标帮助最大的。
   - Rollup：CoS 需要知道的事有了变化就说（做完了什么、卡在哪、接下来做什么）；没变化不说。
-  - Final Rollup：对着 Frame 每条写结果和证据，没做到/没验证的写在最前；发之前核对自检表、交付范围、字节数/sha 与最终交付状态一致；用 `room_say` 发请求卡 `{"type":"request","kind":"final_rollup","issueIds":["iss_…"],"body":"…","url":"可选"}`（只发文字不会让 issue 变 accepted）。
+  - 交付：必要验证通过、证据齐后准备 PR（PR 保持未合并、不自行合 main），再发 `final_rollup` 请求卡（= issue 验收请求，附 PR 链接/head SHA/证据/未验证项）；具体分支/PR/合并流程按项目约定。
+  - Final Rollup：`final_rollup` 就是 issue 验收请求（不新增 kind）；对着 Frame 每条写结果和证据，没做到/没验证的写在最前；发之前核对自检表、交付范围、字节数/sha 与最终交付状态一致；用 `room_say` 发请求卡 `{"type":"request","kind":"final_rollup","issueIds":["iss_…"],"body":"…","url":"可选"}`（只发文字不会让 issue 变 accepted）。
   - Proposal：背景、几个方案和代价、推荐哪个；发之前先查有没有重复的（`issue_list` / `hub_search`），手上的活不停；用请求卡 `{"type":"request","kind":"proposal","title":"…","background":"…","desiredResult":"…","body":"…","projectId":"可选"}`。
+  - 关联文档：用 `issue_docs_add` 把方案/验收证据文档挂到 issue（只能选本项目知识库已有文档，相对路径）；Niuma 用 `issue_docs_list` 只读；`issue_docs_remove` 移除。
+  - 提醒：用 `watchdog_create` 给自己注册每日巡检/周期提醒（cron）；外部完成/失败可用 callback watch 唤醒自己。
 - **源文件**：`internal/domain/agents/skills/advance-issue.md`
 - **默认与生效**：Leader 默认 3 之一（`defaultSelected=true`）；改动在下一次真实投递随最新有效指令刷新生效，不 Stop/Start。
 
@@ -112,7 +118,7 @@
 
 - **什么时候用**：Frame 过了，要派 task 和收 Handback。
 - **职责与关键工具**：
-  - 派 task 用 `task_create`（issueId/title/brief/completionCriteria，`ownerAgentId` 填该 Niuma 的 agentId）或 `task_assign`，并告知 taskId；讨论接着 task 开 thread（多数时候一个 task 一个 thread，有事另开）。
+  - 派 task 用 `task_create`（issueId/title/brief/completionCriteria，`ownerAgentId` 填该 Niuma 的 agentId）或 `task_assign`，并告知 taskId；指派给 Niuma 时系统自动在 owner 的 office 房间发派工消息并写回锚点——`task_read` 的 `threadRootId` / `handbackReplyHint`（`room_say reply_to=<threadRootId>`）就是该 task 的派工 thread，讨论与 Handback 都在该 thread（一个 task 一个 thread）；无锚点旧 task 在可见 thread/office 房间交 Handback 即可（`anchorNote` 标明，不阻塞）。
   - 团队主对话派给某位 Niuma 用 `room_say` 的 `mentions: [niumaAgentId]`；空 = 全体 Niuma 都收到，只有大家都要知道的才这样发；文本里的「@名字」不路由。
   - 一个 task 一份 Brief，不看聊天记录也能照着做：要什么结果、只改哪里、不能动什么、要过哪些检查、交回什么。
   - 互不影响的同时派；同一处同一时间只有一位在改；派出去就让 Niuma 自己做，不反复催也不替它做。
@@ -128,13 +134,13 @@
 
 - **什么时候用**：Niuma 拿到 task 时（源文件没有「什么时候用」一行）。
 - **职责与关键工具**：
-  - 读 Brief（`task_read`）和 Playbook（`playbook_read`），说一句自己的理解，开始做；`task_read` 默认只带 Playbook 元信息（`playbookInfo`），整篇用 `playbook_read` 读取。
+  - 读 Brief（`task_read`）和 Playbook（`playbook_read`），说一句自己的理解，开始做；`task_read` 默认只带 Playbook 元信息（`playbookInfo`），整篇用 `playbook_read` 读取；`task_read` 的 `threadRootId` / `handbackReplyHint`（`room_say reply_to=<threadRootId>`）是本 task 的派工 thread 回复入口，无锚点旧 task 由 `anchorNote` 写明（不阻塞）。
   - 只动 Brief 里写的地方；看到别的问题告诉 Leader，不顺手改。
   - 交回之前，照 Brief 的每条检查自己过一遍。
   - Handback 先写没做到和没验证的，再逐条写结果和在哪里看；证据要在别的机器上也打得开。
   - 卡住了说清卡在哪、试过什么、需要谁做什么。
-  - 和 Leader 的讨论放在 thread 里，不发到主对话。
-  - 交回用 `room_say` 的请求卡 `{"type":"request","kind":"handback","taskId":"task_…","body":"…"}`，taskId 填自己的任务；不要先把 task 置 done（`task_status`/`task_update` 也不允许 Niuma 设 done 或 cancelled），Leader 批准后 task 自动变 done，取消找 Leader；只发文字不算交回。
+  - 和 Leader 的讨论放在 task 的派工 thread 里（`reply_to=<threadRootId>`），不发到主对话；无锚点旧 task 在可见 thread/房间讨论（不阻塞）。
+  - 交回用 `room_say` 的请求卡（在派工 thread 里 `reply_to=<threadRootId>`，即 `handbackReplyHint`）：`{"type":"request","kind":"handback","taskId":"task_…","body":"…"}`，taskId 填自己的任务；不要先把 task 置 done（`task_status`/`task_update` 也不允许 Niuma 设 done 或 cancelled），Leader 批准后 task 自动变 done，取消找 Leader；只发文字不算交回。
 - **源文件**：`internal/domain/agents/skills/do-task.md`
 - **默认与生效**：Niuma 默认 1；改动在下一次真实投递随最新有效指令刷新生效，不 Stop/Start。
 
