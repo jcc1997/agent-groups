@@ -30,6 +30,10 @@ type Queries interface {
 	AgentsByLeader(ctx context.Context, leaderID string) ([]shared.Agent, error)
 	UpdateAgentStatus(ctx context.Context, id, status, sessionID, updatedAt string) error
 	UpdateAgentStatusFrom(ctx context.Context, id, status, sessionID, updatedAt string, from []string) (bool, error)
+	// SetAgentRuntimeStartedAt records when the node-reported runtime came up.
+	SetAgentRuntimeStartedAt(ctx context.Context, id, startedAt string) error
+	// ClearAgentRuntimeStartedAt forgets the recorded runtime start.
+	ClearAgentRuntimeStartedAt(ctx context.Context, id string) error
 	SetAgentSession(ctx context.Context, id, sessionID, updatedAt string) error
 	// SetAgentRestartPendingIfActive atomically marks a deferred "restart when
 	// idle" intent only while the agent is active (starting/running/stalled)
@@ -53,6 +57,11 @@ type Queries interface {
 	AddAgentTokenUsage(ctx context.Context, agentID string, usage shared.TokenUsage, updatedAt string) error
 	GetAgentTokenUsage(ctx context.Context, agentID string) (shared.AgentTokenUsage, bool, error)
 	ListAgentTokenUsage(ctx context.Context) ([]shared.AgentTokenUsage, error)
+	// Append-only token usage events behind the dashboard time series (issue 99).
+	AddAgentTokenUsageEvent(ctx context.Context, event shared.AgentTokenUsageEvent) error
+	// ListAgentTokenUsageEvents returns events at or after `since` ("" = all),
+	// ordered by at then id.
+	ListAgentTokenUsageEvents(ctx context.Context, since string) ([]shared.AgentTokenUsageEvent, error)
 
 	// Execution nodes (D8/M6).
 	CreateNodeJoinToken(ctx context.Context, tokenHash, expiresAt, createdAt string) error
@@ -190,6 +199,8 @@ type Queries interface {
 	CreateIssue(ctx context.Context, r shared.Issue) error
 	GetIssue(ctx context.Context, id string) (shared.Issue, bool, error)
 	ListIssues(ctx context.Context, projectID string) ([]shared.Issue, error)
+	// ListAllIssues returns every issue regardless of project (dashboard series).
+	ListAllIssues(ctx context.Context) ([]shared.Issue, error)
 	UpdateIssue(ctx context.Context, r shared.Issue) error
 	// UpdateIssueCAS conditionally updates only the columns that differ
 	// between expected and next, but only when the stored row still matches
@@ -206,7 +217,7 @@ type Queries interface {
 	GetTask(ctx context.Context, id string) (shared.Task, bool, error)
 	ListTasks(ctx context.Context, issueID string) ([]shared.Task, error)
 	// ListAllTasks returns every task row across all issues (cross-issue
-	// read model for task_search; read-only).
+	// read model for task_search and the dashboard series; read-only).
 	ListAllTasks(ctx context.Context) ([]shared.Task, error)
 	ListTasksByOwner(ctx context.Context, agentID string) ([]shared.Task, error)
 	UpdateTask(ctx context.Context, t shared.Task) error
@@ -223,6 +234,31 @@ type Queries interface {
 	// ListTaskNotesByTask returns the notes of the given task ids, oldest
 	// first (created_at, id). Empty input returns an empty slice.
 	ListTaskNotesByTask(ctx context.Context, taskIDs []string) ([]shared.TaskNote, error)
+
+	// ----- watchdogs (#70, schema v105) -----
+	CreateWatchdog(ctx context.Context, w shared.Watchdog) error
+	GetWatchdog(ctx context.Context, id string) (shared.Watchdog, bool, error)
+	// ListWatchdogs returns watchdogs ordered by (created_at, id). A non-empty
+	// targetAgentID filters to that target; "" returns every watchdog.
+	ListWatchdogs(ctx context.Context, targetAgentID string) ([]shared.Watchdog, error)
+	// ListDueWatchdogs returns active watchdogs whose next_fire_at is at or
+	// before now (RFC3339 UTC), ordered by (next_fire_at, id). Used by the
+	// scheduler before ClaimDueWatchdog.
+	ListDueWatchdogs(ctx context.Context, now string) ([]shared.Watchdog, error)
+	// UpdateWatchdog replaces the mutable fields of an existing watchdog row.
+	UpdateWatchdog(ctx context.Context, w shared.Watchdog) error
+	// ClaimDueWatchdog atomically claims one due firing using compare-and-set:
+	// it updates a row only while it is still status=active and its
+	// next_fire_at equals expectedNextFireAt, setting status=newStatus,
+	// next_fire_at=nextFireAt (empty clears it), last_fired_at=now,
+	// updated_at=now and incrementing fire_count. It reports whether this call
+	// won; concurrent or repeated claims on the same firing return false.
+	ClaimDueWatchdog(ctx context.Context, id, expectedNextFireAt, now, nextFireAt, newStatus string) (bool, error)
+	// ExpireWatchdog atomically retires an active watchdog whose expiresAt has
+	// passed: compare-and-set on (status=active, next_fire_at=expected) sets
+	// status=expired and clears next_fire_at without firing or touching
+	// fire_count. It reports whether this call won.
+	ExpireWatchdog(ctx context.Context, id, expectedNextFireAt, now string) (bool, error)
 
 	// ----- audit -----
 	InsertAudit(ctx context.Context, actorID, action, target, detail, createdAt string) error

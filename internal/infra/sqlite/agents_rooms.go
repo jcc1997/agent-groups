@@ -13,18 +13,27 @@ import (
 
 // ----- agents -----
 
-const agentColumns = `id, role, name, leader_id, status, runtime, model, session_id, created_at, updated_at, archived_at, node_id, last_error, last_error_kind, last_error_code, last_error_at, restart_pending`
+const agentColumns = `id, role, name, leader_id, status, runtime, model, session_id, created_at, updated_at, archived_at, node_id, last_error, last_error_kind, last_error_code, last_error_at, restart_pending, runtime_started_at`
+
+// agentRuntimeStartedClear is the runtime_started_at clause every status writer
+// shares. The start time is not derived from status: a status change never
+// stamps it (starting->stalled, starting->idle and friends are not proof that
+// the process came up). Entering starting/created/stopped/error/archived means
+// the process is no longer running, so the stored start is cleared. The
+// argument is the new status.
+const agentRuntimeStartedClear = `runtime_started_at = CASE WHEN ? IN ('starting', 'created', 'stopped', 'error', 'archived') THEN NULL ELSE runtime_started_at END`
 
 func scanAgent(row scanner) (shared.Agent, error) {
 	var a shared.Agent
-	var leaderID, model, sessionID, archivedAt, nodeID, lastError, lastErrorKind, lastErrorCode, lastErrorAt sql.NullString
+	var leaderID, model, sessionID, archivedAt, nodeID, lastError, lastErrorKind, lastErrorCode, lastErrorAt, runtimeStartedAt sql.NullString
 	var restartPending int
 	err := row.Scan(&a.ID, &a.Role, &a.Name, &leaderID, &a.Status, &a.Runtime, &model,
 		&sessionID, &a.CreatedAt, &a.UpdatedAt, &archivedAt, &nodeID,
-		&lastError, &lastErrorKind, &lastErrorCode, &lastErrorAt, &restartPending)
+		&lastError, &lastErrorKind, &lastErrorCode, &lastErrorAt, &restartPending, &runtimeStartedAt)
 	if err != nil {
 		return a, err
 	}
+	a.RuntimeStartedAt = nullString(runtimeStartedAt)
 	a.LeaderID = nullString(leaderID)
 	a.Model = nullString(model)
 	a.SessionID = nullString(sessionID)
@@ -80,6 +89,7 @@ func (c *conn) DeleteUnstartedNiuma(ctx context.Context, agentID, officeRoomID s
 		`DELETE FROM agent_config_audits WHERE agent_id = ?`,
 		`DELETE FROM agent_error_events WHERE agent_id = ?`,
 		`DELETE FROM agent_token_usage WHERE agent_id = ?`,
+		`DELETE FROM agent_token_usage_events WHERE agent_id = ?`,
 	} {
 		if _, err := c.exec(ctx, q, agentID); err != nil {
 			return false, err
@@ -174,8 +184,8 @@ func (c *conn) AgentsByLeader(ctx context.Context, leaderID string) ([]shared.Ag
 
 func (c *conn) UpdateAgentStatus(ctx context.Context, id, status, sessionID, updatedAt string) error {
 	_, err := c.exec(ctx,
-		`UPDATE agents SET status = ?, session_id = CASE WHEN ? = '' THEN session_id ELSE ? END, updated_at = ? WHERE id = ?`,
-		status, sessionID, sessionID, updatedAt, id)
+		`UPDATE agents SET status = ?, session_id = CASE WHEN ? = '' THEN session_id ELSE ? END, updated_at = ?, `+agentRuntimeStartedClear+` WHERE id = ?`,
+		status, sessionID, sessionID, updatedAt, status, id)
 	return err
 }
 
@@ -207,8 +217,8 @@ func (c *conn) UpdateAgentStatusFrom(ctx context.Context, id, status, sessionID,
 		return false, nil
 	}
 	ph, args := inPlaceholders(from)
-	query := `UPDATE agents SET status = ?, session_id = CASE WHEN ? = '' THEN session_id ELSE ? END, updated_at = ? WHERE id = ? AND status IN (` + ph + `)`
-	queryArgs := []any{status, sessionID, sessionID, updatedAt, id}
+	query := `UPDATE agents SET status = ?, session_id = CASE WHEN ? = '' THEN session_id ELSE ? END, updated_at = ?, ` + agentRuntimeStartedClear + ` WHERE id = ? AND status IN (` + ph + `)`
+	queryArgs := []any{status, sessionID, sessionID, updatedAt, status, id}
 	queryArgs = append(queryArgs, args...)
 	res, err := c.exec(ctx, query, queryArgs...)
 	if err != nil {
@@ -884,4 +894,18 @@ func (c *conn) CountMessagesAfter(ctx context.Context, roomID string, afterSeq i
 		`SELECT count(*) FROM messages WHERE room_id = ? AND seq > ?`,
 		roomID, afterSeq).Scan(&count)
 	return count, err
+}
+
+// SetAgentRuntimeStartedAt records when the node-reported runtime came up. The
+// caller decides when that is (see the app's runtime start rules).
+func (c *conn) SetAgentRuntimeStartedAt(ctx context.Context, id, startedAt string) error {
+	_, err := c.exec(ctx, `UPDATE agents SET runtime_started_at = ? WHERE id = ?`, startedAt, id)
+	return err
+}
+
+// ClearAgentRuntimeStartedAt forgets the recorded runtime start (the process
+// is sleeping, stopped, or otherwise no longer up).
+func (c *conn) ClearAgentRuntimeStartedAt(ctx context.Context, id string) error {
+	_, err := c.exec(ctx, `UPDATE agents SET runtime_started_at = NULL WHERE id = ?`, id)
+	return err
 }
