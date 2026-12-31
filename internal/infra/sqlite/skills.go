@@ -9,18 +9,19 @@ import (
 	"agent-groups/internal/domain/shared"
 )
 
-const skillColumns = `id, name, description, body, created_by, created_by_kind, default_selected, enabled, created_at, updated_at`
+const skillColumns = `id, name, description, body, created_by, created_by_kind, default_selected, enabled, platform_overridden, created_at, updated_at`
 
 // scanSkill scans one skills row.
 func scanSkill(scanner interface{ Scan(...any) error }) (shared.Skill, error) {
 	var sk shared.Skill
-	var defaultSelected, enabled int
+	var defaultSelected, enabled, platformOverridden int
 	if err := scanner.Scan(&sk.ID, &sk.Name, &sk.Description, &sk.Body, &sk.CreatedBy, &sk.CreatedByKind,
-		&defaultSelected, &enabled, &sk.CreatedAt, &sk.UpdatedAt); err != nil {
+		&defaultSelected, &enabled, &platformOverridden, &sk.CreatedAt, &sk.UpdatedAt); err != nil {
 		return shared.Skill{}, err
 	}
 	sk.DefaultSelected = defaultSelected != 0
 	sk.Enabled = enabled != 0
+	sk.PlatformOverridden = platformOverridden != 0
 	return sk, nil
 }
 
@@ -119,17 +120,17 @@ func (c *conn) SkillsByIDs(ctx context.Context, ids []string) ([]shared.Skill, e
 // CreateSkill inserts one repository entry.
 func (c *conn) CreateSkill(ctx context.Context, s shared.Skill) error {
 	_, err := c.exec(ctx,
-		`INSERT INTO skills (`+skillColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO skills (`+skillColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		s.ID, s.Name, s.Description, s.Body, s.CreatedBy, s.CreatedByKind,
-		boolInt(s.DefaultSelected), boolInt(s.Enabled), s.CreatedAt, s.UpdatedAt)
+		boolInt(s.DefaultSelected), boolInt(s.Enabled), boolInt(s.PlatformOverridden), s.CreatedAt, s.UpdatedAt)
 	return err
 }
 
 // UpdateSkill replaces the mutable fields of one entry.
-func (c *conn) UpdateSkill(ctx context.Context, id, name, description, body string, defaultSelected, enabled bool, updatedAt string) error {
+func (c *conn) UpdateSkill(ctx context.Context, id, name, description, body string, defaultSelected, enabled, platformOverridden bool, updatedAt string) error {
 	_, err := c.exec(ctx,
-		`UPDATE skills SET name = ?, description = ?, body = ?, default_selected = ?, enabled = ?, updated_at = ? WHERE id = ?`,
-		name, description, body, boolInt(defaultSelected), boolInt(enabled), updatedAt, id)
+		`UPDATE skills SET name = ?, description = ?, body = ?, default_selected = ?, enabled = ?, platform_overridden = ?, updated_at = ? WHERE id = ?`,
+		name, description, body, boolInt(defaultSelected), boolInt(enabled), boolInt(platformOverridden), updatedAt, id)
 	return err
 }
 

@@ -261,10 +261,13 @@ jobs:
           umask 022
 
           echo "==> deploy/preview/preview.sh up --pr HEAD --name $name --script $PREVIEW_SCRIPT"
-          url="$(deploy/preview/preview.sh up --pr HEAD --name "$name" --script "$PREVIEW_SCRIPT")"
+          raw="$(deploy/preview/preview.sh up --pr HEAD --name "$name" --script "$PREVIEW_SCRIPT")"
+          # preview.sh's pnpm/go build output also goes to stdout; the ready
+          # URL (https://...?token=...) is the last non-empty line.
+          url="$(printf '%s\n' "$raw" | awk 'NF { last = $0 } END { print last }')"
           case "$url" in
             https://*'?token='*) ;;
-            *) echo "::error::unexpected preview URL output: $url" >&2; exit 1 ;;
+            *) echo "::error::unexpected preview URL output (last line): $url" >&2; exit 1 ;;
           esac
           base="${url%%\?*}"
           base="${base%/}"

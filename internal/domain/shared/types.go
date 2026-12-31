@@ -327,16 +327,17 @@ type AgentErrorEvent struct {
 
 // Skill is one shared-repo skill row (Stage4 skills v2; schema v4).
 type Skill struct {
-	ID              string `json:"id"`
-	Name            string `json:"name"`
-	Description     string `json:"description"`
-	Body            string `json:"body"`
-	CreatedBy       string `json:"createdBy"`
-	CreatedByKind   string `json:"createdByKind"`
-	DefaultSelected bool   `json:"defaultSelected"`
-	Enabled         bool   `json:"enabled"`
-	CreatedAt       string `json:"createdAt"`
-	UpdatedAt       string `json:"updatedAt"`
+	ID                 string `json:"id"`
+	Name               string `json:"name"`
+	Description        string `json:"description"`
+	Body               string `json:"body"`
+	CreatedBy          string `json:"createdBy"`
+	CreatedByKind      string `json:"createdByKind"`
+	DefaultSelected    bool   `json:"defaultSelected"`
+	Enabled            bool   `json:"enabled"`
+	PlatformOverridden bool   `json:"platformOverridden,omitempty"`
+	CreatedAt          string `json:"createdAt"`
+	UpdatedAt          string `json:"updatedAt"`
 }
 
 // PersonaTemplate is a reusable role/persona prompt template (M9, schema v9

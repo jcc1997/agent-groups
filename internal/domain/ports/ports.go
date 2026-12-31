@@ -245,7 +245,7 @@ type Queries interface {
 	GetSkill(ctx context.Context, id string) (shared.Skill, bool, error)
 	SkillsByIDs(ctx context.Context, ids []string) ([]shared.Skill, error)
 	CreateSkill(ctx context.Context, s shared.Skill) error
-	UpdateSkill(ctx context.Context, id, name, description, body string, defaultSelected, enabled bool, updatedAt string) error
+	UpdateSkill(ctx context.Context, id, name, description, body string, defaultSelected, enabled, platformOverridden bool, updatedAt string) error
 	RenameSkill(ctx context.Context, oldID, newID, updatedAt string) error
 	DeleteSkill(ctx context.Context, id string) error
 
