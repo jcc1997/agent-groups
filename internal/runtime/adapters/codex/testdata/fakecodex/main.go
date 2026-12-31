@@ -32,6 +32,13 @@
 //	                           the process group) and record its pid there
 //	FAKE_CODEX_HOLD_AFTER_EOF=1 keep running after stdin EOF instead of
 //	                           exiting, so a stop kills it via signal/group
+//	FAKE_CODEX_COMPACT_FAIL=1  thread/compact/start returns a JSON-RPC error
+//	FAKE_CODEX_COMPACT_NO_EVENT=1 accept thread/compact/start but never send
+//	                           thread/compacted (drives the adapter timeout)
+//	FAKE_CODEX_COMPACT_HOLD_MS=<n> delay thread/compacted by n ms after the
+//	                           start request is accepted
+//	FAKE_CODEX_COMPACT_ITEM=1  emit item/completed with a contextCompaction
+//	                           item instead of the deprecated thread/compacted
 package main
 
 import (
@@ -61,6 +68,7 @@ var (
 	holdUntil  time.Time
 	steered    bool
 	startCount int
+	compactSeq int
 )
 
 func main() {
@@ -198,6 +206,48 @@ func handle(req rpcRequest) {
 		if activeTurn != "" {
 			finishTurn(activeTurn, "interrupted")
 		}
+	case "thread/compact/start":
+		recordParams(req.Method, req.Params)
+		record("compact:start")
+		if os.Getenv("FAKE_CODEX_COMPACT_FAIL") == "1" {
+			respondError(req.ID, -32602, "compact failed")
+			return
+		}
+		respond(req.ID, map[string]any{})
+		if os.Getenv("FAKE_CODEX_COMPACT_NO_EVENT") == "1" {
+			return
+		}
+		compactSeq++
+		cid := compactSeq
+		turnID := fmt.Sprintf("compact-%d", cid)
+		notify("turn/started", map[string]any{
+			"threadId": "thread-1",
+			"turn":     map[string]any{"id": turnID},
+		})
+		go func() {
+			if ms, err := strconv.Atoi(os.Getenv("FAKE_CODEX_COMPACT_HOLD_MS")); err == nil && ms > 0 {
+				time.Sleep(time.Duration(ms) * time.Millisecond)
+			}
+			if os.Getenv("FAKE_CODEX_COMPACT_ITEM") == "1" {
+				notify("item/started", map[string]any{
+					"threadId":    "thread-1",
+					"turnId":      turnID,
+					"startedAtMs": 1,
+					"item":        map[string]any{"id": fmt.Sprintf("cmp-%d", cid), "type": "contextCompaction"},
+				})
+				notify("item/completed", map[string]any{
+					"threadId":      "thread-1",
+					"turnId":        turnID,
+					"completedAtMs": 1,
+					"item":          map[string]any{"id": fmt.Sprintf("cmp-%d", cid), "type": "contextCompaction"},
+				})
+				return
+			}
+			notify("thread/compacted", map[string]any{
+				"threadId": "thread-1",
+				"turnId":   turnID,
+			})
+		}()
 	default:
 		respondError(req.ID, -32601, "method not found: "+req.Method)
 	}

@@ -317,6 +317,16 @@ func (s *agentSupervisor) handleDriverFrame(frame *adapterproto.Frame) {
 			rep.err = errorFromProto(frame.Error)
 		}
 		s.completePending(frame.RequestID, rep)
+	case "compact_result":
+		// Additive capability reply (#54 C1): the adapter confirms only after
+		// its runtime reports compaction finished. Older adapters never send
+		// this frame, so a hub that asks them times out rather than assuming
+		// success.
+		rep := reply{ok: frame.OKValue()}
+		if !rep.ok {
+			rep.err = errorFromProto(frame.Error)
+		}
+		s.completePending(frame.RequestID, rep)
 	case "event":
 		var data map[string]any
 		if len(frame.Data) > 0 {
@@ -422,6 +432,34 @@ func (s *agentSupervisor) cancelDriver(ctx context.Context) error {
 		return err
 	}
 	rep, err := s.waitReply(ctx, ch)
+	if err != nil {
+		return err
+	}
+	if !rep.ok {
+		return rep.err
+	}
+	return nil
+}
+
+// compactDriver sends the additive compact control frame to the in-process
+// driver and waits for the adapter's compact_result. The adapter confirms only
+// after the runtime reports compaction finished; a missing session, active
+// turn, adapter error, or timeout comes back as an explicit error (never a
+// silent success).
+func (s *agentSupervisor) compactDriver(ctx context.Context) error {
+	state := s.currentState()
+	if state == StateSpawning || state == StateStopping || state == StateStopped || state == StateCrashed {
+		return newError(CodeNotReady, true, "agent %s driver is %s", s.spec.AgentID, state)
+	}
+	rid, ch := s.addPending()
+	defer s.removePending(rid)
+	if err := s.writeDriverFrame(&adapterproto.Inbound{Type: "compact", RequestID: rid}); err != nil {
+		return err
+	}
+	// Compaction runs asynchronously in the adapter (codex allows 3m), so wait
+	// with the dedicated CompactTimeout rather than the short delivery
+	// RequestTimeout. A shorter caller ctx deadline still wins.
+	rep, err := s.waitReplyWithTimeout(ctx, ch, s.m.deps.CompactTimeout)
 	if err != nil {
 		return err
 	}

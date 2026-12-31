@@ -139,6 +139,54 @@ func (s *agentSupervisor) holdFakeTurn(ctx context.Context) error {
 	}
 }
 
+// fakeEnvValue reads a per-agent fake-runtime knob from the agent spec's Env
+// first (tests can set it per agent) and falls back to the process env.
+func (s *agentSupervisor) fakeEnvValue(key string) string {
+	if v := strings.TrimSpace(s.spec.Env[key]); v != "" {
+		return v
+	}
+	return strings.TrimSpace(os.Getenv(key))
+}
+
+// compactFake implements the fake runtime Compact capability for C2 tests. It
+// is controllable through AG_FAKE_COMPACT (or the agent spec Env):
+//   - "unsupported" -> ErrUnsupported (simulate a runtime without compaction)
+//   - "fail"/"error" -> explicit failure
+//   - default / "ok" -> success when idle (optional AG_FAKE_COMPACT_HOLD_MS
+//     delay); a running turn returns TURN_ACTIVE like codex
+func (s *agentSupervisor) compactFake(ctx context.Context) error {
+	switch strings.ToLower(s.fakeEnvValue("AG_FAKE_COMPACT")) {
+	case "unsupported":
+		return ErrUnsupported
+	case "fail", "failed", "error":
+		return newError(CodeTurnFailed, false, "fake runtime compact failed")
+	}
+	state := s.currentState()
+	if state == StateRunning {
+		// Mirror codex: compaction is only safe at an idle boundary.
+		return newError("TURN_ACTIVE", false, "cannot compact while a turn is active")
+	}
+	if state != StateIdle && state != StateReady {
+		return newError(CodeNotReady, true, "agent %s fake runtime is %s", s.spec.AgentID, state)
+	}
+	if raw := s.fakeEnvValue("AG_FAKE_COMPACT_HOLD_MS"); raw != "" {
+		if ms, err := strconv.Atoi(raw); err == nil && ms > 0 {
+			timer := time.NewTimer(time.Duration(ms) * time.Millisecond)
+			defer timer.Stop()
+			select {
+			case <-timer.C:
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-s.stopCh:
+				return errStopped
+			case <-s.m.rootCtx.Done():
+				return errStopped
+			}
+		}
+	}
+	return nil
+}
+
 func (s *agentSupervisor) nextFakeTurn() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()

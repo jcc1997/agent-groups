@@ -635,6 +635,12 @@ func (a *App) processReplayRowLocked(ctx context.Context, row shared.Delivery, l
 		a.consumeDeliveryCancelled(ctx, row.ID)
 		return replayFailed
 	}
+	// #54 C2b: while a compact intent is running for this agent, keep every
+	// delivery row pending so new messages queue in seq order and are sent only
+	// after compaction finishes (finishCompact kicks the pending drain).
+	if a.compactBlocksDelivery(row.AgentID) {
+		return replayDeferred
+	}
 	ids := parseDeliveryMessageIDs(row.MessageIDs)
 	msgs, missing := a.loadDeliveryMessages(ctx, ids)
 

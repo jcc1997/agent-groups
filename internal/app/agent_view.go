@@ -348,6 +348,13 @@ func (a *App) decorateAgent(ctx context.Context, agent shared.Agent) shared.Agen
 		agent.LastErrorCode = info.Code
 		agent.LastErrorAt = info.At
 	}
+	// #54 C4: additive compact intent projection (in-memory; omitted when the
+	// agent has no compact intent). The reason is scrubbed defensively.
+	if intent, ok := a.compactStateFor(agent.ID); ok {
+		agent.CompactState = intent.State
+		agent.CompactAt = intent.UpdatedAt
+		agent.CompactReason = compactViewReason(intent.Reason)
+	}
 	if id := a.interruptedTurnIDFor(agent.ID); id != "" {
 		agent.InterruptedTurnID = id
 	}

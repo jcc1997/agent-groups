@@ -70,6 +70,10 @@ type ManagerDeps struct {
 	StopTimeout time.Duration
 	// RequestTimeout bounds deliver/send/cancel acknowledgement waits (default 20s).
 	RequestTimeout time.Duration
+	// CompactTimeout bounds how long Compact waits for the runtime to confirm
+	// compaction finished (default 4m). Compaction can take minutes, so it must
+	// not reuse RequestTimeout.
+	CompactTimeout time.Duration
 	// RestartMax is the number of consecutive crash restarts before the agent is
 	// marked crashed (default 5, D2 §2: 3–5).
 	RestartMax int
@@ -243,6 +247,9 @@ func normalizeDeps(deps ManagerDeps) ManagerDeps {
 	}
 	if deps.RequestTimeout <= 0 {
 		deps.RequestTimeout = 20 * time.Second
+	}
+	if deps.CompactTimeout <= 0 {
+		deps.CompactTimeout = DefaultCompactTimeout
 	}
 	if deps.RestartMax <= 0 {
 		deps.RestartMax = 5
@@ -521,6 +528,22 @@ func (m *Manager) CancelTurn(ctx context.Context, agentID, expectedTurnID string
 // turn-token binding, so token-bound cancel is explicitly unsupported.
 func (m *Manager) CancelWithToken(ctx context.Context, agentID, expectedTurnToken string) error {
 	return ErrUnsupported
+}
+
+// Compact triggers one context compaction for the agent's current session and
+// returns nil only after the runtime confirms it finished. An unknown agent is
+// a not-found error; the supervisor delegates to the adapter, which returns
+// ErrUnsupported for runtimes without a native compaction capability (today
+// only codex supports it).
+func (m *Manager) Compact(ctx context.Context, agentID string) error {
+	sup := m.agent(agentID)
+	if sup == nil {
+		return newError(CodeAgentNotFound, false, "agent %s has no runtime", agentID)
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return sup.compact(ctx)
 }
 
 // ActiveTurnInfo reports active state plus the runtime's current turn
