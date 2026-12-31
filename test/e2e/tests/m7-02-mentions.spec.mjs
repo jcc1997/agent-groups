@@ -20,14 +20,14 @@ function messageText(m) {
     .join('');
 }
 
-// E-M7-04: composer `/skill` candidates come from the real shared skills repo
+// E-M7-04: composer `$` skill candidates come from the real shared skills repo
 // (restricted to the room agent's selected skills), and the `@` mention picker
 // lists the real room members (Leader/Niuma only — CoS is no longer an @
 // candidate, feedback 072). The Boss opens the Leader room at
 // `/rooms/{roomId}`, picks the Leader from the picker, sends the mention;
 // `mentions: [leaderId]` is persisted and the Leader replies through the real
 // runtime path while CoS sees the room unread in CoS Chat (fixed site).
-test('M7-04 @leader mention (no CoS mention) + /skill candidates use real members and real skills', async ({ page }) => {
+test('M7-04 @leader mention (no CoS mention) + $ skill candidates use real members and real skills', async ({ page }) => {
   const hub = hubState();
   const leader = await createLeaderApi(hub, { name: uid('M7 提及') });
   const detail = await apiFetch(hub, `/api/v1/agents/${leader.agentId}`);
@@ -56,8 +56,8 @@ test('M7-04 @leader mention (no CoS mention) + /skill candidates use real member
   const roomComposer = page.locator('.room [data-testid="chat-composer"]');
   await expect(roomComposer).toBeVisible({ timeout: 20_000 });
 
-  /* ------------------------------ /skill picker ---------------------------- */
-  await roomComposer.fill('/skill');
+  /* ------------------------------ $ skill picker --------------------------- */
+  await roomComposer.fill('$');
   const candidates = page.getByTestId('composer-candidates');
   await expect(candidates).toBeVisible({ timeout: 10_000 });
   const skillCandidates = page.locator('[data-testid="composer-candidate"][data-candidate-type="skill"]');
