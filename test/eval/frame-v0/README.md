@@ -1,8 +1,8 @@
 # Frame v0 real-Agent-Groups eval harness
 
-> **历史说明（2026-12-18）**：Frame v0 评测已暂停并归档为可选方法；其评测素材/报告（原 `docs/stage5/evals/**`、`prompt-skill-frame.md`）已移出当前工作树（见 [docs/history.md](../../../docs/history.md)，git 快照 `a4bb3f0` 可恢复）。本 harness 仅作可选历史工具保留；运行前需自行把素材恢复到本机并设置 `AG_FRAME_EVAL_DIR`，不要再依赖已删除的默认路径。
+> **历史说明**：Frame v0 评测已暂停并归档为可选方法；其评测素材/报告（原 `docs/stage5/evals/**`、`prompt-skill-frame.md`）已移出当前工作树（git 历史可查）。本 harness 仅作可选历史工具保留；运行前需自行把素材恢复到本机并设置 `AG_FRAME_EVAL_DIR`，不要再依赖已删除的默认路径。
 >
-> **路径与清理约定（2026-12-28，ENG-10 / A-5）**：脚本不再有 `docs/stage5/evals/frame-v0` 或 `/tmp/ag-frame-v0` 的隐式默认值。`AG_FRAME_EVAL_DIR` / `AG_FRAME_TMP`（或 CLI `--eval-dir` / `--tmp-root`）均为**必填**；`AG_FRAME_TMP` 必须位于 `/tmp` 或显式 `AG_FRAME_SCRATCH_ROOT` / `--scratch-root` 下、不得指向 `~/.agent-groups` / `~/.agent-groups-node`，并由脚本以 0700 创建。新的试跑请优先使用 [`test/trials/`](../../trials/README.md)（manifest、脱敏归档、自动清理）。
+> **路径与清理约定**：脚本不再有 `docs/stage5/evals/frame-v0` 或 `/tmp/ag-frame-v0` 的隐式默认值。`AG_FRAME_EVAL_DIR` / `AG_FRAME_TMP`（或 CLI `--eval-dir` / `--tmp-root`）均为**必填**；`AG_FRAME_TMP` 必须位于 `/tmp` 或显式 `AG_FRAME_SCRATCH_ROOT` / `--scratch-root` 下、不得指向 `~/.agent-groups` / `~/.agent-groups-node`，并由脚本以 0700 创建。新的试跑请优先使用 [`test/trials/`](../../trials/README.md)（manifest、脱敏归档、自动清理）。
 
 Realistic, pre-registered prompt/persona pilot runner for `docs/stage5/prompt-skill-frame.md` (frame-v0).
 It starts a **real Hub (+ auto local node)** from a frozen `bin/agent-groups` binary, creates a fresh
@@ -16,9 +16,9 @@ leader on a real runtime, sends boss messages, waits for `room_say` replies, and
 | `frame-v0/` | archived old | opencode free (`deepseek-v4.1-flash-free`, prompt-v5, 5 skills) | 16 attempted: 4 valid T4 + 12 `provider.quota` | judging limited (mimo judge quota); `inconclusive`; see `STATUS.md` |
 | `frame-v0-pilot-claude/` | archived old | Claude Haiku default effort (16-run plan) | 5 completed (`t4`×4 + `t1` C0) then stopped | not mixed with later versions |
 | `frame-v0-pilot-claude-slim/` | archived old | Claude Haiku `--effort low` (6-run plan) | 1 completed (`t4` C0) then HOLD | not mixed |
-| `frame-v0-pilot-subq/` | **current final slim pilot** | `runtime=opencode` v2.6.0, `model=opencode-go/subq-savant-1.4-free` (free via Go) | 6 attempted: **4 valid** (t4 C0/P, t3 C0/P) + 2 `turn_timeout` (t1 C0/P) | hard 4/4 valid pass; `frame-judge` (DeepSeek `deepseek-v4.1-flash`) judged 4/4 available blind inputs: t3 prefers C0 (primary tie), t4 prefers P (Q6); **verdict `inconclusive`**; report `report.md` (**provisional pilot on one-shot adapter**, not formal M10) |
+| `frame-v0-pilot-subq/` | **current final slim pilot** | `runtime=opencode` v2.6.0, `model=opencode-go/subq-savant-1.4-free` (free via Go) | 6 attempted: **4 valid** (t4 C0/P, t3 C0/P) + 2 `turn_timeout` (t1 C0/P) | hard 4/4 valid pass; `frame-judge` (DeepSeek `deepseek-v4.1-flash`) judged 4/4 available blind inputs: t3 prefers C0 (primary tie), t4 prefers P (Q6); **verdict `inconclusive`**; report `report.md` (**provisional pilot on one-shot adapter**) |
 
-**Boss/lead 2026-12-17 19:27:** this pilot stops here — no more samples/runs/judges; Frame v0 is archived as an optional method (`inconclusive`, no promote/reject); future decisions rely on real-usage feedback.
+**结论：** this pilot stops here — no more samples/runs/judges; Frame v0 is archived as an optional method (`inconclusive`, no promote/reject); future decisions rely on real-usage feedback.
 
 `frame-v0-pilot-subq/manifest-rev2.json` is the current frozen pre-registration
 (`manifest-rev2.sha256`). The original `manifest.json` / `rubric.md` are preserved; see

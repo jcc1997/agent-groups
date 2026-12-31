@@ -1,8 +1,8 @@
-# Repository trial harness (`test/trials/`, ENG-10 / A-5)
+# Repository trial harness (`test/trials/`)
 
 可复用的真实试跑（trial）外围 harness：参数化输入/输出路径、隔离临时根（Hub DB / Node 数据 /
 workspace / per-agent home）、`manifest.json`、脱敏归档、自动清理。它不驱动任何具体业务流程，
-只负责把试跑命令放进隔离环境并留下可复现的证据；给 T1–T3 这类试跑脚本提供统一外壳。
+只负责把试跑命令放进隔离环境并留下可复现的证据；给试跑脚本提供统一外壳。
 
 **不调用模型、不启动 Hub、不读取凭据**：本目录的自测只用 fake 本地命令与 `/tmp` 假数据。
 
@@ -111,13 +111,13 @@ manifest 会脱敏后嵌入结果摘要并提取 `token_usage`。
 
 ## 与 `test/eval/frame-v0/` 的关系
 
-`test/eval/frame-v0/` 是历史评测工具，现已同步 ENG-10 的路径要求：`AG_FRAME_EVAL_DIR`（或
+`test/eval/frame-v0/` 是历史评测工具，已按统一的路径要求：`AG_FRAME_EVAL_DIR`（或
 `--eval-dir`）与 `AG_FRAME_TMP`（或 `--tmp-root`）均为必填，不再有 `docs/stage5/evals/frame-v0`
 或 `/tmp/ag-frame-v0` 隐式默认；临时根做同样安全校验并创建 0700。新试跑请使用 `test/trials/`。
 
 ## 已知差距（未在本任务完成）
 
-- T1–T3 的实际驱动脚本（原 `/tmp/ag-trials/t3.mjs`、`/tmp/ag-trials/trial_lib.mjs`）仍不在仓库；
+- 历史试跑的实际驱动脚本（原 `/tmp/ag-trials/t3.mjs`、`/tmp/ag-trials/trial_lib.mjs`）仍不在仓库；
   `/tmp` 里的历史证据/二进制也未归档。后续应把驱动脚本的通用部分迁到 `test/trials/`，并在重跑后
   用 `run-trial.mjs` 归档 manifest + 脱敏日志，而不是伪造历史证据。
 - 自测已接入 `make check` 的 `test-helpers`（`make test-helpers` 先按 `.nvmrc` 校验 Node 24，再运行 `test/trials/run-tests.sh`）。
