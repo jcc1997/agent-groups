@@ -1589,7 +1589,7 @@ onBeforeUnmount(() => {
 .config-archived-note { margin: 0 0 var(--space-2); }
 .config-error { margin: 0 0 var(--space-2); color: var(--red); font-size: var(--font-size-sm); line-height: var(--line-height-relaxed); }
 .config-dirty { margin: 0 0 var(--space-2); font-family: var(--mono); font-size: var(--font-size-2xs); color: var(--amber); }
-.config-inherit-tag { display: inline-block; margin-left: var(--space-1-5); font-family: var(--mono); font-size: 8px; color: var(--amber); border: 1px solid var(--amber); border-radius: var(--radius-xs); padding: 0 var(--space-0-75); vertical-align: 1px; }
+.config-inherit-tag { display: inline-block; margin-left: var(--space-1-5); font-family: var(--mono); font-size: var(--font-size-8); color: var(--amber); border: 1px solid var(--amber); border-radius: var(--radius-xs); padding: 0 var(--space-0-75); vertical-align: 1px; }
 .config-readonly-inline { font-family: var(--mono); font-size: var(--font-size-md); line-height: 36px; color: var(--ink-2); }
 .node-id { font-size: var(--font-size-10-5); color: var(--muted); overflow-wrap: anywhere; }
 .config-actions-row { display: flex; align-items: center; gap: var(--space-2-5); margin-top: var(--space-3); flex-wrap: wrap; }

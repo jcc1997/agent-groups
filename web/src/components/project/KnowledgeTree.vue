@@ -377,7 +377,7 @@ watch(
   color: var(--ink-2);
   text-align: left;
   font-size: var(--font-size-md);
-  line-height: 1.35;
+  line-height: var(--line-height-1-35);
   cursor: pointer;
   transition: background var(--duration-fast) ease, color var(--duration-fast) ease;
 }

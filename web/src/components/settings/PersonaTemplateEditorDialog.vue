@@ -196,8 +196,8 @@ onBeforeUnmount(() => {
   box-shadow: 0 24px 60px -28px rgba(0, 0, 0, 0.45);
 }
 .pt-editor-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); }
-.pt-editor-head h2 { font-family: var(--serif); font-size: 24px; font-weight: var(--font-weight-medium); margin-top: var(--space-1); }
-.pt-editor-close { border: 0; background: none; color: var(--muted); font-size: 22px; line-height: var(--line-height-1); }
+.pt-editor-head h2 { font-family: var(--serif); font-size: var(--font-size-24); font-weight: var(--font-weight-medium); margin-top: var(--space-1); }
+.pt-editor-close { border: 0; background: none; color: var(--muted); font-size: var(--font-size-22); line-height: var(--line-height-1); }
 .pt-editor-note { margin: 0; font-size: var(--font-size-sm); line-height: var(--line-height-relaxed); color: var(--muted); }
 .pt-editor-toggle { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); font-size: var(--font-size-md); }
 .pt-editor-meta { margin: 0; font-size: var(--font-size-2xs); color: var(--muted); }
@@ -205,6 +205,6 @@ onBeforeUnmount(() => {
 .pt-editor-actions { display: flex; justify-content: flex-end; gap: var(--space-1-5); }
 @media (max-width: 720px) {
   .pt-editor-backdrop { align-items: end; padding: 0; }
-  .pt-editor-dialog { width: 100%; border-radius: 14px 14px 0 0; padding: var(--space-5) var(--space-4) calc(var(--space-5) + var(--safe-bottom, 0px)); }
+  .pt-editor-dialog { width: 100%; border-radius: var(--radius-14) var(--radius-14) 0 0; padding: var(--space-5) var(--space-4) calc(var(--space-5) + var(--safe-bottom, 0px)); }
 }
 </style>

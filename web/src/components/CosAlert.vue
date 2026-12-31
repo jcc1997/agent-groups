@@ -146,7 +146,7 @@ const cosName = computed(() => cos.name || 'CoS')
   border: 0;
   background: none;
   color: var(--muted);
-  font-size: 15px;
+  font-size: var(--font-size-15);
   line-height: var(--line-height-1);
   padding: 0 var(--space-1);
   cursor: pointer;

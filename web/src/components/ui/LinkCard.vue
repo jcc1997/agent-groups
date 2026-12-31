@@ -602,7 +602,7 @@ function onAuxClick(event: MouseEvent): void {
   color: var(--ink);
   font-family: var(--sans);
   font-size: var(--font-size-lg);
-  line-height: 1.35;
+  line-height: var(--line-height-1-35);
   text-align: left;
   text-decoration: none;
   cursor: pointer;
@@ -628,7 +628,7 @@ button.link-card {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--serif);
-  font-size: 13.5px;
+  font-size: var(--font-size-13-5);
   color: var(--ink);
 }
 .link-card-meta {

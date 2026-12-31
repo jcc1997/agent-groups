@@ -2905,7 +2905,7 @@ onBeforeUnmount(() => {
   color: var(--copper-ink);
   font-family: var(--sans);
   font-size: var(--font-size-sm);
-  line-height: 1.35;
+  line-height: var(--line-height-1-35);
   box-shadow: 0 4px 14px rgba(20, 18, 14, 0.14);
   cursor: pointer;
   user-select: none;
@@ -2925,7 +2925,7 @@ onBeforeUnmount(() => {
   color: var(--ink-2);
   font-family: var(--sans);
   font-size: var(--font-size-sm);
-  line-height: 1.35;
+  line-height: var(--line-height-1-35);
   padding: var(--space-0-5) var(--space-1-75);
   cursor: pointer;
   white-space: nowrap;
@@ -3009,7 +3009,7 @@ onBeforeUnmount(() => {
 .board-markdown :deep(h1),
 .docs-board-rich-editor :deep(.docs-board-prosemirror h1) {
   font-size: var(--font-size-4xl);
-  font-weight: 700;
+  font-weight: var(--font-weight-bold);
   line-height: var(--line-height-1-55);
   color: var(--ink);
   margin: 0;
@@ -3017,7 +3017,7 @@ onBeforeUnmount(() => {
 .board-markdown :deep(h2),
 .docs-board-rich-editor :deep(.docs-board-prosemirror h2) {
   font-size: var(--font-size-3xl);
-  font-weight: 700;
+  font-weight: var(--font-weight-bold);
   line-height: var(--line-height-1-55);
   color: var(--ink);
   margin: 0;
@@ -3025,7 +3025,7 @@ onBeforeUnmount(() => {
 .board-markdown :deep(h3),
 .docs-board-rich-editor :deep(.docs-board-prosemirror h3) {
   font-size: 16.5px;
-  font-weight: 700;
+  font-weight: var(--font-weight-bold);
   line-height: var(--line-height-1-55);
   color: var(--ink);
   margin: 0;
@@ -3037,7 +3037,7 @@ onBeforeUnmount(() => {
 .docs-board-rich-editor :deep(.docs-board-prosemirror h5),
 .docs-board-rich-editor :deep(.docs-board-prosemirror h6) {
   font-size: var(--font-size-xl);
-  font-weight: 700;
+  font-weight: var(--font-weight-bold);
   line-height: var(--line-height-1-55);
   color: var(--ink);
   margin: 0;
@@ -3278,7 +3278,7 @@ onBeforeUnmount(() => {
   min-width: 196px;
   padding: var(--space-1-5);
   border: 1px solid var(--hair-strong);
-  border-radius: 9px;
+  border-radius: var(--radius-9);
   background: var(--sheet);
   box-shadow: 0 12px 32px rgba(20, 18, 14, 0.22);
   font-family: var(--sans);
@@ -3479,7 +3479,7 @@ onBeforeUnmount(() => {
 .docs-board-empty b {
   display: block;
   font-family: var(--serif);
-  font-size: 15px;
+  font-size: var(--font-size-15);
   font-weight: var(--font-weight-medium);
   color: var(--ink);
   margin-bottom: var(--space-1);

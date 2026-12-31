@@ -1867,9 +1867,9 @@ onBeforeUnmount(() => {
 .ob-card-title {
   margin: 0;
   font-family: var(--serif);
-  font-size: 20px;
+  font-size: var(--font-size-20);
   font-weight: var(--font-weight-medium);
-  line-height: 1.25;
+  line-height: var(--line-height-1-25);
 }
 
 .ob-fact-list {
@@ -1964,9 +1964,9 @@ onBeforeUnmount(() => {
 
 .ob-node-name-row b {
   font-family: var(--serif);
-  font-size: 18px;
+  font-size: var(--font-size-18);
   font-weight: var(--font-weight-medium);
-  line-height: 1.25;
+  line-height: var(--line-height-1-25);
   overflow-wrap: anywhere;
 }
 
@@ -2186,7 +2186,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: var(--space-1-5);
   font-family: var(--serif);
-  font-size: 17px;
+  font-size: var(--font-size-17);
   font-weight: var(--font-weight-medium);
   color: var(--ink);
 }

@@ -1040,9 +1040,9 @@ function selectKnowledgeFile(path: string): void {
 .project-entry-title {
   grid-area: title;
   font-family: var(--serif);
-  font-size: 18px;
+  font-size: var(--font-size-18);
   font-weight: var(--font-weight-medium);
-  line-height: 1.25;
+  line-height: var(--line-height-1-25);
   color: var(--ink);
 }
 .project-entry-desc {
