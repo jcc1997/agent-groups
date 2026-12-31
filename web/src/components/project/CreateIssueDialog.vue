@@ -193,7 +193,7 @@ onBeforeUnmount(() => {
         />
       </Field>
 
-      <Field label="背景和想要的结果" for-id="issue-goal-input">
+      <Field label="背景和目标" for-id="issue-goal-input">
         <Textarea
           id="issue-goal-input"
           v-model="goal"

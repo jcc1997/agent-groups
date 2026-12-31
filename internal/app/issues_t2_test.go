@@ -1053,8 +1053,19 @@ func TestIssueT2StrictArgsNoSideEffects(t *testing.T) {
 	if got := auditTotal(); got != auditBefore {
 		t.Fatalf("rejected strict calls wrote audit rows: %d -> %d", auditBefore, got)
 	}
-	if got := env.app.Bus().LastID(); got != eventBefore {
-		t.Fatalf("rejected strict calls published SSE: bus %d -> %d", eventBefore, got)
+	// Rejected strict-arg calls must not publish SSE for the objects they
+	// touch. The global Bus().LastID() counter is not a safe probe: the
+	// fixture's spawned worker completes its runtime ready handshake
+	// asynchronously (agent.status with reason=ready), so under load an
+	// unrelated background event can land while the rejected calls run
+	// (observed: bus 9 -> 10 carrying agent.status ready for "Dev").
+	// Assert on the issue/project/task event families instead — those are the
+	// only SSE events an accepted issue_update/issue_create/task_create could
+	// have produced.
+	for _, typ := range []string{"issue.updated", "project.updated", "task.updated"} {
+		if evs := issueT2Events(t, env, eventBefore, typ, ""); len(evs) != 0 {
+			t.Fatalf("rejected strict calls published %s: %v", typ, evs)
+		}
 	}
 	if got := len(issueT2NoticePayloads(t, env, f.cosID)); got != cosNoticesBefore {
 		t.Fatalf("rejected strict calls sent CoS notices: %d -> %d", cosNoticesBefore, got)

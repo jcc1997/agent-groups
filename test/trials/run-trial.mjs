@@ -9,7 +9,7 @@
 // redacted).
 //
 // Usage:
-//   node test/trials/run-trial.mjs --id t3 --out docs/project/trials/evidence/t3 \
+//   node test/trials/run-trial.mjs --id t3 --out /tmp/trials/t3 \
 //     --binary bin/agent-groups --model opencode-go/deepseek-v4.1-flash \
 //     --runtime opencode -- node test/trials/your-driver.mjs
 //

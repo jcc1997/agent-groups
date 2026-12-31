@@ -225,6 +225,28 @@ h1, h2, h3, p { margin: 0; }
   color: var(--muted);
   white-space: nowrap;
 }
+/* Shared column head + empty wrapper for every list surface. */
+.ui-list-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: var(--space-2) var(--space-2-5);
+  border-bottom: 1px solid var(--hair);
+  background: var(--sheet);
+  font-family: var(--mono);
+  font-size: 8.5px;
+  letter-spacing: .04em;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.ui-list-head > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ui-list-empty {
+  padding: var(--space-5) var(--list-row-px);
+}
 
 /* project */
 .project-page { display: grid; grid-template-columns: 220px minmax(0,1fr); gap: var(--space-9); }
@@ -1038,16 +1060,6 @@ pre.md-mermaid-fallback { border-color: var(--hair-strong); }
 .issue-leader-copy b { font-size: 12px; font-weight: 600; }
 .issue-leader-copy small { font-family: var(--mono); font-size: 8.5px; color: var(--muted); }
 .issue-leader-go { margin-left: auto; display: inline-flex; align-items: center; gap: var(--space-1); color: var(--copper); font-family: var(--mono); font-size: 9px; }
-.issue-status-pill {
-  margin-left: auto;
-  font-family: var(--mono);
-  font-size: 9px;
-  color: var(--amber);
-  border: 1px solid var(--hair);
-  border-radius: 4px;
-  padding: var(--space-1) var(--space-2);
-}
-.issue-status-pill.done { color: var(--green); }
 .owner-state-chip,
 .issue-inflight-chip {
   display: inline-flex;
@@ -1112,7 +1124,6 @@ pre.md-mermaid-fallback { border-color: var(--hair-strong); }
   .issue-detail-title { font-size: 28px; }
   .issue-detail-meta { align-items: flex-start; flex-direction: column; }
   .issue-leader { width: 100%; }
-  .issue-status-pill { margin-left: 0; }
   .issue-board-card { align-items: flex-start; flex-direction: column; }
 }
 
@@ -1323,11 +1334,9 @@ pre.md-mermaid-fallback { border-color: var(--hair-strong); }
 /* Issue detail header: leader/status line. */
 .issue-detail-head { padding-bottom: var(--space-4); margin-bottom: var(--space-4); }
 .issue-detail-meta { flex-wrap: wrap; gap: var(--space-2-5); }
-.issue-detail-meta .issue-status-pill { margin-left: auto; }
 .issue-task-count { font-family: var(--mono); font-size: 9px; color: var(--muted); }
 @media (max-width: 720px) {
   .issue-detail-meta { flex-direction: row; align-items: center; }
-  .issue-detail-meta .issue-status-pill { margin-left: 0; }
   .issue-leader { flex: 1 1 100%; }
   .issue-task-count { display: none; }
 }
@@ -1335,7 +1344,6 @@ pre.md-mermaid-fallback { border-color: var(--hair-strong); }
 @media (max-width: 720px) {
   .issue-detail-meta { flex-wrap: nowrap; align-items: center; }
   .issue-detail-meta .issue-leader { flex: 1 1 auto; min-width: 0; }
-  .issue-detail-meta .issue-status-pill { flex: 0 0 auto; margin-left: 0; }
   .issue-leader-go { display: none; }
   .issue-leader-copy small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 }
