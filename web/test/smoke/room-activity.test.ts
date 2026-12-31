@@ -8,6 +8,7 @@ import RoomActivityLine from '../../src/components/room/RoomActivityLine.vue'
 import DesktopLeaderPage from '../../src/components/leader/DesktopLeaderPage.vue'
 import MessageBubble from '../../src/components/ui/MessageBubble.vue'
 import ThreadPanel from '../../src/components/ui/ThreadPanel.vue'
+import WorkingAgentsPill from '../../src/components/ui/WorkingAgentsPill.vue'
 import { messageViews } from '../../src/lib/leaderView'
 import { resetDraftCacheForTests } from '../../src/lib/drafts'
 import { resetOutboxCacheForTests } from '../../src/lib/outbox'
@@ -950,7 +951,7 @@ describe('DesktopLeaderPage activity row wiring', () => {
     expect(replies[1]!.find('[data-testid="boss-authored-badge"]').exists()).toBe(false)
   })
 
-  it('renders the transient working indicator in the main room timeline and clears it when work ends', async () => {
+  it('keeps the in-room timeline free of a duplicate working indicator while the top count tracks the working agent', async () => {
     const busy = makeAgent({ status: 'busy', statusRaw: 'running' })
     seedAgents([busy])
     seedLeaderRoom('room-leader-1')
@@ -976,6 +977,9 @@ describe('DesktopLeaderPage activity row wiring', () => {
     await waitFor(() => wrapper.find('[data-testid="chat-composer"]').exists())
     expect(wrapper.find('[data-testid="working-indicator"]').exists()).toBe(false)
 
+    const topPill = mount(WorkingAgentsPill, { props: { onNavigate: vi.fn() } })
+    expect(topPill.get('[data-testid="working-agents-pill"]').text()).toContain('0 个 Agent 工作中')
+
     useWorkingStore().applyEvent({
       agentId: 'leader-1',
       agentName: '小周',
@@ -985,14 +989,12 @@ describe('DesktopLeaderPage activity row wiring', () => {
       reason: 'turn.started',
     })
     await nextTick()
-    const indicator = wrapper.get('[data-testid="working-indicator"]')
-    expect(indicator.attributes('data-room-id')).toBe('room-leader-1')
-    expect(indicator.attributes('data-count')).toBe('1')
-    const pill = indicator.get('[data-testid="working-agent"][data-agent-id="leader-1"]')
-    expect(pill.text()).toContain('小周')
-    expect(pill.text()).toContain('干活中')
-    expect(wrapper.get('.timeline').element.contains(indicator.element)).toBe(true)
+    // The duplicate in-timeline pill is gone; the working store still tracks it.
+    expect(wrapper.find('[data-testid="working-indicator"]').exists()).toBe(false)
     expect(wrapper.findAll('.message-item').some((node) => node.text().includes('干活中'))).toBe(false)
+    expect(useWorkingStore().agentsInRoom('room-leader-1').map((agent) => agent.agentId)).toEqual(['leader-1'])
+    // The top-of-page count remains the source of truth.
+    expect(topPill.get('[data-testid="working-agents-pill"]').text()).toContain('1 个 Agent 工作中')
 
     useWorkingStore().applyEvent({
       agentId: 'leader-1',
@@ -1002,5 +1004,6 @@ describe('DesktopLeaderPage activity row wiring', () => {
     })
     await nextTick()
     expect(wrapper.find('[data-testid="working-indicator"]').exists()).toBe(false)
+    expect(topPill.get('[data-testid="working-agents-pill"]').text()).toContain('0 个 Agent 工作中')
   })
 })
