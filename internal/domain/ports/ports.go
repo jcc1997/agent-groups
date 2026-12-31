@@ -205,6 +205,9 @@ type Queries interface {
 	CreateTask(ctx context.Context, t shared.Task) error
 	GetTask(ctx context.Context, id string) (shared.Task, bool, error)
 	ListTasks(ctx context.Context, issueID string) ([]shared.Task, error)
+	// ListAllTasks returns every task row across all issues (cross-issue
+	// read model for task_search; read-only).
+	ListAllTasks(ctx context.Context) ([]shared.Task, error)
 	ListTasksByOwner(ctx context.Context, agentID string) ([]shared.Task, error)
 	UpdateTask(ctx context.Context, t shared.Task) error
 	InsertTaskNote(ctx context.Context, note shared.TaskNote) error
@@ -217,6 +220,9 @@ type Queries interface {
 	// ListTaskNotes returns one task's notes in chronological order (oldest
 	// first). Implementations may cap the history window.
 	ListTaskNotes(ctx context.Context, taskID string) ([]shared.TaskNote, error)
+	// ListTaskNotesByTask returns the notes of the given task ids, oldest
+	// first (created_at, id). Empty input returns an empty slice.
+	ListTaskNotesByTask(ctx context.Context, taskIDs []string) ([]shared.TaskNote, error)
 
 	// ----- audit -----
 	InsertAudit(ctx context.Context, actorID, action, target, detail, createdAt string) error

@@ -102,6 +102,7 @@ func init() {
 	registerRoomEnterTool()
 	registerRoomMembersTool()
 	registerHubSearchTool()
+	registerTaskSearchTool()
 	// B3 implements these in agent_tools_m7.go / settings_tools_m7.go and
 	// removes app/m7_tools_stub.go. Reserved here so the final tool surface is
 	// 63 (52 - 4 memory + 6 knowledge + 7 agent_* + 2 settings_*) + token_usage = 64.
