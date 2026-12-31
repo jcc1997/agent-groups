@@ -97,11 +97,11 @@ async function assertNoLegacyEntries(page, where) {
     ).toBe(0);
   }
 
-  // Sidebar has exactly the three current sections.
+  // Sidebar has exactly the current sections (dashboard added by #99).
   const navIds = await page
     .locator('.global-nav [data-testid^="nav-"]')
     .evaluateAll((els) => els.map((el) => el.getAttribute('data-testid')).sort());
-  expect(navIds, `${where}: sidebar entries`).toEqual(['nav-leaders', 'nav-projects', 'nav-settings']);
+  expect(navIds, `${where}: sidebar entries`).toEqual(['nav-dashboard', 'nav-leaders', 'nav-projects', 'nav-settings']);
   expect(normalizeText(await page.locator('.global-nav').innerText()), `${where}: sidebar labels`).not.toMatch(
     /Secretary|秘书|会议|验收/i,
   );
@@ -177,7 +177,7 @@ test('P1 F22 legacy is gone: every page, all role tool lists and old addresses s
       const tools = rpc.result?.tools;
       expect(Array.isArray(tools), `${role} tools/list tools`).toBe(true);
       const names = tools.map((tool) => tool.name);
-      expect(names.length, `${role} tool count`).toBe(86);
+      expect(names.length, `${role} tool count`).toBe(89);
       expect(new Set(names).size, `${role} tool names unique`).toBe(names.length);
 
       for (const legacy of LEGACY_TOOL_NAMES) {
