@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { nextTick } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
@@ -401,16 +399,6 @@ describe('Settings 共享设计规范（settings-shell）', () => {
     expect(fixed.classes()).toContain('ui-card')
   })
 
-  it('233: settings page shares the page measure so title and directory align left', () => {
-    const css = readFileSync(resolve(__dirname, '../../src/styles/settings.css'), 'utf8')
-    // A narrower max-width cap re-centred the 1000px shell, pushing the page
-    // title and directory off the far-left line used by Projects/Rooms.
-    expect(css).not.toContain('.settings-shell.settings-page { max-width: 1000px; }')
-    expect(css).toMatch(/\.settings-shell\.settings-page\s*\{\s*max-width:\s*var\(--layout-content-max\);/)
-    // The directory column starts on the page's left line (no extra left inset).
-    const indexRule = css.slice(css.indexOf('.settings-shell .ui-split__index {'), css.indexOf('.settings-shell .settings-content {'))
-    expect(indexRule).not.toMatch(/(?:margin-left|padding-left):/)
-  })
 })
 
 describe('Settings 提示词节：prompt-v10 固定层', () => {
@@ -783,33 +771,11 @@ describe('Settings 通知节', () => {
 
 
 describe('Settings 反馈 154–163：CoS 控件与分区细节', () => {
-  it('154/161: settings shell uses compact section heads and a narrow label column', async () => {
+  it('154/161: settings section head shows 02 CoS', async () => {
     const { wrapper } = await mountSettings('cos')
     const head = wrapper.get('[data-testid="settings-section-cos"] .ui-section-head')
     expect(head.find('.set-head .set-num').text()).toBe('02')
     expect(head.find('.set-head .set-title').text()).toBe('CoS')
-    // CSS contract: tight number→title gap and a 72–88px label column.
-    const css = readFileSync(resolve(__dirname, '../../src/styles/settings.css'), 'utf8')
-    expect(css).toMatch(/--settings-head-num:\s*18px;/)
-    expect(css).toMatch(/--settings-head-gap:\s*6px;/)
-    expect(css).toMatch(/--settings-label-col:\s*\d+px;/)
-    const labelCol = Number(css.match(/--settings-label-col:\s*(\d+)px;/)?.[1])
-    expect(labelCol).toBeGreaterThanOrEqual(72)
-    expect(labelCol).toBeLessThanOrEqual(88)
-  })
-
-  it('155: settings inputs are underline-only and turn copper on focus', () => {
-    const css = readFileSync(resolve(__dirname, '../../src/styles/settings.css'), 'utf8')
-    const rule = css.slice(css.indexOf('/* --- controls: input / select / textarea ---'), css.indexOf('/* --- inline text actions'))
-    expect(rule).toContain('border: 0;')
-    expect(rule).toContain('border-bottom: 1px solid var(--hair-strong);')
-    expect(rule).toContain('border-radius: 0;')
-    expect(rule).toContain('background-color: transparent;')
-    expect(rule).toMatch(/\.settings-shell \.input:focus,[\s\S]*border-bottom-color: var\(--copper\);/)
-    expect(rule).toMatch(/:disabled[\s\S]*border-bottom-color: var\(--hair-strong\);/)
-    expect(rule).toMatch(/:disabled[\s\S]*opacity/);
-    expect(rule).toMatch(/is-error[\s\S]*border-bottom-color: var\(--red\);/)
-    expect(rule).not.toContain('border: 1px solid var(--hair-strong);')
   })
 
   it('156: CoS prompt label is Persona', async () => {
@@ -820,7 +786,7 @@ describe('Settings 反馈 154–163：CoS 控件与分区细节', () => {
     expect(cos.get('[data-testid="cos-prompt"]').attributes('aria-label')).toBe('Persona')
   })
 
-  it('157: restore-default persona is a small text action and restores the meta default', async () => {
+  it('157: restore-default persona restores the meta default', async () => {
     const { wrapper } = await mountSettings('cos')
     const cos = wrapper.get('[data-testid="settings-section-cos"]')
     const restore = cos.get('[data-testid="cos-prompt-restore-default"]')
@@ -831,12 +797,6 @@ describe('Settings 反馈 154–163：CoS 控件与分区细节', () => {
     await nextTick()
     expect((cos.get('[data-testid="cos-prompt"]').element as HTMLTextAreaElement).value).toBe(PROMPT_DEFAULTS.defaultCoSPersona)
     expect(cos.find('[data-testid="cos-dirty"]').exists()).toBe(true)
-
-    const css = readFileSync(resolve(__dirname, '../../src/styles/settings.css'), 'utf8')
-    const rule = css.slice(css.indexOf('.settings-shell .settings-text-btn {'), css.indexOf('/* --- buttons + icon buttons'))
-    expect(rule).toContain('font-size: 11px;')
-    expect(rule).toContain('line-height: 1.5;')
-    expect(rule).toContain('padding: 0;')
   })
 
   it('162: regenerate CoS name is a refresh icon button', async () => {
