@@ -80,6 +80,7 @@ func (c *conn) DeleteUnstartedNiuma(ctx context.Context, agentID, officeRoomID s
 		`DELETE FROM agent_config_audits WHERE agent_id = ?`,
 		`DELETE FROM agent_error_events WHERE agent_id = ?`,
 		`DELETE FROM agent_token_usage WHERE agent_id = ?`,
+		`DELETE FROM agent_token_usage_events WHERE agent_id = ?`,
 	} {
 		if _, err := c.exec(ctx, q, agentID); err != nil {
 			return false, err

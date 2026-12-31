@@ -1,0 +1,521 @@
+package app
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"agent-groups/internal/domain/shared"
+)
+
+func dashPinNow(t *testing.T, now time.Time) {
+	t.Helper()
+	prev := dashboardNow
+	dashboardNow = func() time.Time { return now.UTC() }
+	t.Cleanup(func() { dashboardNow = prev })
+}
+
+func dashSeedAgent(t *testing.T, env *appEnv, ag shared.Agent, configJSON string) {
+	t.Helper()
+	if ag.Runtime == "" {
+		ag.Runtime = shared.RuntimeDSH
+	}
+	if ag.CreatedAt == "" {
+		ag.CreatedAt = "2026-12-31T00:00:00Z"
+	}
+	if ag.UpdatedAt == "" {
+		ag.UpdatedAt = ag.CreatedAt
+	}
+	if configJSON == "" {
+		configJSON = "{}"
+	}
+	if err := env.store.CreateAgent(context.Background(), ag, configJSON); err != nil {
+		t.Fatalf("seed agent %s: %v", ag.ID, err)
+	}
+}
+
+func TestDashboardSummaryCountsAndRoleBreakdown(t *testing.T) {
+	env := newAppEnv(t)
+	ctx := context.Background()
+	const now = "2026-12-31T00:00:00Z"
+	seed := []shared.Agent{
+		{ID: "ag_lead_run", Role: shared.RoleLeader, Name: "L1", Status: shared.AgentRunning},
+		{ID: "ag_lead_idle", Role: shared.RoleLeader, Name: "L2", Status: shared.AgentIdle},
+		{ID: "ag_niuma_starting", Role: shared.RoleNiuma, Name: "N1", Status: shared.AgentStarting},
+		{ID: "ag_niuma_error", Role: shared.RoleNiuma, Name: "N2", Status: shared.AgentError},
+		{ID: "ag_niuma_stalled", Role: shared.RoleNiuma, Name: "N3", Status: shared.AgentStalled},
+		{ID: "ag_niuma_stopped", Role: shared.RoleNiuma, Name: "N4", Status: shared.AgentStopped},
+		{ID: "ag_cos_idle", Role: shared.RoleCoS, Name: "Cos", Status: shared.AgentIdle},
+		// Archived agents (by status or archived_at) are excluded.
+		{ID: "ag_archived_status", Role: shared.RoleNiuma, Name: "N5", Status: shared.AgentArchived},
+		{ID: "ag_archived_at", Role: shared.RoleLeader, Name: "L3", Status: shared.AgentError, ArchivedAt: now},
+	}
+	for _, ag := range seed {
+		dashSeedAgent(t, env, ag, "{}")
+	}
+
+	got, err := env.app.DashboardSummary(ctx)
+	if err != nil {
+		t.Fatalf("DashboardSummary: %v", err)
+	}
+	// working = running + starting; idle = idle + stopped + cos idle;
+	// error = error; stalled = stalled. Archived excluded.
+	if got.Working != 2 || got.Idle != 3 || got.Error != 1 || got.Stalled != 1 || got.Total != 7 {
+		t.Fatalf("summary counts = %+v, want working=2 idle=3 error=1 stalled=1 total=7", got)
+	}
+	byRole := map[string]shared.DashboardRoleCounts{}
+	for _, rc := range got.ByRole {
+		byRole[rc.Role] = rc
+	}
+	if l := byRole[shared.RoleLeader]; l.Working != 1 || l.Idle != 1 || l.Error != 0 || l.Stalled != 0 || l.Total != 2 {
+		t.Fatalf("leader role counts = %+v", l)
+	}
+	if n := byRole[shared.RoleNiuma]; n.Working != 1 || n.Idle != 1 || n.Error != 1 || n.Stalled != 1 || n.Total != 4 {
+		t.Fatalf("niuma role counts = %+v", n)
+	}
+	if c := byRole[shared.RoleCoS]; c.Idle != 1 || c.Total != 1 {
+		t.Fatalf("cos role counts = %+v", c)
+	}
+	// Leaders come first in the role order.
+	if len(got.ByRole) == 0 || got.ByRole[0].Role != shared.RoleLeader {
+		t.Fatalf("byRole order = %+v, want leader first", got.ByRole)
+	}
+}
+
+func TestDashboardLeadersProjectFilterAndGlobalFields(t *testing.T) {
+	env := newAppEnv(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	dashPinNow(t, now)
+
+	// Projects.
+	for _, p := range []shared.Project{
+		{ID: "p1", Name: "Project One", Status: shared.ProjectActive, CreatedAt: "2026-12-01T00:00:00Z", UpdatedAt: "2026-12-01T00:00:00Z"},
+		{ID: "p2", Name: "Project Two", Status: shared.ProjectActive, CreatedAt: "2026-12-01T00:00:00Z", UpdatedAt: "2026-12-01T00:00:00Z"},
+	} {
+		if err := env.store.CreateProject(ctx, p); err != nil {
+			t.Fatalf("seed project %s: %v", p.ID, err)
+		}
+	}
+
+	// Node name + agents.
+	if err := env.store.CreateNode(ctx, shared.Node{ID: "node1", Name: "node-one", CreatedAt: "2026-12-01T00:00:00Z"}); err != nil {
+		t.Fatalf("seed node: %v", err)
+	}
+	// Leader L1: 2h since its last status update -> uptime 7200s.
+	dashSeedAgent(t, env, shared.Agent{
+		ID: "lead1", Role: shared.RoleLeader, Name: "Leader One", Status: shared.AgentIdle,
+		Runtime: shared.RuntimeCodex, Model: "model-x", NodeID: "node1",
+		UpdatedAt: "2026-12-31T10:00:00Z",
+	}, "{}")
+	dashSeedAgent(t, env, shared.Agent{
+		ID: "lead2", Role: shared.RoleLeader, Name: "Leader Two", Status: shared.AgentRunning,
+	}, "{}")
+	// Niuma under lead1 with different project attributions.
+	dashSeedAgent(t, env, shared.Agent{ID: "n1", Role: shared.RoleNiuma, Name: "N1", LeaderID: "lead1", Status: shared.AgentIdle}, `{"defaultProjectId":"p1"}`)
+	dashSeedAgent(t, env, shared.Agent{ID: "n2", Role: shared.RoleNiuma, Name: "N2", LeaderID: "lead1", Status: shared.AgentIdle}, `{"defaultProjectId":"p2"}`)
+	dashSeedAgent(t, env, shared.Agent{ID: "n3", Role: shared.RoleNiuma, Name: "N3", LeaderID: "lead1", Status: shared.AgentIdle}, `{}`)
+	dashSeedAgent(t, env, shared.Agent{ID: "n4", Role: shared.RoleNiuma, Name: "N4", LeaderID: "lead1", Status: shared.AgentArchived, ArchivedAt: "2026-12-20T00:00:00Z"}, `{"defaultProjectId":"p1"}`)
+	dashSeedAgent(t, env, shared.Agent{ID: "cos1", Role: shared.RoleCoS, Name: "Cos", Status: shared.AgentIdle}, "{}")
+
+	// Issues (owner=lead1 unless noted), with mixed status/project.
+	seedIssue := func(id, project, owner, status, closed string) {
+		t.Helper()
+		if err := env.store.CreateIssue(ctx, shared.Issue{
+			ID: id, ProjectID: project, Title: "Issue " + id, OwnerAgentID: owner,
+			Status: status, ClosedAt: closed, CreatedAt: "2026-12-30T00:00:00Z", UpdatedAt: "2026-12-30T00:00:00Z",
+		}); err != nil {
+			t.Fatalf("seed issue %s: %v", id, err)
+		}
+	}
+	seedIssue("i1", "p1", "lead1", shared.IssueInProgress, "")
+	seedIssue("i2", "p2", "lead1", shared.IssueOpen, "")
+	seedIssue("i3", "p1", "lead1", shared.IssueAccepted, "2026-12-30T00:00:00Z")
+	seedIssue("i4", "p1", "lead1", shared.IssueCancelled, "2026-12-30T00:00:00Z")
+	seedIssue("i5", "p2", "lead2", shared.IssueInProgress, "")
+
+	// Leader L1's own cumulative token usage.
+	if err := env.store.AddAgentTokenUsage(ctx, "lead1", shared.TokenUsage{Input: 10, Output: 3, Reasoning: 2, CacheRead: 5}, "2026-12-31T11:00:00Z"); err != nil {
+		t.Fatalf("seed token usage: %v", err)
+	}
+
+	// All projects.
+	all, err := env.app.DashboardLeaders(ctx, "")
+	if err != nil {
+		t.Fatalf("DashboardLeaders all: %v", err)
+	}
+	if len(all.Leaders) != 2 {
+		t.Fatalf("leaders = %+v, want exactly 2 (leaders only, cos/niuma excluded)", all.Leaders)
+	}
+	byID := map[string]shared.DashboardLeader{}
+	for _, l := range all.Leaders {
+		byID[l.ID] = l
+	}
+	l1 := byID["lead1"]
+	if l1.CurrentIssueCount != 2 {
+		t.Fatalf("lead1 all currentIssueCount = %d, want 2 (i1,i2)", l1.CurrentIssueCount)
+	}
+	if l1.NiumaCount != 3 {
+		t.Fatalf("lead1 all niumaCount = %d, want 3 (n1,n2,n3; archived n4 excluded)", l1.NiumaCount)
+	}
+	if l1.Runtime != shared.RuntimeCodex || l1.Model != "model-x" || l1.NodeName != "node-one" || l1.Status != shared.AgentIdle {
+		t.Fatalf("lead1 global fields = %+v", l1)
+	}
+	if l1.Token.Total != 15 || l1.Token.Input != 10 || l1.Token.Output != 3 || l1.Token.Reasoning != 2 {
+		t.Fatalf("lead1 token = %+v, want total 15 (10+3+2, cache excluded)", l1.Token)
+	}
+	if l1.UptimeSeconds != 7200 {
+		t.Fatalf("lead1 uptime = %d, want 7200", l1.UptimeSeconds)
+	}
+	if byID["lead2"].CurrentIssueCount != 1 {
+		t.Fatalf("lead2 all currentIssueCount = %d, want 1 (i5)", byID["lead2"].CurrentIssueCount)
+	}
+
+	// Project p1: only project-scoped counts narrow; global columns stay.
+	p1, err := env.app.DashboardLeaders(ctx, "p1")
+	if err != nil {
+		t.Fatalf("DashboardLeaders p1: %v", err)
+	}
+	byID = map[string]shared.DashboardLeader{}
+	for _, l := range p1.Leaders {
+		byID[l.ID] = l
+	}
+	l1 = byID["lead1"]
+	if l1.CurrentIssueCount != 1 || l1.NiumaCount != 1 {
+		t.Fatalf("lead1 p1 counts = issue %d niuma %d, want 1/1", l1.CurrentIssueCount, l1.NiumaCount)
+	}
+	if l1.Token.Total != 15 || l1.UptimeSeconds != 7200 || l1.Runtime != shared.RuntimeCodex {
+		t.Fatalf("lead1 p1 global fields changed: %+v", l1)
+	}
+	if byID["lead2"].CurrentIssueCount != 0 {
+		t.Fatalf("lead2 p1 currentIssueCount = %d, want 0", byID["lead2"].CurrentIssueCount)
+	}
+
+	// Project p2: lead1 sees its p2 issue + p2 niuma.
+	p2, err := env.app.DashboardLeaders(ctx, "p2")
+	if err != nil {
+		t.Fatalf("DashboardLeaders p2: %v", err)
+	}
+	byID = map[string]shared.DashboardLeader{}
+	for _, l := range p2.Leaders {
+		byID[l.ID] = l
+	}
+	if byID["lead1"].CurrentIssueCount != 1 || byID["lead1"].NiumaCount != 1 {
+		t.Fatalf("lead1 p2 counts = %+v, want 1/1", byID["lead1"])
+	}
+	if byID["lead2"].CurrentIssueCount != 1 {
+		t.Fatalf("lead2 p2 currentIssueCount = %d, want 1", byID["lead2"].CurrentIssueCount)
+	}
+
+	// Unknown project: leaders still listed with zero project-scoped counts.
+	unknown, err := env.app.DashboardLeaders(ctx, "p-unknown")
+	if err != nil {
+		t.Fatalf("DashboardLeaders unknown: %v", err)
+	}
+	if len(unknown.Leaders) != 2 {
+		t.Fatalf("unknown project leaders = %d, want 2", len(unknown.Leaders))
+	}
+	for _, l := range unknown.Leaders {
+		if l.CurrentIssueCount != 0 || l.NiumaCount != 0 {
+			t.Fatalf("unknown project counts for %s = %d/%d, want 0/0", l.ID, l.CurrentIssueCount, l.NiumaCount)
+		}
+	}
+}
+
+func dashSeriesValue(points []shared.DashboardSeriesPoint, at string) int64 {
+	for _, p := range points {
+		if p.At == at {
+			return p.Value
+		}
+	}
+	return -1
+}
+
+func TestDashboardSeriesBucketingAndProjectFilter(t *testing.T) {
+	env := newAppEnv(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	dashPinNow(t, now)
+
+	for _, p := range []shared.Project{
+		{ID: "p1", Name: "P1", Status: shared.ProjectActive, CreatedAt: "2026-12-01T00:00:00Z", UpdatedAt: "2026-12-01T00:00:00Z"},
+		{ID: "p2", Name: "P2", Status: shared.ProjectActive, CreatedAt: "2026-12-01T00:00:00Z", UpdatedAt: "2026-12-01T00:00:00Z"},
+	} {
+		if err := env.store.CreateProject(ctx, p); err != nil {
+			t.Fatalf("seed project %s: %v", p.ID, err)
+		}
+	}
+	// Agents with project attribution for the token series.
+	dashSeedAgent(t, env, shared.Agent{ID: "ag_p1", Role: shared.RoleNiuma, Name: "P1 agent", Status: shared.AgentIdle}, `{"defaultProjectId":"p1"}`)
+	dashSeedAgent(t, env, shared.Agent{ID: "ag_p2", Role: shared.RoleNiuma, Name: "P2 agent", Status: shared.AgentIdle}, `{"defaultProjectId":"p2"}`)
+
+	seedIssue := func(id, project, status, closed string) {
+		t.Helper()
+		if err := env.store.CreateIssue(ctx, shared.Issue{
+			ID: id, ProjectID: project, Title: "Issue " + id, OwnerAgentID: "lead1",
+			Status: status, ClosedAt: closed,
+			CreatedAt: "2026-12-01T00:00:00Z", UpdatedAt: "2026-12-01T00:00:00Z",
+		}); err != nil {
+			t.Fatalf("seed issue %s: %v", id, err)
+		}
+	}
+	// p1 accepted: three in the 09:00 bucket (one at 11:59:59), one in the 12:00 bucket.
+	seedIssue("a1", "p1", shared.IssueAccepted, "2026-12-31T09:05:00Z")
+	seedIssue("a2", "p1", shared.IssueAccepted, "2026-12-31T09:59:59Z")
+	seedIssue("a3", "p1", shared.IssueAccepted, "2026-12-31T11:59:59Z")
+	seedIssue("a4", "p1", shared.IssueAccepted, "2026-12-31T12:00:00Z")
+	// p2 accepted in the 06:00 bucket.
+	seedIssue("a5", "p2", shared.IssueAccepted, "2026-12-31T06:00:00Z")
+	// Excluded: cancelled with a closed_at, and open with none.
+	seedIssue("a6", "p1", shared.IssueCancelled, "2026-12-31T09:00:00Z")
+	seedIssue("a7", "p1", shared.IssueOpen, "")
+
+	seedTask := func(id, issue, status, updated string) {
+		t.Helper()
+		if err := env.store.CreateTask(ctx, shared.Task{
+			ID: id, IssueID: issue, Title: "Task " + id, Status: status,
+			OwnerAgentID: "n1", DependsOn: "[]",
+			CreatedAt: "2026-12-01T00:00:00Z", UpdatedAt: updated,
+		}); err != nil {
+			t.Fatalf("seed task %s: %v", id, err)
+		}
+	}
+	seedTask("t1", "a1", shared.TaskDone, "2026-12-31T06:30:00Z")       // p1, 06:00
+	seedTask("t2", "a1", shared.TaskDone, "2026-12-31T09:00:00Z")       // p1, 09:00
+	seedTask("t3", "a5", shared.TaskDone, "2026-12-31T06:00:00Z")       // p2, 06:00
+	seedTask("t4", "a1", shared.TaskInProgress, "2026-12-31T09:00:00Z") // excluded
+
+	// Token events: p1 @09:00 = 17, p2 @06:00 = 2, unattributed @06:00 = 5.
+	for _, ev := range []shared.AgentTokenUsageEvent{
+		{AgentID: "ag_p1", At: "2026-12-31T09:00:00Z", Input: 10, Output: 5, Reasoning: 2},
+		{AgentID: "ag_p2", At: "2026-12-31T06:00:00Z", Input: 1, Output: 1},
+		{AgentID: "ag_ghost", At: "2026-12-31T06:00:00Z", Input: 5},
+	} {
+		if err := env.store.AddAgentTokenUsageEvent(ctx, ev); err != nil {
+			t.Fatalf("seed token event: %v", err)
+		}
+	}
+
+	all, err := env.app.DashboardSeries(ctx, "24h", "")
+	if err != nil {
+		t.Fatalf("DashboardSeries 24h all: %v", err)
+	}
+	if all.Range != "24h" || all.Granularity != "3h" {
+		t.Fatalf("series meta = %q/%q", all.Range, all.Granularity)
+	}
+	// 24h from 12:00 prev-day to 12:00 today inclusive = 9 buckets.
+	if len(all.IssueThroughput) != 9 || len(all.TaskThroughput) != 9 || len(all.Token) != 9 {
+		t.Fatalf("bucket lengths = %d/%d/%d, want 9 each", len(all.IssueThroughput), len(all.TaskThroughput), len(all.Token))
+	}
+	if all.From != "2026-12-30T12:00:00Z" || all.To != "2026-12-31T12:00:00Z" {
+		t.Fatalf("window = %s..%s", all.From, all.To)
+	}
+	// Issue throughput: p2@06:00 = 1, p1@09:00 = 3, p1@12:00 = 1.
+	if v := dashSeriesValue(all.IssueThroughput, "2026-12-31T06:00:00Z"); v != 1 {
+		t.Fatalf("issue 06:00 = %d, want 1", v)
+	}
+	if v := dashSeriesValue(all.IssueThroughput, "2026-12-31T09:00:00Z"); v != 3 {
+		t.Fatalf("issue 09:00 = %d, want 3", v)
+	}
+	if v := dashSeriesValue(all.IssueThroughput, "2026-12-31T12:00:00Z"); v != 1 {
+		t.Fatalf("issue 12:00 = %d, want 1", v)
+	}
+	// Task throughput: 06:00 = 2 (t1 + t3), 09:00 = 1 (t2).
+	if v := dashSeriesValue(all.TaskThroughput, "2026-12-31T06:00:00Z"); v != 2 {
+		t.Fatalf("task 06:00 = %d, want 2", v)
+	}
+	if v := dashSeriesValue(all.TaskThroughput, "2026-12-31T09:00:00Z"); v != 1 {
+		t.Fatalf("task 09:00 = %d, want 1", v)
+	}
+	// Token: 06:00 = 7 (p2 2 + ghost 5), 09:00 = 17 (p1).
+	if v := dashSeriesValue(all.Token, "2026-12-31T06:00:00Z"); v != 7 {
+		t.Fatalf("token 06:00 = %d, want 7", v)
+	}
+	if v := dashSeriesValue(all.Token, "2026-12-31T09:00:00Z"); v != 17 {
+		t.Fatalf("token 09:00 = %d, want 17", v)
+	}
+	if all.BackfillNote == "" {
+		t.Fatalf("expected a token backfill note")
+	}
+
+	// Project p1 narrows all three series.
+	p1, err := env.app.DashboardSeries(ctx, "24h", "p1")
+	if err != nil {
+		t.Fatalf("DashboardSeries p1: %v", err)
+	}
+	if v := dashSeriesValue(p1.IssueThroughput, "2026-12-31T06:00:00Z"); v != 0 {
+		t.Fatalf("p1 issue 06:00 = %d, want 0", v)
+	}
+	if v := dashSeriesValue(p1.IssueThroughput, "2026-12-31T09:00:00Z"); v != 3 {
+		t.Fatalf("p1 issue 09:00 = %d, want 3", v)
+	}
+	if v := dashSeriesValue(p1.TaskThroughput, "2026-12-31T06:00:00Z"); v != 1 {
+		t.Fatalf("p1 task 06:00 = %d, want 1", v)
+	}
+	if v := dashSeriesValue(p1.TaskThroughput, "2026-12-31T09:00:00Z"); v != 1 {
+		t.Fatalf("p1 task 09:00 = %d, want 1", v)
+	}
+	if v := dashSeriesValue(p1.Token, "2026-12-31T06:00:00Z"); v != 0 {
+		t.Fatalf("p1 token 06:00 = %d, want 0", v)
+	}
+	if v := dashSeriesValue(p1.Token, "2026-12-31T09:00:00Z"); v != 17 {
+		t.Fatalf("p1 token 09:00 = %d, want 17", v)
+	}
+
+	// range=all starts at the earliest data bucket (06:00).
+	allRange, err := env.app.DashboardSeries(ctx, "all", "")
+	if err != nil {
+		t.Fatalf("DashboardSeries all: %v", err)
+	}
+	if allRange.From != "2026-12-31T06:00:00Z" || allRange.To != "2026-12-31T12:00:00Z" {
+		t.Fatalf("all window = %s..%s, want 06:00..12:00", allRange.From, allRange.To)
+	}
+	if len(allRange.IssueThroughput) != 3 {
+		t.Fatalf("all buckets = %d, want 3", len(allRange.IssueThroughput))
+	}
+
+	// Invalid range is rejected.
+	if _, rerr := env.app.DashboardSeries(ctx, "5m", ""); rerr == nil {
+		t.Fatalf("invalid range error = nil, want BAD_ARG")
+	} else if se, ok := shared.AsError(rerr); !ok || se.Code != shared.CodeBadArg {
+		t.Fatalf("invalid range error = %v, want BAD_ARG", rerr)
+	}
+}
+
+func TestDashboardPendingReuses92AndFiltersByProject(t *testing.T) {
+	f := newWorkDecisionEnv(t)
+	p2 := f.seedProject("Project Two")
+	issueA := f.seedIssue(f.p1, f.leader, "Issue A", nil)
+	taskA := f.seedTask(issueA.ID, f.niuma, "Task A", nil)
+	issueD := f.seedIssue(p2.ID, f.leader, "Issue D", nil)
+
+	rollupA := workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindFinalRollup, map[string]any{
+		"body": "请批 A", "issueIds": []string{issueA.ID}, "url": "https://example.com/a",
+	})
+	rollupAID := messageID(t, rollupA)
+	rollupD := workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindFinalRollup, map[string]any{
+		"body": "请批 D", "issueIds": []string{issueD.ID},
+	})
+	rollupDID := messageID(t, rollupD)
+	proposal := workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindProposal, map[string]any{
+		"title": "Proposal P1", "background": "bg", "desiredResult": "dr", "projectId": f.p1,
+	})
+	proposalID := messageID(t, proposal)
+	handback := workSendRequest(t, f.e, f.niuma, f.office, shared.RequestKindHandback, map[string]any{
+		"taskId": taskA.ID, "body": "做完了",
+	})
+	handbackID := messageID(t, handback)
+
+	// All projects: every pending request (2 final rollups + 1 proposal + 1 handback).
+	all, err := f.e.app.DashboardPending(f.ctx, "")
+	if err != nil {
+		t.Fatalf("DashboardPending all: %v", err)
+	}
+	if len(all.Requests) != 4 {
+		t.Fatalf("all pending = %d, want 4: %+v", len(all.Requests), all.Requests)
+	}
+	byKind := map[string]shared.DashboardPendingRequest{}
+	byID := map[string]shared.DashboardPendingRequest{}
+	for _, r := range all.Requests {
+		byKind[r.Kind] = r
+		byID[r.ID] = r
+	}
+	if r := byID[rollupAID]; r.Kind != shared.RequestKindFinalRollup || r.ProjectID != f.p1 ||
+		len(r.TargetIssueIDs) != 1 || r.TargetIssueIDs[0] != issueA.ID || r.IssueNumber == 0 {
+		t.Fatalf("rollup A row = %+v", r)
+	}
+	if r := byID[proposalID]; r.Kind != shared.RequestKindProposal || r.Title != "Proposal P1" || r.ProjectID != f.p1 {
+		t.Fatalf("proposal row = %+v", r)
+	}
+	if r := byID[handbackID]; r.Kind != shared.RequestKindHandback || r.TargetTaskID != taskA.ID ||
+		r.IssueID != issueA.ID || r.Title != "Task A" || r.ProjectID != f.p1 {
+		t.Fatalf("handback row = %+v", r)
+	}
+	// Every row carries a clickable room link and an age.
+	for _, r := range all.Requests {
+		if r.Link == "" || r.Age == "" || r.CreatedAt == "" {
+			t.Fatalf("pending row missing link/age/createdAt: %+v", r)
+		}
+		if r.Link != dashboardRequestLink(r.RoomID, r.ID) {
+			t.Fatalf("pending link = %q, want %q", r.Link, dashboardRequestLink(r.RoomID, r.ID))
+		}
+	}
+
+	// Project p1: rollup A + proposal + handback (rollup D is p2).
+	p1, err := f.e.app.DashboardPending(f.ctx, f.p1)
+	if err != nil {
+		t.Fatalf("DashboardPending p1: %v", err)
+	}
+	if len(p1.Requests) != 3 {
+		t.Fatalf("p1 pending = %d, want 3: %+v", len(p1.Requests), p1.Requests)
+	}
+	for _, r := range p1.Requests {
+		if r.ID == rollupDID {
+			t.Fatalf("p1 pending leaked p2 rollup: %+v", r)
+		}
+	}
+	p2Rows, err := f.e.app.DashboardPending(f.ctx, p2.ID)
+	if err != nil {
+		t.Fatalf("DashboardPending p2: %v", err)
+	}
+	if len(p2Rows.Requests) != 1 || p2Rows.Requests[0].ID != rollupDID {
+		t.Fatalf("p2 pending = %+v, want only rollup D", p2Rows.Requests)
+	}
+}
+
+func TestMetricsQueryPermissionAndDimensions(t *testing.T) {
+	f := newWorkDecisionEnv(t)
+
+	// Niuma and Leader are forbidden.
+	for _, actor := range []string{f.niuma, f.leader} {
+		if _, terr := workCallToolFull(t, f.e, actor, "metrics_query", map[string]any{"metric": "token"}); terr == nil || terr.Code != shared.CodeForbidden {
+			t.Fatalf("metrics_query as %s error = %v, want FORBIDDEN", actor, terr)
+		}
+	}
+
+	// CoS can call it; dimension=project groups by project.
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	dashPinNow(t, now)
+	issueA := f.seedIssue(f.p1, f.leader, "Metric Issue A", func(i *shared.Issue) {
+		i.Status = shared.IssueAccepted
+		i.ClosedAt = "2026-12-31T09:10:00Z"
+	})
+	_ = issueA
+	out, terr := workCallToolFull(t, f.e, f.cosID, "metrics_query", map[string]any{
+		"metric": "issue_throughput", "range": "24h", "dimension": "project",
+	})
+	if terr != nil {
+		t.Fatalf("metrics_query as CoS: %v", terr)
+	}
+	if out["metric"] != "issue_throughput" || out["dimension"] != "project" || out["range"] != "24h" {
+		t.Fatalf("metrics_query meta = %v", out)
+	}
+	series, ok := out["series"].([]any)
+	if !ok || len(series) == 0 {
+		t.Fatalf("metrics_query series = %#v", out["series"])
+	}
+
+	// dimension=owner groups by owner agent id.
+	ownerOut, terr := workCallToolFull(t, f.e, f.cosID, "metrics_query", map[string]any{
+		"metric": "issue_throughput", "range": "24h", "dimension": "owner",
+	})
+	if terr != nil {
+		t.Fatalf("metrics_query owner dimension: %v", terr)
+	}
+	ownerSeries, _ := ownerOut["series"].([]any)
+	if len(ownerSeries) != 1 {
+		t.Fatalf("owner series = %#v, want one group for %s", ownerOut["series"], f.leader)
+	}
+	group := ownerSeries[0].(map[string]any)
+	if group["key"] != f.leader {
+		t.Fatalf("owner series key = %v, want %s", group["key"], f.leader)
+	}
+
+	// Unknown metric / granularity rejected with BAD_ARG.
+	if _, terr := workCallToolFull(t, f.e, f.cosID, "metrics_query", map[string]any{"metric": "bogus"}); terr == nil || terr.Code != shared.CodeBadArg {
+		t.Fatalf("bogus metric error = %v, want BAD_ARG", terr)
+	}
+	if _, terr := workCallToolFull(t, f.e, f.cosID, "metrics_query", map[string]any{"metric": "token", "granularity": "1h"}); terr == nil || terr.Code != shared.CodeBadArg {
+		t.Fatalf("bogus granularity error = %v, want BAD_ARG", terr)
+	}
+}

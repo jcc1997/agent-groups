@@ -43,7 +43,8 @@ import (
 // skill_reset restores an overridden builtin platform skill (+1) = 73;
 // issue 60 adds image_upload (+1) = 74;
 // #92 P2 adds request_withdraw (submitter withdraws a pending handback, +1) = 75.
-const wantToolCount = 75
+// #99 adds metrics_query (CoS-only dashboard metrics tool, +1) = 76.
+const wantToolCount = 76
 
 // fakeRuntime implements runtime.Port for HTTP/MCP tests.
 type fakeRuntime struct {

@@ -162,6 +162,28 @@ CREATE INDEX idx_knowledge_doc_images_image ON knowledge_doc_images(image_id);
 ALTER TABLE tasks ADD COLUMN dispatch_message_id TEXT;
 ALTER TABLE tasks ADD COLUMN dispatch_room_id TEXT;`,
 	},
+	{
+		version: 104,
+		name:    "agent token usage events",
+		sql: `
+-- Append-only per-write token usage events behind the dashboard token time
+-- series (issue 99). Historical usage before v104 has no events: the series
+-- starts from the first recorded event (existing cumulative totals stay in
+-- agent_token_usage and are not backfilled).
+CREATE TABLE agent_token_usage_events (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  agent_id    TEXT NOT NULL,
+  at          TEXT NOT NULL,
+  input       INTEGER NOT NULL DEFAULT 0,
+  output      INTEGER NOT NULL DEFAULT 0,
+  reasoning   INTEGER NOT NULL DEFAULT 0,
+  cache_read  INTEGER NOT NULL DEFAULT 0,
+  cache_write INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX idx_agent_token_usage_events_at ON agent_token_usage_events(at);
+CREATE INDEX idx_agent_token_usage_events_agent_at ON agent_token_usage_events(agent_id, at);
+`,
+	},
 }
 
 func latestVersion(migs []migration) int {

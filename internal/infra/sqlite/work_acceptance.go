@@ -173,6 +173,25 @@ func (c *conn) ListIssues(ctx context.Context, projectID string) ([]shared.Issue
 	return out, rows.Err()
 }
 
+// ListAllIssues returns every issue regardless of project, ordered by project
+// then number (dashboard throughput series).
+func (c *conn) ListAllIssues(ctx context.Context) ([]shared.Issue, error) {
+	rows, err := c.query(ctx, `SELECT `+issueColumns+` FROM issues ORDER BY project_id, number, created_at`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := []shared.Issue{}
+	for rows.Next() {
+		r, err := scanIssue(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
 func (c *conn) UpdateIssue(ctx context.Context, r shared.Issue) error {
 	_, err := c.exec(ctx,
 		`UPDATE issues SET title = ?, goal = ?, owner_agent_id = ?, status = ?, acceptance_round = ?, priority = ?, track = ?, waiting_on_issue_id = ?, frame = ?, updated_at = ?, closed_at = ?, archived_at = ? WHERE id = ?`,
@@ -361,6 +380,25 @@ func (c *conn) GetTask(ctx context.Context, id string) (shared.Task, bool, error
 
 func (c *conn) ListTasks(ctx context.Context, issueID string) ([]shared.Task, error) {
 	rows, err := c.query(ctx, `SELECT `+taskColumns+` FROM tasks WHERE issue_id = ? ORDER BY number, created_at`, issueID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := []shared.Task{}
+	for rows.Next() {
+		t, err := scanTask(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// ListAllTasks returns every task regardless of issue, ordered by project then
+// number (dashboard throughput series).
+func (c *conn) ListAllTasks(ctx context.Context) ([]shared.Task, error) {
+	rows, err := c.query(ctx, `SELECT `+taskColumns+` FROM tasks ORDER BY project_id, number, created_at`)
 	if err != nil {
 		return nil, err
 	}

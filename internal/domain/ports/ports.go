@@ -53,6 +53,11 @@ type Queries interface {
 	AddAgentTokenUsage(ctx context.Context, agentID string, usage shared.TokenUsage, updatedAt string) error
 	GetAgentTokenUsage(ctx context.Context, agentID string) (shared.AgentTokenUsage, bool, error)
 	ListAgentTokenUsage(ctx context.Context) ([]shared.AgentTokenUsage, error)
+	// Append-only token usage events behind the dashboard time series (issue 99).
+	AddAgentTokenUsageEvent(ctx context.Context, event shared.AgentTokenUsageEvent) error
+	// ListAgentTokenUsageEvents returns events at or after `since` ("" = all),
+	// ordered by at then id.
+	ListAgentTokenUsageEvents(ctx context.Context, since string) ([]shared.AgentTokenUsageEvent, error)
 
 	// Execution nodes (D8/M6).
 	CreateNodeJoinToken(ctx context.Context, tokenHash, expiresAt, createdAt string) error
@@ -190,6 +195,8 @@ type Queries interface {
 	CreateIssue(ctx context.Context, r shared.Issue) error
 	GetIssue(ctx context.Context, id string) (shared.Issue, bool, error)
 	ListIssues(ctx context.Context, projectID string) ([]shared.Issue, error)
+	// ListAllIssues returns every issue regardless of project (dashboard series).
+	ListAllIssues(ctx context.Context) ([]shared.Issue, error)
 	UpdateIssue(ctx context.Context, r shared.Issue) error
 	// UpdateIssueCAS conditionally updates only the columns that differ
 	// between expected and next, but only when the stored row still matches
@@ -205,6 +212,8 @@ type Queries interface {
 	CreateTask(ctx context.Context, t shared.Task) error
 	GetTask(ctx context.Context, id string) (shared.Task, bool, error)
 	ListTasks(ctx context.Context, issueID string) ([]shared.Task, error)
+	// ListAllTasks returns every task regardless of issue (dashboard series).
+	ListAllTasks(ctx context.Context) ([]shared.Task, error)
 	ListTasksByOwner(ctx context.Context, agentID string) ([]shared.Task, error)
 	UpdateTask(ctx context.Context, t shared.Task) error
 	InsertTaskNote(ctx context.Context, note shared.TaskNote) error

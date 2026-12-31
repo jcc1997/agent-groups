@@ -473,7 +473,7 @@ var fallbackPlatformTools = []string{
 	"kb_context", "kb_delete", "kb_index", "kb_read", "kb_search", "kb_write",
 	"knowledge_append", "knowledge_delete", "knowledge_list",
 	"knowledge_read", "knowledge_search", "knowledge_write",
-	"no_reply", "node_list", "notice_list", "page_router",
+	"metrics_query", "no_reply", "node_list", "notice_list", "page_router",
 	"platform_skills_resync", "playbook_read", "playbook_update",
 	"project_create", "project_list", "project_read", "project_update",
 	"request_withdraw",
