@@ -238,6 +238,7 @@ func TestCoreToolSchemaHandlerConformance(t *testing.T) {
 		{tool: "task_read", actor: "leader", base: map[string]any{"taskId": "probe"}},
 		{tool: "task_update", actor: "cos", base: map[string]any{"taskId": "probe"}},
 		{tool: "task_list", actor: "leader", base: map[string]any{"issueId": "probe"}},
+		{tool: "task_search", actor: "leader", base: map[string]any{}},
 		{tool: "task_assign", actor: "cos", base: map[string]any{"taskId": "probe"}},
 		{tool: "task_status", actor: "cos", base: map[string]any{"taskId": "probe", "status": "done"}},
 		{tool: "task_note", actor: "cos", base: map[string]any{"taskId": "probe", "text": "x"}},

@@ -136,7 +136,7 @@ const BaseVersion = 100
 // migrations is append-only for versions after BaseVersion: never edit or
 // remove a released entry. v101 is the knowledge-doc-images migration (#60);
 // v102 is the platform-skill override marker (#58); v103 is the task dispatch
-// anchors migration (#85).
+// anchors migration (#85); v104 is the issue related docs migration (#73).
 var migrations = []migration{
 	{
 		version: 101,
@@ -161,6 +161,20 @@ CREATE INDEX idx_knowledge_doc_images_image ON knowledge_doc_images(image_id);
 		sql: `ALTER TABLE tasks ADD COLUMN thread_root_id TEXT;
 ALTER TABLE tasks ADD COLUMN dispatch_message_id TEXT;
 ALTER TABLE tasks ADD COLUMN dispatch_room_id TEXT;`,
+	},
+	{
+		version: 104,
+		name:    "issue related docs",
+		sql: `CREATE TABLE issue_related_docs (
+  issue_id   TEXT NOT NULL REFERENCES issues(id),
+  path       TEXT NOT NULL,
+  title      TEXT NOT NULL DEFAULT '',
+  added_by   TEXT NOT NULL DEFAULT '',
+  added_at   TEXT NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (issue_id, path)
+);
+CREATE INDEX idx_issue_related_docs_issue ON issue_related_docs(issue_id, sort_order, added_at);`,
 	},
 }
 

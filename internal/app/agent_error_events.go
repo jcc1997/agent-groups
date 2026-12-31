@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"time"
 
 	"agent-groups/internal/domain/agents"
 	"agent-groups/internal/domain/shared"
@@ -267,6 +268,94 @@ func (a *App) agentErrorNoticeHintForCoS(ctx context.Context, agent shared.Agent
 	}
 	causeNote := a.leaderSharedCauseNote(ctx, leader, agent, ev)
 	return agentErrorNoticeHintLeaderStatus(leader.Name, leader.Status, causeNote != "", causeNote)
+}
+
+// agentAffectedNow is the clock used to compute errorForSec on the CoS
+// affected-agent list. Package-level seam so tests can pin "now" without
+// touching storage.
+var agentAffectedNow = func() time.Time { return time.Now().UTC() }
+
+// errorForSeconds reports now-at in whole seconds. A missing or unparseable
+// timestamp yields ok=false; a future timestamp clamps to 0.
+func errorForSeconds(at string, now time.Time) (int64, bool) {
+	at = strings.TrimSpace(at)
+	if at == "" {
+		return 0, false
+	}
+	t, err := time.Parse(time.RFC3339, at)
+	if err != nil {
+		return 0, false
+	}
+	sec := int64(now.Sub(t).Seconds())
+	if sec < 0 {
+		sec = 0
+	}
+	return sec, true
+}
+
+// errorEventForAgent returns the agent's current unresolved error episode,
+// falling back to the persisted last-error fields when no episode row exists.
+func (a *App) errorEventForAgent(ctx context.Context, agent shared.Agent) shared.AgentErrorEvent {
+	if latest, ok, err := a.store.GetLatestAgentErrorEvent(ctx, agent.ID); err == nil && ok && latest.RecoveredAt == "" {
+		return latest
+	}
+	return shared.AgentErrorEvent{
+		AgentID: agent.ID,
+		Role:    agent.Role,
+		Runtime: agent.Runtime,
+		Model:   agent.Model,
+		NodeID:  agent.NodeID,
+		Kind:    agent.LastErrorKind,
+		Code:    agent.LastErrorCode,
+		Message: agent.LastError,
+		At:      agent.LastErrorAt,
+	}
+}
+
+// addAgentErrorRecoveryContext augments the CoS agent_list projection with the
+// read-only recovery context for a currently errored agent (Leader + Niuma):
+// effective provider, how long it has been in error, its Leader's name/status,
+// who the next actor is (waitingOn), and — when a Niuma and its Leader are both
+// in error — whether they likely share a cause. Non-error agents are left
+// untouched. It never triggers continue/restart/reassign/replay.
+func (a *App) addAgentErrorRecoveryContext(ctx context.Context, agent shared.Agent, out map[string]any) {
+	if agent.Status != shared.AgentError {
+		return
+	}
+	var leader *shared.Agent
+	if agent.LeaderID != "" {
+		if l, found, err := a.store.GetAgent(ctx, agent.LeaderID); err == nil && found {
+			leader = &l
+			out["leaderName"] = l.Name
+			out["leaderStatus"] = l.Status
+		}
+	}
+	if p := a.effectiveProvider(ctx, agent, leader); p != "" {
+		out["effectiveProvider"] = p
+	}
+	if sec, ok := errorForSeconds(agent.LastErrorAt, agentAffectedNow()); ok {
+		out["errorForSec"] = sec
+	}
+	switch agent.Role {
+	case shared.RoleNiuma:
+		leaderError := leader != nil && leader.Status == shared.AgentError
+		if agent.LeaderID == "" || leaderError {
+			out["waitingOn"] = "cos"
+		} else {
+			out["waitingOn"] = "leader:" + agent.LeaderID
+		}
+		if leaderError {
+			cause := a.leaderSharedCauseNote(ctx, *leader, agent, a.errorEventForAgent(ctx, agent))
+			out["sameCause"] = cause != ""
+			if cause != "" {
+				out["sameCauseNote"] = "同因：" + cause
+			}
+		} else {
+			out["sameCause"] = false
+		}
+	case shared.RoleLeader:
+		out["waitingOn"] = "cos"
+	}
 }
 
 // sendAgentErrorNotices sends one durable agent.error Notice per recipient:

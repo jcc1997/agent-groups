@@ -7,12 +7,19 @@ import type {
   IssueOwnerOverrideResult,
   IssuePatch,
   IssuePendingRequest,
+  IssueRelatedDoc,
   Project,
   ProjectPatch,
   ProjectPlaybook,
   Task,
 } from './types'
-export type { IssueChange, IssueOwnerOverrideInput, IssueOwnerOverrideResult, IssuePatch } from './types'
+export type {
+  IssueChange,
+  IssueOwnerOverrideInput,
+  IssueOwnerOverrideResult,
+  IssuePatch,
+  IssueRelatedDoc,
+} from './types'
 
 export function normalizeProject(payload: unknown): Project {
   const record = asRecord(payload)
@@ -248,6 +255,34 @@ export async function listIssues(projectId: string): Promise<Issue[]> {
     .filter((item) => Boolean(item.id))
 }
 
+/**
+ * #73: normalize one issue related-document entry. `available` defaults to
+ * true unless the Hub flags it missing/unavailable so older payloads keep
+ * rendering as clickable links.
+ */
+export function normalizeIssueRelatedDoc(payload: unknown): IssueRelatedDoc {
+  const record = asRecord(payload)
+  const missing = pickBool(record, 'missing') ?? false
+  const availableRaw = pickBool(record, 'available')
+  const path = pickString(record, 'path') ?? ''
+  return {
+    issueId: pickString(record, 'issueId', 'issue_id'),
+    path,
+    title: pickString(record, 'title') ?? '',
+    addedBy: pickString(record, 'addedBy', 'added_by'),
+    addedAt: pickString(record, 'addedAt', 'added_at'),
+    sortOrder: pickNumber(record, 'sortOrder', 'sort_order') ?? 0,
+    available: availableRaw ?? !missing,
+    missing,
+  }
+}
+
+export function normalizeIssueRelatedDocs(payload: unknown): IssueRelatedDoc[] {
+  return listOf(payload, 'docs', 'relatedDocs', 'items', 'list')
+    .map(normalizeIssueRelatedDoc)
+    .filter((doc) => Boolean(doc.path))
+}
+
 export interface IssueDetail {
   issue: Issue
   tasks: Task[]
@@ -255,6 +290,8 @@ export interface IssueDetail {
   project?: Project
   playbook?: string
   tracks?: string[]
+  /** #73: linked project-knowledge documents (always an array). */
+  relatedDocs: IssueRelatedDoc[]
 }
 
 export async function getIssue(id: string): Promise<IssueDetail> {
@@ -274,6 +311,66 @@ export async function getIssue(id: string): Promise<IssueDetail> {
     ...(projectRaw && typeof projectRaw === 'object' ? { project: normalizeProject(projectRaw) } : {}),
     ...(typeof playbookRaw === 'string' ? { playbook: playbookRaw } : {}),
     ...(Array.isArray(tracksRaw) ? { tracks } : {}),
+    relatedDocs: normalizeIssueRelatedDocs(pick(record, 'relatedDocs', 'related_docs')),
+  }
+}
+
+/** GET /api/v1/issues/{id}/docs → {issueId, docs: IssueRelatedDoc[]}. */
+export async function listIssueRelatedDocs(issueId: string): Promise<IssueRelatedDoc[]> {
+  if (!issueId) throw new Error('issueId is required')
+  const data = await api.get<unknown>(`/issues/${encodeURIComponent(issueId)}/docs`)
+  return normalizeIssueRelatedDocs(asRecord(data))
+}
+
+export interface AddIssueRelatedDocResult {
+  doc: IssueRelatedDoc
+  /** False when the same (issue, path) pair was already linked (idempotent). */
+  added: boolean
+}
+
+/**
+ * POST /api/v1/issues/{id}/docs body `{path, title?, sortOrder?}` →
+ * `{issueId, doc, added}`. `path` must be an existing project-knowledge file.
+ */
+export async function addIssueRelatedDoc(
+  issueId: string,
+  path: string,
+  options: { title?: string; sortOrder?: number } = {},
+): Promise<AddIssueRelatedDocResult> {
+  if (!issueId) throw new Error('issueId is required')
+  if (!path) throw new Error('path is required')
+  const data = await api.post<unknown>(`/issues/${encodeURIComponent(issueId)}/docs`, {
+    body: omitEmpty({ path, title: options.title, sortOrder: options.sortOrder }),
+    timeoutMs: 20_000,
+  })
+  const record = asRecord(data)
+  return {
+    doc: normalizeIssueRelatedDoc(pick(record, 'doc') ?? data),
+    added: pickBool(record, 'added') ?? false,
+  }
+}
+
+export interface RemoveIssueRelatedDocResult {
+  path: string
+  /** False when the document was not linked to the issue (idempotent). */
+  removed: boolean
+}
+
+/** DELETE /api/v1/issues/{id}/docs?path=<urlencoded> → {issueId, path, removed}. */
+export async function removeIssueRelatedDoc(
+  issueId: string,
+  path: string,
+): Promise<RemoveIssueRelatedDocResult> {
+  if (!issueId) throw new Error('issueId is required')
+  if (!path) throw new Error('path is required')
+  const data = await api.delete<unknown>(`/issues/${encodeURIComponent(issueId)}/docs`, {
+    query: { path },
+    timeoutMs: 20_000,
+  })
+  const record = asRecord(data)
+  return {
+    path: pickString(record, 'path') ?? path,
+    removed: pickBool(record, 'removed') ?? false,
   }
 }
 

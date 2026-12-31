@@ -16,7 +16,7 @@ Agent Groups 支持的 runtime 及当前状态。接入规范见 [runtime-integr
 - **per-agent 常驻 driver**：一个长驻 agent 进程/连接跨多轮复用；同一 agent 同时只跑一个 turn；支持 cancel/followup/steer、超时、崩溃恢复、stop→start 续同一 session（不支持时在能力里明确标注）。
 - **隔离**：每 agent 独立 workspace、HOME/XDG、runtime home 与凭据；token/provider key 只走 env 或 0600 文件，不写 config/日志/仓库。
 - **协议 DTO 单一来源（B2）**：跨 runtime / Node / adapter 共享的 `AgentSpec` / `Event` / `Skill` 唯一定义在 `internal/protocol`（v1 wire JSON 字段名与 `omitempty` 不变）；`runtime.AgentSpec`、`nodewire.AgentSpec`、`adapterproto.Config` 嵌入复用，边界只映射本地字段（runtime 的 Cwd/Env/WorktreePath/InstructionDigest、wire 的 Token/git 身份、adapter 配置的 mcp/limits 形状与仅内存的 Env/prompt/skills）。`adapter-config.json` 仍不含 Env、secrets、SystemPrompt/Guidance/Skills；新增共享字段只改 `internal/protocol`，由字段穷举映射测试守住。
-- **指令与 MCP**：平台组装的 system prompt/instructions（固定 L0 + persona + prompt-mode skills + hardRules）必须注入；平台 MCP endpoint 以 remote/MCP 配置接入（75 个工具），模型不靠 shell/curl 绕过。
+- **指令与 MCP**：平台组装的 system prompt/instructions（固定 L0 + persona + prompt-mode skills + hardRules）必须注入；平台 MCP endpoint 以 remote/MCP 配置接入（78 个工具），模型不靠 shell/curl 绕过。
 
 - **指令/skill 变更下一轮生效（8-T3）**：skill/prompt/人格/选择变更不再 Stop→Start 重载常驻 runtime，也不打断当前回合；下一次真实投递（普通消息 envelope 或 system/notice 文本）会按需在末尾附加带版本标记的最新有效指令/skill 刷新块（固定共同/角色提示词 + persona + 全部已解析 skill 完整正文与 id/name/description 元数据 + hardRules；原生 skill 模式也包含正文与说明；纯 runtime/model 不改变指纹）。发送成功后记录版本，已是当前版本不重复附加；Start 成功以本次 Spawn 实际注入的 `AgentSpec.InstructionDigest` 作为初始已送达版本（Start 失败不记录），刚启动后的第一条消息不重复附带。失败/hello replay 按当前版本重试；snapshot-backed notice 重放剥离旧刷新块并按当前版本重算；ack 丢失结算不凭空记录版本；Hub 重启后内存表为空，下一轮至多安全重发一次。刷新块只发给该 agent 本人，不写 messages、不发 room 消息、不影响未读/游标/needsReply，Leader/Niuma 刷新文本不出现 Boss。
 - **Node 放置**：Node 通过 `node` 子命令运行并上报 runtime 能力；只有装了对应 CLI 的 Node 才出现在可放置列表。单机模式 Hub 自动拉起本机 Node。
