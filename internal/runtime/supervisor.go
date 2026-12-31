@@ -772,7 +772,17 @@ func failPendingReplies(pending map[string]chan reply, err error) {
 }
 
 func (s *agentSupervisor) waitReply(ctx context.Context, ch chan reply) (reply, error) {
-	timer := time.NewTimer(s.m.deps.RequestTimeout)
+	return s.waitReplyWithTimeout(ctx, ch, s.m.deps.RequestTimeout)
+}
+
+// waitReplyWithTimeout is waitReply with a caller-chosen upper bound (e.g.
+// Compact uses CompactTimeout instead of the short delivery RequestTimeout).
+// The caller's ctx deadline still wins when it is shorter.
+func (s *agentSupervisor) waitReplyWithTimeout(ctx context.Context, ch chan reply, timeout time.Duration) (reply, error) {
+	if timeout <= 0 {
+		timeout = s.m.deps.RequestTimeout
+	}
+	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	select {
 	case rep := <-ch:
@@ -780,7 +790,7 @@ func (s *agentSupervisor) waitReply(ctx context.Context, ch chan reply) (reply, 
 	case <-ctx.Done():
 		return reply{}, newError(CodeDeliverTimeout, true, "agent %s did not acknowledge in time: %v", s.spec.AgentID, ctx.Err())
 	case <-timer.C:
-		return reply{}, newError(CodeDeliverTimeout, true, "agent %s did not acknowledge within %s", s.spec.AgentID, s.m.deps.RequestTimeout)
+		return reply{}, newError(CodeDeliverTimeout, true, "agent %s did not acknowledge within %s", s.spec.AgentID, timeout)
 	case <-s.endedCh:
 		return reply{}, newError(CodeTurnFailed, true, "agent %s runtime exited while waiting for acknowledgement", s.spec.AgentID)
 	}
@@ -845,6 +855,21 @@ func (s *agentSupervisor) cancelTurn(ctx context.Context, expectedTurnID string)
 		return true, nil
 	default:
 		return s.cancelDriverTurn(ctx, expectedTurnID)
+	}
+}
+
+// compact triggers one context compaction for the agent's current session and
+// returns only after the runtime confirms it finished. Only the codex adapter
+// and the fake runtime implement it; every other runtime is explicitly
+// ErrUnsupported (never a silent success and never a reset_session fallback).
+func (s *agentSupervisor) compact(ctx context.Context) error {
+	switch s.spec.Runtime {
+	case "codex":
+		return s.compactDriver(ctx)
+	case "fake":
+		return s.compactFake(ctx)
+	default:
+		return ErrUnsupported
 	}
 }
 
@@ -1230,7 +1255,21 @@ func (s *agentSupervisor) handleRuntimeEvent(name string, data map[string]any, f
 		}
 		retryable, _ := data["retryable"].(bool)
 		code, retryable = adapterutil.NormalizeError(code, message, retryable)
+		const rateLimitHint = " — 限流：平台不自动重试，可等待、错峰或换模型"
+		if code == adapterutil.CodeRateLimited {
+			// Reserve room so the actionable hint is never truncated away.
+			const reserve = 128
+			if room := adapterproto.MaxEventMessageBytes - reserve; room > 0 && len(message) > room {
+				message = adapterutil.Truncate(message, room)
+			}
+		}
 		detail := strings.TrimSpace(code + ": " + message)
+		if code == adapterutil.CodeRateLimited {
+			detail += rateLimitHint
+		}
+		if len(detail) > adapterproto.MaxEventMessageBytes {
+			detail = adapterutil.Truncate(detail, adapterproto.MaxEventMessageBytes)
+		}
 		if retryable && code == "TURN_TIMEOUT" {
 			// The adapter explicitly marked this timeout retryable: keep the
 			// agent recoverable (`stalled`) instead of driving the hub into the
