@@ -2707,7 +2707,7 @@ onBeforeUnmount(() => {
   max-height: calc(100vh - 156px);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-0-5);
   padding: 8px 8px 10px;
   border: 1px solid var(--hair);
   border-radius: 12px;
@@ -2728,7 +2728,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-1);
-  padding: 2px 0 4px var(--space-2);
+  padding: var(--space-0-5) 0 var(--space-1) var(--space-2);
   border-bottom: 1px solid var(--hair);
 }
 .board-toc-head--collapsed {
@@ -2737,7 +2737,7 @@ onBeforeUnmount(() => {
 }
 .board-toc-title {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: var(--font-size-xs);
   letter-spacing: 0.1em;
   color: var(--muted);
 }
@@ -2968,7 +2968,7 @@ onBeforeUnmount(() => {
   min-width: 0;
   min-height: 24px;
   margin: 0;
-  padding: 2px 0;
+  padding: var(--space-0-5) 0;
   border: 0;
   outline: none;
   background: transparent;
@@ -3036,7 +3036,7 @@ onBeforeUnmount(() => {
 .docs-board-rich-editor :deep(.docs-board-prosemirror h4),
 .docs-board-rich-editor :deep(.docs-board-prosemirror h5),
 .docs-board-rich-editor :deep(.docs-board-prosemirror h6) {
-  font-size: 14px;
+  font-size: var(--font-size-xl);
   font-weight: 700;
   line-height: 1.55;
   color: var(--ink);
@@ -3053,11 +3053,11 @@ onBeforeUnmount(() => {
 .docs-board-rich-editor :deep(.docs-board-prosemirror ul),
 .docs-board-rich-editor :deep(.docs-board-prosemirror ol) {
   margin: 0;
-  padding-left: 24px;
+  padding-left: var(--space-6);
 }
 .board-markdown :deep(li),
 .docs-board-rich-editor :deep(.docs-board-prosemirror li) {
-  font-size: 14px;
+  font-size: var(--font-size-xl);
   line-height: 1.55;
   margin: 0;
 }
@@ -3066,7 +3066,7 @@ onBeforeUnmount(() => {
 }
 .board-markdown :deep(strong),
 .docs-board-rich-editor :deep(.docs-board-prosemirror strong) {
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
   color: var(--ink);
 }
 .board-markdown :deep(blockquote),
@@ -3085,7 +3085,7 @@ onBeforeUnmount(() => {
 .docs-board-rich-editor :deep(.docs-board-prosemirror pre) {
   margin: 0;
   padding: var(--space-2) var(--space-3);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--sheet-2);
   font-family: var(--mono);
   font-size: 12px;
@@ -3106,7 +3106,7 @@ onBeforeUnmount(() => {
 .board-markdown :deep(table) {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: var(--font-size-md);
 }
 .board-markdown :deep(img) {
   max-width: 100%;
@@ -3121,7 +3121,7 @@ onBeforeUnmount(() => {
   outline: none;
   color: inherit;
   font-family: var(--sans);
-  font-size: 14px;
+  font-size: var(--font-size-xl);
   line-height: 1.55;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
@@ -3172,8 +3172,8 @@ onBeforeUnmount(() => {
 }
 .docs-board-inline-editor.is-mono {
   font-family: var(--mono);
-  font-size: 12px;
-  line-height: 1.6;
+  font-size: var(--font-size-md);
+  line-height: var(--line-height-relaxed);
 }
 .docs-board-inline-editor--url {
   min-height: 24px;
@@ -3378,10 +3378,10 @@ onBeforeUnmount(() => {
   background: transparent;
   color: var(--muted);
   font-family: var(--sans);
-  font-size: 12px;
+  font-size: var(--font-size-md);
   line-height: 1;
   cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease;
+  transition: background var(--duration-fast) ease, color var(--duration-fast) ease;
 }
 .board-toc-toggle:hover {
   background: var(--sheet-2);
@@ -3395,7 +3395,7 @@ onBeforeUnmount(() => {
 .board-toc.is-collapsed .board-toc-toggle {
   width: auto;
   height: 36px;
-  padding: 0 12px 0 14px;
+  padding: 0 var(--space-3) 0 var(--space-3-5);
   border-color: var(--hair);
   background: var(--sheet);
   color: var(--ink-2);
@@ -3419,11 +3419,11 @@ onBeforeUnmount(() => {
   background: transparent;
   color: var(--ink-2);
   font-family: var(--sans);
-  font-size: 12px;
+  font-size: var(--font-size-md);
   line-height: 1.45;
   text-align: left;
   padding: 4px 8px;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3436,7 +3436,7 @@ onBeforeUnmount(() => {
 .board-toc-item.is-current {
   background: color-mix(in srgb, var(--copper) 12%, var(--sheet));
   color: var(--copper-ink);
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
 }
 .board-skeleton {
   display: grid;
