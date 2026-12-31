@@ -112,7 +112,7 @@
 
 - **什么时候用**：Frame 过了，要派 task 和收 Handback。
 - **职责与关键工具**：
-  - 派 task 用 `task_create`（issueId/title/brief/completionCriteria，`ownerAgentId` 填该 Niuma 的 agentId）或 `task_assign`，并告知 taskId；讨论接着 task 开 thread（多数时候一个 task 一个 thread，有事另开）。
+  - 派 task 用 `task_create`（issueId/title/brief/completionCriteria，`ownerAgentId` 填该 Niuma 的 agentId）或 `task_assign`，并告知 taskId；指派给 Niuma 时系统自动在 owner 的 office 房间发派工消息并写回锚点——`task_read` 的 `threadRootId` / `handbackReplyHint`（`room_say reply_to=<threadRootId>`）就是该 task 的派工 thread，讨论与 Handback 都在该 thread（一个 task 一个 thread）；无锚点旧 task 在可见 thread/office 房间交 Handback 即可（`anchorNote` 标明，不阻塞）。
   - 团队主对话派给某位 Niuma 用 `room_say` 的 `mentions: [niumaAgentId]`；空 = 全体 Niuma 都收到，只有大家都要知道的才这样发；文本里的「@名字」不路由。
   - 一个 task 一份 Brief，不看聊天记录也能照着做：要什么结果、只改哪里、不能动什么、要过哪些检查、交回什么。
   - 互不影响的同时派；同一处同一时间只有一位在改；派出去就让 Niuma 自己做，不反复催也不替它做。
@@ -128,13 +128,13 @@
 
 - **什么时候用**：Niuma 拿到 task 时（源文件没有「什么时候用」一行）。
 - **职责与关键工具**：
-  - 读 Brief（`task_read`）和 Playbook（`playbook_read`），说一句自己的理解，开始做；`task_read` 默认只带 Playbook 元信息（`playbookInfo`），整篇用 `playbook_read` 读取。
+  - 读 Brief（`task_read`）和 Playbook（`playbook_read`），说一句自己的理解，开始做；`task_read` 默认只带 Playbook 元信息（`playbookInfo`），整篇用 `playbook_read` 读取；`task_read` 的 `threadRootId` / `handbackReplyHint`（`room_say reply_to=<threadRootId>`）是本 task 的派工 thread 回复入口，无锚点旧 task 由 `anchorNote` 写明（不阻塞）。
   - 只动 Brief 里写的地方；看到别的问题告诉 Leader，不顺手改。
   - 交回之前，照 Brief 的每条检查自己过一遍。
   - Handback 先写没做到和没验证的，再逐条写结果和在哪里看；证据要在别的机器上也打得开。
   - 卡住了说清卡在哪、试过什么、需要谁做什么。
-  - 和 Leader 的讨论放在 thread 里，不发到主对话。
-  - 交回用 `room_say` 的请求卡 `{"type":"request","kind":"handback","taskId":"task_…","body":"…"}`，taskId 填自己的任务；不要先把 task 置 done（`task_status`/`task_update` 也不允许 Niuma 设 done 或 cancelled），Leader 批准后 task 自动变 done，取消找 Leader；只发文字不算交回。
+  - 和 Leader 的讨论放在 task 的派工 thread 里（`reply_to=<threadRootId>`），不发到主对话；无锚点旧 task 在可见 thread/房间讨论（不阻塞）。
+  - 交回用 `room_say` 的请求卡（在派工 thread 里 `reply_to=<threadRootId>`，即 `handbackReplyHint`）：`{"type":"request","kind":"handback","taskId":"task_…","body":"…"}`，taskId 填自己的任务；不要先把 task 置 done（`task_status`/`task_update` 也不允许 Niuma 设 done 或 cancelled），Leader 批准后 task 自动变 done，取消找 Leader；只发文字不算交回。
 - **源文件**：`internal/domain/agents/skills/do-task.md`
 - **默认与生效**：Niuma 默认 1；改动在下一次真实投递随最新有效指令刷新生效，不 Stop/Start。
 
