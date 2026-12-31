@@ -541,7 +541,12 @@ func TestTurnReplyContractLastTurnAndReminder(t *testing.T) {
 	}
 	settle()
 	env.rt.events <- runtime.Event{Type: runtime.EventTurnFinished, AgentID: noReplyLeader}
-	time.Sleep(80 * time.Millisecond)
+	// The runtime event loop runs asynchronously; poll instead of a fixed
+	// sleep so a loaded machine / -race cannot miss the transition.
+	waitUntil(t, "lastTurn no_reply", func() bool {
+		last := env.app.lastTurn(noReplyLeader)
+		return last != nil && last.Status == turnStatusNoReply
+	})
 	if last := env.app.lastTurn(noReplyLeader); last == nil || last.Status != turnStatusNoReply {
 		t.Fatalf("lastTurn no_reply = %+v", last)
 	}
@@ -563,7 +568,13 @@ func TestTurnReplyContractLastTurnAndReminder(t *testing.T) {
 	if last := env.app.lastTurn(silentLeader); last == nil || last.Status != turnStatusDeliveredNoReply {
 		t.Fatalf("lastTurn deliveredNoReply = %+v", last)
 	}
-	time.Sleep(120 * time.Millisecond)
+	// The reminder travels through the async delivery dispatcher (80ms
+	// coalescing window in tests). Poll until it lands instead of a fixed
+	// sleep: with -race (and a loaded machine) the flush can take longer than
+	// a fixed 120ms budget and the send shows up a moment later.
+	waitUntil(t, "no_reply reminder delivery", func() bool {
+		return len(env.rt.sendsFor(silentLeader)) > before
+	})
 	sends := env.rt.sendsFor(silentLeader)
 	if len(sends) <= before || !strings.Contains(sends[len(sends)-1].text, "no_reply") {
 		t.Fatalf("reminder delivery = %+v", sends)
