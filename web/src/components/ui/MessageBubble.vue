@@ -12,6 +12,7 @@ import { estimateMessageLines, MESSAGE_COLLAPSE_LINES } from '../../lib/messageS
 import type { ReferenceCard } from '../../lib/referenceCards'
 import { buildThreadSummary, type ThreadSummary } from '../../lib/threadSummary'
 import type { ThreadReplyView } from '../../types'
+import { useDeliveryFailuresStore, type DeliveryFailure } from '../../stores/deliveryFailures'
 import Avatar from './Avatar.vue'
 import Icon from './Icon.vue'
 import MessageContent from './MessageContent.vue'
@@ -156,6 +157,66 @@ const summaryText = computed(() => {
 function replierSeed(name: string): string {
   return props.replies?.find((reply) => reply.name === name)?.seed ?? name
 }
+
+/* -------------------------------------------------------------------------- */
+/* Delivery failure marker (#93 T2)                                           */
+/* -------------------------------------------------------------------------- */
+
+const deliveryFailureStore = useDeliveryFailuresStore()
+const deliveryFailures = computed<DeliveryFailure[]>(() =>
+  deliveryFailureStore.failuresForMessage(props.messageId ?? ''),
+)
+const deliveryFailureOpen = ref(false)
+
+const DELIVERY_AGENT_STATUS_LABELS: Record<string, string> = {
+  stopped: '已停止',
+  error: '出错',
+  archived: '已归档',
+  offline: '离线',
+  missing: '不存在',
+  stalled: '卡住',
+  starting: '启动中',
+  running: '运行中',
+  idle: '空闲',
+}
+
+function deliveryAgentStatusLabel(status?: string): string {
+  const key = (status ?? '').trim().toLowerCase()
+  if (!key) return '状态未知'
+  return DELIVERY_AGENT_STATUS_LABELS[key] ?? key
+}
+
+// Actionable, permission-safe next step: the UI never auto-restarts or replays;
+// it points at the recipient's manager (Leader/CoS) instead.
+function deliveryFailureHint(failure: DeliveryFailure): string {
+  const status = (failure.agentStatus ?? '').trim().toLowerCase()
+  if (status === 'error') {
+    return '接收方出错：由它的管理者（Leader/CoS）修复/重启后再重发；平台不会自动重启、改派或重放旧消息。'
+  }
+  if (status === 'stopped' || status === 'archived' || status === 'missing' || status === 'offline') {
+    return '接收方当前收不到消息：由它的管理者（Leader/CoS）唤醒/重启后再重发；平台不会自动重启、改派或重放旧消息。'
+  }
+  return failure.hint?.trim() || '请确认接收方在线/可运行后重发；平台不会自动重启、改派或重放旧消息。'
+}
+
+const deliveryFailureSummary = computed(() => {
+  const list = deliveryFailures.value
+  if (!list.length) return ''
+  if (list.length === 1) {
+    const failure = list[0]!
+    return `${failure.agentName} 未送达：${failure.error}`
+  }
+  return `${list.map((failure) => failure.agentName).join('、')} 未送达`
+})
+
+const deliveryFailureTitle = computed(() =>
+  deliveryFailures.value
+    .map(
+      (failure) =>
+        `${failure.agentName} 未送达：${failure.error}（${deliveryAgentStatusLabel(failure.agentStatus)}）`,
+    )
+    .join('\n'),
+)
 </script>
 
 <template>
@@ -174,6 +235,7 @@ function replierSeed(name: string): string {
       'thread-enabled': props.threadEnabled,
       'is-continuation': continuation,
       pending: props.pending,
+      'delivery-failed': deliveryFailures.length > 0,
     }"
   >
     <span ref="avatarWrapRef" class="msg-avatar-wrap" @contextmenu="onAvatarContextMenu">
@@ -270,6 +332,44 @@ function replierSeed(name: string): string {
         />
         <slot />
       </template>
+      <div
+        v-if="deliveryFailures.length"
+        class="msg-delivery-failure"
+        data-testid="message-delivery-failure"
+        role="alert"
+      >
+        <button
+          type="button"
+          class="msg-delivery-failure-toggle"
+          data-testid="message-delivery-failure-toggle"
+          :aria-expanded="deliveryFailureOpen ? 'true' : 'false'"
+          :title="deliveryFailureTitle"
+          @click.stop="deliveryFailureOpen = !deliveryFailureOpen"
+        >
+          <span class="msg-delivery-failure-badge">未送达</span>
+          <span class="msg-delivery-failure-summary" data-testid="message-delivery-failure-summary">{{ deliveryFailureSummary }}</span>
+          <Icon name="chevron-right" :size="12" class="msg-delivery-failure-chevron" :class="{ 'is-open': deliveryFailureOpen }" />
+        </button>
+        <div
+          v-if="deliveryFailureOpen"
+          class="msg-delivery-failure-detail"
+          data-testid="message-delivery-failure-detail"
+        >
+          <div
+            v-for="failure in deliveryFailures"
+            :key="failure.deliveryId || `${failure.agentId}:${failure.at}`"
+            class="msg-delivery-failure-line"
+            data-testid="message-delivery-failure-line"
+          >
+            <p class="msg-delivery-failure-reason">
+              <b>{{ failure.agentName }}</b>
+              <span class="msg-delivery-failure-status" data-testid="message-delivery-failure-status">{{ deliveryAgentStatusLabel(failure.agentStatus) }}</span>
+              ：{{ failure.error }}
+            </p>
+            <p class="msg-delivery-failure-hint" data-testid="message-delivery-failure-hint">{{ deliveryFailureHint(failure) }}</p>
+          </div>
+        </div>
+      </div>
       <button
         v-if="showSummary"
         type="button"
@@ -333,3 +433,70 @@ function replierSeed(name: string): string {
     />
   </article>
 </template>
+
+<style scoped>
+/* Delivery failure marker (#93 T2): the message was sent but a recipient did
+   not receive it (SSE delivery.failed). Keep it under the bubble, red-tinted,
+   expandable for recipient status + reason + next-step hint. */
+.msg.delivery-failed :deep(.msg-text-rich),
+.msg.delivery-failed :deep(.msg-text) {
+  opacity: .82;
+}
+.msg-delivery-failure {
+  margin-top: var(--space-1-5);
+  max-width: min(var(--message-max), 440px);
+  padding: 4px 8px;
+  border: 1px solid var(--red);
+  border-radius: 6px;
+  background: var(--red-soft);
+  color: var(--red);
+  font-size: 10.5px;
+  line-height: 1.5;
+  text-align: left;
+}
+.msg-delivery-failure-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.msg-delivery-failure-badge {
+  flex: 0 0 auto;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.msg-delivery-failure-summary {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.msg-delivery-failure-chevron {
+  flex: 0 0 auto;
+  transition: transform .12s ease;
+}
+.msg-delivery-failure-chevron.is-open { transform: rotate(90deg); }
+.msg-delivery-failure-detail {
+  display: grid;
+  gap: 4px;
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--hair);
+  color: var(--ink-2);
+}
+.msg-delivery-failure-line { display: grid; gap: 2px; min-width: 0; }
+.msg-delivery-failure-reason { margin: 0; overflow-wrap: anywhere; }
+.msg-delivery-failure-reason b { color: var(--ink); }
+.msg-delivery-failure-status {
+  margin-left: 4px;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 9px;
+}
+.msg-delivery-failure-hint { margin: 0; color: var(--ink-2); }
+</style>

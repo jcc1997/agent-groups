@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 import { useAgentsStore } from '../../src/stores/agents'
 import { useEventsStore } from '../../src/stores/events'
 import { useProjectsStore } from '../../src/stores/projects'
@@ -468,6 +469,59 @@ describe('events store delivery.failed routing', () => {
 
     events.reset()
     expect(deliveryFailures.byAgent).toEqual({})
+  })
+
+  it('records the T1 failure fields (messageIds/agentStatus/hint) and survives a reload', async () => {
+    stubGlobalLoaders()
+    const stream = pendingResponse()
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(stream.response)))
+    const events = useEventsStore()
+    const deliveryFailures = useDeliveryFailuresStore()
+    events.start()
+    await flush()
+
+    stream.push(
+      frame('1', 'delivery.failed', {
+        deliveryId: 'dlv-1',
+        agentId: 'niuma-1',
+        agentName: '阿牛',
+        agentStatus: 'error',
+        role: 'niuma',
+        roomId: 'room-1',
+        threadRootId: 'root-1',
+        messageId: 'm-1',
+        messageIds: ['m-1', 'm-2'],
+        error: 'agent is error: boom',
+        reason: 'agent is error: boom',
+        failureClass: 'abandoned',
+        hint: 'hint text',
+      }),
+    )
+    await flush()
+
+    expect(deliveryFailures.failureOf('niuma-1')).toMatchObject({
+      deliveryId: 'dlv-1',
+      agentStatus: 'error',
+      threadRootId: 'root-1',
+      messageIds: ['m-1', 'm-2'],
+      failureClass: 'abandoned',
+      hint: 'hint text',
+      error: 'agent is error: boom',
+    })
+    expect(deliveryFailures.failuresForMessage('m-1')).toHaveLength(1)
+    expect(deliveryFailures.failuresForMessage('m-2')).toHaveLength(1)
+
+    // Simulate a page reload: a fresh pinia rehydrates the failures from
+    // localStorage so the Boss/human still sees the hint.
+    setActivePinia(createPinia())
+    const reloaded = useDeliveryFailuresStore()
+    expect(reloaded.failureOf('niuma-1')).toMatchObject({
+      agentId: 'niuma-1',
+      agentStatus: 'error',
+      messageIds: ['m-1', 'm-2'],
+    })
+    expect(reloaded.failuresForMessage('m-1')).toHaveLength(1)
+    events.stop()
   })
 })
 
