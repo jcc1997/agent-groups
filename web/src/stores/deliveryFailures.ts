@@ -4,8 +4,8 @@ import { defineStore } from 'pinia'
 /**
  * Delivery failures surfaced by the SSE `delivery.failed` event (#93).
  *
- * CoS target failures keep the global error toast; every other target is
- * recorded here so:
+ * Every failed target is recorded here, CoS included (CoS additionally keeps
+ * the global error toast), so:
  *   - the room activity line shows the inline 投递失败 row (latest per agent,
  *     cleared when the agent recovers);
  *   - the message bubble can mark the failed message(s) 未送达 with the

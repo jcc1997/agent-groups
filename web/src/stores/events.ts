@@ -390,8 +390,8 @@ export const useEventsStore = defineStore('events', () => {
         const agentId = pickString(data, 'agentId', 'agent_id') ?? ''
         const roomId = pickString(data, 'roomId', 'room_id') ?? ''
         const reason = pickString(data, 'message', 'reason', 'error') ?? '消息投递失败。'
-        // Only CoS keeps the global error popup; other agents' failures are
-        // recorded for the inline room activity line instead of a toast.
+        // Only CoS keeps the global error popup; every target (CoS included)
+        // is recorded for the inline room activity line and the message bubble.
         const roleHint = (pickString(data, 'role', 'agentRole', 'agent_role') ?? '').toLowerCase()
         const isCoS =
           roleHint === 'cos' ||
@@ -399,7 +399,11 @@ export const useEventsStore = defineStore('events', () => {
           (agents.byId.get(agentId)?.role ?? '').toLowerCase() === 'cos'
         if (isCoS) {
           ui.toast(`投递失败：${reason}`, 'error')
-        } else if (agentId) {
+        }
+        // Every target is recorded, CoS included: the CoS toast is kept, but
+        // the message bubble must still mark the undelivered message and the
+        // hint must survive a refresh (Boss -> CoS is the common case).
+        if (agentId) {
           const messageIds = listOf(data, 'messageIds', 'message_ids')
             .map((item) => (typeof item === 'string' ? item.trim() : ''))
             .filter((item) => item !== '')

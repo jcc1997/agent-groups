@@ -62,6 +62,38 @@ describe('MessageBubble delivery failure marker (#93 T2)', () => {
     expect(hint).toContain('不会自动重启')
   })
 
+  it('marks a Boss -> CoS undelivered message with reason, recipient status and next-step hint', async () => {
+    recordFailure({
+      deliveryId: 'dlv-cos-1',
+      agentId: 'cos-1',
+      agentName: 'CoS',
+      role: 'cos',
+      roomId: 'room-boss',
+      messageId: 'm-1',
+      messageIds: ['m-1'],
+      error: 'agent is error: provider down',
+      agentStatus: 'error',
+      hint: '由 CoS 管理者处理',
+    })
+    const wrapper = mountBubble('m-1')
+    const marker = wrapper.get('[data-testid="message-delivery-failure"]')
+    expect(marker.attributes('role')).toBe('alert')
+    expect(wrapper.classes()).toContain('delivery-failed')
+
+    const summary = marker.get('[data-testid="message-delivery-failure-summary"]')
+    expect(summary.text()).toContain('CoS')
+    expect(summary.text()).toContain('未送达')
+    expect(summary.text()).toContain('agent is error: provider down')
+
+    await marker.get('[data-testid="message-delivery-failure-toggle"]').trigger('click')
+    const detail = marker.get('[data-testid="message-delivery-failure-detail"]')
+    expect(detail.get('[data-testid="message-delivery-failure-status"]').text()).toBe('出错')
+    expect(detail.text()).toContain('agent is error: provider down')
+    const hint = detail.get('[data-testid="message-delivery-failure-hint"]').text()
+    expect(hint).toContain('管理者')
+    expect(hint).toContain('不会自动重启')
+  })
+
   it('only marks the message whose id was in messageIds', () => {
     recordFailure({ deliveryId: 'dlv-2', messageId: 'm-2', messageIds: ['m-2'] })
     const other = mountBubble('m-1')
