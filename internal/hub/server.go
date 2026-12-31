@@ -194,6 +194,10 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/issues/{id}", s.requireBoss(http.HandlerFunc(s.handleGetIssue)))
 	mux.Handle("PATCH /api/v1/issues/{id}", s.requireBoss(http.HandlerFunc(s.handlePatchIssue)))
 	mux.Handle("GET /api/v1/issues/{id}/changes", s.requireBoss(http.HandlerFunc(s.handleIssueChanges)))
+	// Issue related documents (#73): list/add/remove project-knowledge links.
+	mux.Handle("GET /api/v1/issues/{id}/docs", s.requireBoss(http.HandlerFunc(s.handleGetIssueDocs)))
+	mux.Handle("POST /api/v1/issues/{id}/docs", s.requireBoss(http.HandlerFunc(s.handleAddIssueDoc)))
+	mux.Handle("DELETE /api/v1/issues/{id}/docs", s.requireBoss(http.HandlerFunc(s.handleRemoveIssueDoc)))
 	// Ownership lifecycle: claim/transfer/release happen through the
 	// CoS-only MCP tool issue_owner (leaders/Niuma are TOOL_FORBIDDEN; the
 	// CoS is not blocked by in-flight work). The Boss-only owner endpoint is

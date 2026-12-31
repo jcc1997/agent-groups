@@ -85,6 +85,22 @@ func registerWorkTools() {
 			"ownerAgentId":{"type":"string","description":"仅 CoS：claim 必填目标 active leader；transfer 必填目标 active leader；release 省略或空"},
 			"reason":{"type":"string","description":"可选：写入审计的原因"}
 		},"required":["issueId","action"],"additionalProperties":false}`, toolIssueOwner)
+	registerTool("issue_docs_list", "列出 issue 的关联文档（任意角色可读）：返回该 issue 关联的项目知识库文档列表（path/title/addedBy/addedAt/sortOrder），按查看者读权限过滤（无读权限的文档不返回、不泄露标题）。原文档已从项目知识库删除的条目标 missing=true、available=false 且不返回 title（只用 path 标「已失效」）。", `{
+		"type":"object","properties":{
+			"issueId":{"type":"string"}
+		},"required":["issueId"],"additionalProperties":false}`, toolIssueDocsList)
+	registerTool("issue_docs_add", "给 issue 关联一个项目知识库文档（CoS 任意 issue；Leader 仅自己负责的 issue；Niuma 不可写）。path 必须是该 issue 所在项目知识库里存在且调用者可读的相对路径；外链/URL、绝对路径、'..'、不存在的路径都拒绝为 BAD_ARG。同 issue+path 幂等（重复添加不报错、added=false）；可选 title（默认用文件名）与 sortOrder；成功写审计 issue.doc.add。", `{
+		"type":"object","properties":{
+			"issueId":{"type":"string"},
+			"path":{"type":"string","description":"项目知识库相对路径（如 docs/design.md），必须是已存在的文档；不接受 URL/外链"},
+			"title":{"type":"string","description":"可选显示名（≤300）；省略时用文件名"},
+			"sortOrder":{"type":"integer","description":"可选排序位置（小的在前）"}
+		},"required":["issueId","path"],"additionalProperties":false}`, toolIssueDocsAdd)
+	registerTool("issue_docs_remove", "移除 issue 的关联文档（CoS 任意 issue；Leader 仅自己负责的 issue；Niuma 不可写）。按 issueId+path 幂等删除（不存在不报错、removed=false）；成功写审计 issue.doc.remove。", `{
+		"type":"object","properties":{
+			"issueId":{"type":"string"},
+			"path":{"type":"string","description":"关联文档的项目知识库相对路径"}
+		},"required":["issueId","path"],"additionalProperties":false}`, toolIssueDocsRemove)
 	registerTool("task_create", "创建任务（CoS 任意 issue；Leader 只能在自己负责的 issue；Niuma 拒绝）。dependsOn 是同项目任务 id 数组；显式 ownerAgentId 必须是可运行的 Niuma（Leader/CoS 等其他角色拒绝并报 owner must be a niuma）并自动置 in_progress；省略时任务为 backlog、owner 默认为创建者。仍接受旧 description 作为兼容字段。", `{
 		"type":"object","properties":{
 			"issueId":{"type":"string"},

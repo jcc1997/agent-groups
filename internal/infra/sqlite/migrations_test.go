@@ -15,7 +15,7 @@ import (
 	"agent-groups/internal/domain/agents"
 )
 
-func TestOpenFreshIsVersion100(t *testing.T) {
+func TestOpenFreshIsLatestSchema(t *testing.T) {
 	db, err := Open(filepath.Join(t.TempDir(), "hub.db"))
 	if err != nil {
 		t.Fatalf("Open: %v", err)
@@ -29,21 +29,24 @@ func TestOpenFreshIsVersion100(t *testing.T) {
 	if got != LatestVersion {
 		t.Fatalf("user_version = %d, want %d", got, LatestVersion)
 	}
-	if BaseVersion != 100 || LatestVersion != 100 {
-		t.Fatalf("BaseVersion=%d LatestVersion=%d, want 100/100", BaseVersion, LatestVersion)
+	if BaseVersion != 100 {
+		t.Fatalf("BaseVersion = %d, want 100 (base schema)", BaseVersion)
+	}
+	if LatestVersion < 102 {
+		t.Fatalf("LatestVersion = %d, want >= 102 (post-release migrations exist)", LatestVersion)
 	}
 
-	// 28 regular tables + kb_fts (virtual); exclude FTS shadow tables.
+	// 29 regular tables + kb_fts (virtual); exclude FTS shadow tables.
 	var count int
 	err = db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'kb_fts_%'`).Scan(&count)
 	if err != nil {
 		t.Fatalf("count tables: %v", err)
 	}
-	if count != 29 {
-		t.Fatalf("table count = %d, want 29 (28 regular + kb_fts)", count)
+	if count != 30 {
+		t.Fatalf("table count = %d, want 30 (29 regular + kb_fts)", count)
 	}
 
-	for _, name := range []string{"meta", "access_tokens", "projects", "issues", "tasks", "task_notes", "rooms", "room_members", "messages", "request_decisions", "threads", "thread_followers", "cursors", "deliveries", "notices", "agents", "agent_configs", "agent_config_audits", "agent_error_events", "agent_token_usage", "kb_fts", "audit_log", "outbox", "skills", "nodes", "node_join_tokens", "agent_sites", "persona_templates", "image_pool"} {
+	for _, name := range []string{"meta", "access_tokens", "projects", "issues", "tasks", "task_notes", "issue_related_docs", "rooms", "room_members", "messages", "request_decisions", "threads", "thread_followers", "cursors", "deliveries", "notices", "agents", "agent_configs", "agent_config_audits", "agent_error_events", "agent_token_usage", "kb_fts", "audit_log", "outbox", "skills", "nodes", "node_join_tokens", "agent_sites", "persona_templates", "image_pool"} {
 		var found string
 		if err := db.QueryRow(`SELECT name FROM sqlite_master WHERE name = ?`, name).Scan(&found); err != nil {
 			t.Fatalf("table %q missing: %v", name, err)

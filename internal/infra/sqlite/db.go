@@ -135,7 +135,22 @@ const BaseVersion = 100
 
 // migrations is append-only for versions after BaseVersion: never edit or
 // remove a released entry; the first entry after release is v101.
-var migrations = []migration{}
+var migrations = []migration{
+	{
+		version: 102,
+		name:    "issue related docs",
+		sql: `CREATE TABLE issue_related_docs (
+  issue_id   TEXT NOT NULL REFERENCES issues(id),
+  path       TEXT NOT NULL,
+  title      TEXT NOT NULL DEFAULT '',
+  added_by   TEXT NOT NULL DEFAULT '',
+  added_at   TEXT NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (issue_id, path)
+);
+CREATE INDEX idx_issue_related_docs_issue ON issue_related_docs(issue_id, sort_order, added_at);`,
+	},
+}
 
 func latestVersion(migs []migration) int {
 	v := BaseVersion
