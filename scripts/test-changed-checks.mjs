@@ -14,7 +14,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { buildPlan, classifyPath, DOCS_MODULE, isFixtureFile } from '../scripts/changed-checks.mjs';
+import {
+  buildPlan,
+  classifyPath,
+  DOCS_MODULE,
+  extractGoTestFuncNames,
+  isFixtureFile,
+} from '../scripts/changed-checks.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPT = path.join(HERE, 'changed-checks.mjs');
@@ -62,7 +68,7 @@ check('docs + code mix is not skipped and docs do not add a module', () => {
   const out = buildPlan(['docs/engineering/ci.md', 'internal/hub/x.go']);
   assert.equal(out.skipped, false);
   assert.deepEqual(out.modules, ['hub']);
-  assert.deepEqual(planIds(out.plan), ['go-test-hub']);
+  assert.deepEqual(planIds(out.plan), ['go-test-hub', 'go-test-race-hub']);
 });
 
 check('single web component test: single-file vitest + typecheck', () => {
@@ -126,21 +132,144 @@ check('Go app package uses a targeted -run prefix', () => {
 });
 
 check('Go packages map to their own package tests', () => {
-  assert.deepEqual(planIds(buildPlan(['internal/hub/server.go']).plan), ['go-test-hub']);
+  assert.deepEqual(planIds(buildPlan(['internal/hub/server.go']).plan), ['go-test-hub', 'go-test-race-hub']);
   assert.equal(planFor(buildPlan(['internal/hub/server.go']).plan, 'go-test-hub').command, 'go test ./internal/hub -count=1');
-  assert.deepEqual(planIds(buildPlan(['internal/node/ws.go']).plan), ['go-test-node']);
+  assert.deepEqual(planIds(buildPlan(['internal/node/ws.go']).plan), ['go-test-node', 'go-test-race-node']);
   const adapters = buildPlan(['internal/runtime/adapters/claude/claude.go']);
-  assert.deepEqual(planIds(adapters.plan), ['go-test-adapters']);
+  assert.deepEqual(planIds(adapters.plan), ['go-test-adapters', 'go-test-race-runtime']);
   assert.equal(
     planFor(adapters.plan, 'go-test-adapters').command,
     'go test ./internal/runtime/adapters/claude -count=1',
   );
   const shared = buildPlan(['internal/runtime/adapters/adapterutil/turn_engine.go']);
-  assert.deepEqual(planIds(shared.plan), ['go-test-adapters', 'go-test-conformance']);
+  assert.deepEqual(planIds(shared.plan), ['go-test-adapters', 'go-test-conformance', 'go-test-race-runtime']);
   const sqlite = buildPlan(['internal/infra/sqlite/agents_rooms.go']);
   assert.deepEqual(planIds(sqlite.plan), ['go-test-sqlite', 'go-test-delivery']);
   const knowledge = buildPlan(['internal/infra/autogit/autogit.go']);
   assert.deepEqual(planIds(knowledge.plan), ['go-test-knowledge', 'go-test-knowledge-app']);
+});
+
+check('race check: internal/app adds a bounded -race run (same -run prefix)', () => {
+  const out = buildPlan(['internal/app/delivery.go']);
+  assert.deepEqual(out.modules, ['app']);
+  const race = planFor(out.plan, 'go-test-race-app');
+  assert.ok(race, `missing go-test-race-app in ${planIds(out.plan)}`);
+  assert.equal(race.command, "go test -race ./internal/app -run 'TestDelivery|TestM65|TestT4' -count=1");
+  // the plain (non-race) app check stays
+  assert.ok(planFor(out.plan, 'go-test-app'), `missing go-test-app in ${planIds(out.plan)}`);
+});
+
+check('extractGoTestFuncNames pulls only top-level Test funcs', () => {
+  const src = [
+    'package app',
+    '',
+    'func helper() {}',
+    'func TestAlpha(t *testing.T) {}',
+    'func  TestBeta(t *testing.T) {}',
+    'func testLower(t *testing.T) {}',
+    'func TestGamma(t *testing.T) {',
+    '\t_ = "func TestFake(t *testing.T)"',
+    '}',
+  ].join('\n');
+  assert.deepEqual(extractGoTestFuncNames(src), ['TestAlpha', 'TestBeta', 'TestGamma']);
+  assert.deepEqual(extractGoTestFuncNames(''), []);
+});
+
+check('race check: internal/app _test.go narrows to the Test funcs it defines', () => {
+  const names = { 'internal/app/team_test.go': ['TestBeta', 'TestAlpha'] };
+  const out = buildPlan(['internal/app/team_test.go'], { appTestNames: names });
+  const race = planFor(out.plan, 'go-test-race-app');
+  assert.ok(race, `missing go-test-race-app in ${planIds(out.plan)}`);
+  assert.equal(race.command, "go test -race ./internal/app -run '^(TestAlpha|TestBeta)$' -count=1");
+  // without discovered names the appTestPrefix heuristic is the fallback
+  const fallback = planFor(buildPlan(['internal/app/team_test.go']).plan, 'go-test-race-app');
+  assert.equal(fallback.command, "go test -race ./internal/app -run 'Test' -count=1");
+});
+
+check('race check: mixed app source + _test.go unions prefix and test funcs', () => {
+  const out = buildPlan(['internal/app/delivery.go', 'internal/app/team_test.go'], {
+    appTestNames: { 'internal/app/team_test.go': ['TestAlpha'] },
+  });
+  const race = planFor(out.plan, 'go-test-race-app');
+  assert.ok(race, `missing go-test-race-app in ${planIds(out.plan)}`);
+  assert.equal(
+    race.command,
+    "go test -race ./internal/app -run 'TestDelivery|TestM65|TestT4|^(TestAlpha)$' -count=1",
+  );
+});
+
+check('race check: node/hub add their package race run', () => {
+  const node = buildPlan(['internal/node/ws.go']);
+  assert.deepEqual(planIds(node.plan), ['go-test-node', 'go-test-race-node']);
+  assert.equal(planFor(node.plan, 'go-test-race-node').command, 'go test -race ./internal/node -count=1');
+  const hub = buildPlan(['internal/hub/room_members_test.go']);
+  assert.deepEqual(planIds(hub.plan), ['go-test-hub', 'go-test-race-hub']);
+  assert.equal(planFor(hub.plan, 'go-test-race-hub').command, 'go test -race ./internal/hub -count=1');
+});
+
+check('race check: runtime narrows to touched adapter, shared files widen to internal/runtime', () => {
+  const claude = buildPlan(['internal/runtime/adapters/claude/claude.go']);
+  assert.equal(
+    planFor(claude.plan, 'go-test-race-runtime').command,
+    'go test -race ./internal/runtime/adapters/claude -count=1',
+  );
+  const shared = buildPlan(['internal/runtime/compact.go']);
+  assert.equal(
+    planFor(shared.plan, 'go-test-race-runtime').command,
+    'go test -race ./internal/runtime -count=1',
+  );
+  const util = buildPlan(['internal/runtime/adapters/adapterutil/turn_engine.go']);
+  assert.equal(
+    planFor(util.plan, 'go-test-race-runtime').command,
+    'go test -race ./internal/runtime -count=1',
+  );
+});
+
+check('starter contract: template/work.go/knowledge_tools/tools_work/projects trigger the fast contract', () => {
+  const hits = [
+    'internal/domain/work/templates/starter.md',
+    'internal/domain/work/work.go',
+    'internal/app/knowledge_tools.go',
+    'internal/app/tools_work.go',
+    'internal/app/projects.go',
+  ];
+  for (const f of hits) {
+    const out = buildPlan([f]);
+    const step = planFor(out.plan, 'go-test-starter-contract');
+    assert.ok(step, `${f} should schedule go-test-starter-contract (${planIds(out.plan)})`);
+    assert.ok(step.command.includes('TestStarterPlaybookPRDV10'), step.command);
+    assert.ok(step.command.includes('TestProjectToolsInlineBudget'), step.command);
+    assert.ok(step.command.includes('TestProjectPlaybookStarterToolsAndIsolation'), step.command);
+  }
+});
+
+check('starter template change is a small plan (not unknown fallback) with no race check', () => {
+  const out = buildPlan(['internal/domain/work/templates/starter.md']);
+  assert.equal(out.fallback, null);
+  assert.deepEqual(out.modules, ['work-domain']);
+  assert.deepEqual(planIds(out.plan), ['go-test-work-domain', 'go-test-starter-contract']);
+  assert.ok(!planIds(out.plan).some((id) => id.startsWith('go-test-race-')));
+});
+
+check('no race/starter contract on unrelated web, sqlite or scripts changes', () => {
+  const web = buildPlan(['web/src/components/BoardView.vue']);
+  assert.ok(
+    !planIds(web.plan).some((id) => id.startsWith('go-test-race-') || id === 'go-test-starter-contract'),
+    planIds(web.plan).join(','),
+  );
+  const sqlite = buildPlan(['internal/infra/sqlite/agents_rooms.go']);
+  assert.deepEqual(planIds(sqlite.plan), ['go-test-sqlite', 'go-test-delivery']);
+  const scripts = buildPlan(['scripts/changed-checks.mjs']);
+  assert.ok(
+    !planIds(scripts.plan).some((id) => id.startsWith('go-test-race-') || id === 'go-test-starter-contract'),
+    planIds(scripts.plan).join(','),
+  );
+});
+
+check('docs-only change still skips (no race/starter checks)', () => {
+  const out = buildPlan(['docs/engineering/ci.md']);
+  assert.equal(out.skipped, true);
+  assert.deepEqual(out.plan, []);
 });
 
 check('e2e-tests change: node --check + the changed spec', () => {
@@ -340,6 +469,8 @@ check('classifyPath covers the module names', () => {
     'internal/domain/agents/prompts/cos.md': 'agent-guidance',
     'internal/domain/agents/skills/do-task.md': 'agent-guidance',
     'internal/domain/agents/personas/leader.md': 'agent-guidance',
+    'internal/domain/work/work.go': 'work-domain',
+    'internal/domain/work/templates/starter.md': 'work-domain',
     'internal/app/x.go': 'app',
     'internal/infra/sqlite/x.go': 'sqlite-domain',
     'scripts/x.mjs': 'scripts-architecture-workflows',
@@ -387,6 +518,11 @@ check('CLI --json contract against a temp git repo', () => {
     assert.equal(parsed.skipReason, '');
     assert.deepEqual(parsed.plan, [
       { id: 'go-test-hub', command: 'go test ./internal/hub -count=1', reason: 'internal/hub changed' },
+      {
+        id: 'go-test-race-hub',
+        command: 'go test -race ./internal/hub -count=1',
+        reason: 'internal/hub changed: package race run',
+      },
     ]);
 
     // default base falls back to `main` when origin/main is absent
