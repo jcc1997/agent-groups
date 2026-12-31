@@ -96,6 +96,7 @@ test-helpers:
 	bash scripts/test-dev-task-scripts.sh
 	bash scripts/test-dev-gc-worktrees.sh
 	bash scripts/test-dev-migrate-repo.sh
+	bash scripts/test-install-node.sh
 	bash scripts/test-deploy-backup.sh
 	bash scripts/test-release-record.sh
 
