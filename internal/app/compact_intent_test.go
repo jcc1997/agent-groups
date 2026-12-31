@@ -45,11 +45,20 @@ func (w *compactRuntimeWrapper) callCount(agentID string) int {
 	return n
 }
 
-func installCompactRuntime(t *testing.T, env *appEnv) *compactRuntimeWrapper {
+// newCompactEnv builds an appEnv whose runtime is a controllable
+// compactRuntimeWrapper installed through Deps before App.Start (#117):
+// swapping env.app.runtime after Start raced with App.consumeRuntimeEvents.
+func newCompactEnv(t *testing.T) (*appEnv, *compactRuntimeWrapper) {
 	t.Helper()
-	w := &compactRuntimeWrapper{AgentRuntime: env.app.runtime}
-	env.app.runtime = w
-	return w
+	var w *compactRuntimeWrapper
+	env := newAppEnvOpts(t, func(d *Deps) {
+		w = &compactRuntimeWrapper{AgentRuntime: runtime.AsAgentRuntime(d.Runtime)}
+		d.Runtime = w
+	})
+	if w == nil {
+		t.Fatal("compact runtime wrapper was not installed")
+	}
+	return env, w
 }
 
 func setCompactTestStatus(t *testing.T, env *appEnv, agentID, status string) {
@@ -105,8 +114,7 @@ func compactNoticePayload(t *testing.T, n shared.Notice) map[string]any {
 // background Compact call finishes it to done, with audit rows and a durable
 // notice to the requester.
 func TestCompactIntentIdleRunsToDoneWithAuditAndNotice(t *testing.T) {
-	env := newAppEnv(t)
-	w := installCompactRuntime(t, env)
+	env, w := newCompactEnv(t)
 	started := make(chan struct{}, 1)
 	release := make(chan struct{})
 	w.compact = func(ctx context.Context, agentID string) error {
@@ -168,8 +176,7 @@ func TestCompactIntentIdleRunsToDoneWithAuditAndNotice(t *testing.T) {
 // return the same queued intent without stacking, and the next idle boundary
 // starts it exactly once.
 func TestCompactIntentBusyQueuesUntilIdleAndDedupes(t *testing.T) {
-	env := newAppEnv(t)
-	w := installCompactRuntime(t, env)
+	env, w := newCompactEnv(t)
 	called := make(chan string, 4)
 	w.compact = func(ctx context.Context, agentID string) error {
 		called <- agentID
@@ -229,8 +236,7 @@ func TestCompactIntentBusyQueuesUntilIdleAndDedupes(t *testing.T) {
 // runtime.ErrUnsupported becomes failed(reason=unsupported) and the requester
 // gets a durable agent.compact notice; the session/agent status is untouched.
 func TestCompactIntentUnsupportedFailsAndNotifies(t *testing.T) {
-	env := newAppEnv(t)
-	w := installCompactRuntime(t, env)
+	env, w := newCompactEnv(t)
 	w.compact = func(ctx context.Context, agentID string) error { return runtime.ErrUnsupported }
 
 	cosID, _ := env.seedCoS()
@@ -263,8 +269,7 @@ func TestCompactIntentUnsupportedFailsAndNotifies(t *testing.T) {
 // A non-unsupported failure scrubs agent tokens from the reason, records the
 // failed state once, and never retries on later idle boundaries.
 func TestCompactIntentFailureScrubsReasonAndDoesNotRetry(t *testing.T) {
-	env := newAppEnv(t)
-	w := installCompactRuntime(t, env)
+	env, w := newCompactEnv(t)
 	w.compact = func(ctx context.Context, agentID string) error {
 		return errors.New("boom aga_secrettoken_123 while compacting")
 	}
@@ -303,8 +308,7 @@ func TestCompactIntentFailureScrubsReasonAndDoesNotRetry(t *testing.T) {
 
 // Permission matrix for the three compact tools.
 func TestCompactToolsPermissions(t *testing.T) {
-	env := newAppEnv(t)
-	w := installCompactRuntime(t, env)
+	env, w := newCompactEnv(t)
 	w.compact = func(ctx context.Context, agentID string) error { return nil }
 
 	cosID, _ := env.seedCoS()

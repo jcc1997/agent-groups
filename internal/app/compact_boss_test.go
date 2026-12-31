@@ -18,8 +18,7 @@ import (
 //   - a visible system receipt appears in the CoS Chat, and completion
 //     feedback follows when compaction finishes.
 func TestBossCompactCommandIsCommandNotMessageOrDelivery(t *testing.T) {
-	env := newAppEnv(t)
-	w := installCompactRuntime(t, env)
+	env, w := newCompactEnv(t)
 	started := make(chan struct{}, 1)
 	release := make(chan struct{})
 	w.compact = func(ctx context.Context, agentID string) error {
@@ -99,8 +98,7 @@ func TestBossCompactCommandIsCommandNotMessageOrDelivery(t *testing.T) {
 
 // Anything other than the exact command stays an ordinary Boss message.
 func TestBossCompactOnlyExactCommand(t *testing.T) {
-	env := newAppEnv(t)
-	w := installCompactRuntime(t, env)
+	env, w := newCompactEnv(t)
 	w.compact = func(ctx context.Context, agentID string) error { return nil }
 
 	cosID, bossRoomID := env.seedCoS()
@@ -132,8 +130,7 @@ func TestBossCompactOnlyExactCommand(t *testing.T) {
 
 // A busy CoS queues the compact; the next idle boundary runs it once.
 func TestBossCompactBusyCoSQueuesThenRunsAtIdle(t *testing.T) {
-	env := newAppEnv(t)
-	w := installCompactRuntime(t, env)
+	env, w := newCompactEnv(t)
 	called := make(chan string, 2)
 	w.compact = func(ctx context.Context, agentID string) error {
 		called <- agentID
@@ -211,8 +208,7 @@ func TestBossCompactMissingOrArchivedCoS(t *testing.T) {
 // lost and never interleaved with compaction); they drain in order when the
 // compaction ends.
 func TestBossCompactRunningQueuesNewMessagesInOrder(t *testing.T) {
-	env := newAppEnv(t)
-	w := installCompactRuntime(t, env)
+	env, w := newCompactEnv(t)
 	started := make(chan struct{}, 1)
 	release := make(chan struct{})
 	w.compact = func(ctx context.Context, agentID string) error {
