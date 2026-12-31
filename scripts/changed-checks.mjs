@@ -703,6 +703,10 @@ export const DISTRIBUTED_TRIGGER_PATTERNS = [
   // Node process + wire protocol (hello/heartbeat/lifecycle).
   /^internal\/node\//,
   /^internal\/nodewire\//,
+  // Node CLI startup retry (#56 N2) + the shared node status enum
+  // (NodeRecovering, #56 N3).
+  /^cmd\/agent-groups\/node[^/]*\.go$/,
+  /^internal\/domain\/shared\/types\.go$/,
   // Hub node connection lifecycle (hello/heartbeat/ws).
   /^internal\/hub\/nodes[^/]*\.go$/,
   /^internal\/hub\/nodews[^/]*\.go$/,
@@ -773,13 +777,26 @@ export function buildPlan(rawChangedFiles, context = {}) {
   }
   if (modules.length >= MAX_MODULES) reasons.push(`modules ${modules.length} >= ${MAX_MODULES}`);
   if (reasons.length > 0) {
+    // The additive selectors apply to fallback plans too. A fallback is a
+    // big (>6 files / >=3 modules) or unknown-path change, which is exactly
+    // when a -race run, a starter contract, an e2e impact spec or the
+    // distributed flows matter most: #56 (PR #306, 14 files) and #92's
+    // 11-23 file PRs all fell back to `make check` and silently skipped
+    // p1-f22 / m7-03 / the node recovering flows.
+    const fallbackPlan = FULL_PLAN(reasons.join('; '));
+    const additive = [
+      ...planRaceChecks(changedFiles, context),
+      ...planStarterContractChecks(changedFiles),
+      ...planE2eImpactChecks(changedFiles, context, fallbackPlan),
+      ...planDistributedChecks(changedFiles),
+    ];
     return {
       changedFiles,
       modules,
       fallback: 'full',
       skipped: false,
       skipReason: '',
-      plan: FULL_PLAN(reasons.join('; ')),
+      plan: dedupePlan([...fallbackPlan, ...additive]),
     };
   }
   const plan = [];

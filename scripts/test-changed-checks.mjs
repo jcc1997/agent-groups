@@ -410,10 +410,18 @@ check('e2e impact keeps -race / starter contract / fallback behavior intact', ()
   assert.ok(planFor(knowledge.plan, 'go-test-race-app'), planIds(knowledge.plan).join(','));
   assert.ok(planFor(knowledge.plan, 'go-test-starter-contract'), planIds(knowledge.plan).join(','));
   assert.deepEqual(e2eImpactSpecs(knowledge.plan), ['tests/p1-f22-legacy-gone.spec.mjs']);
-  // fallback plans never get impact checks appended
+  // additive selectors also apply to fallback plans (a big change is exactly
+  // where the e2e impact spec / race run matter): 7 app tool files fall back
+  // to make check + make test-contract and still get the app race + p1-f22.
   const fallback = buildPlan(Array.from({ length: 7 }, (_, i) => `internal/app/tools${i}.go`));
   assert.equal(fallback.fallback, 'full');
-  assert.deepEqual(planIds(fallback.plan), ['make-check', 'make-test-contract']);
+  assert.deepEqual(planIds(fallback.plan), [
+    'make-check',
+    'make-test-contract',
+    'go-test-race-app',
+    'e2e-impact',
+  ]);
+  assert.deepEqual(e2eImpactSpecs(fallback.plan), ['tests/p1-f22-legacy-gone.spec.mjs']);
 });
 
 const distributedStep = (plan) => planFor(plan, 'test-distributed');
@@ -505,10 +513,69 @@ check('distributed: unrelated paths and docs do not trigger test-distributed', (
   }
 });
 
-check('distributed: fallback plans never append test-distributed', () => {
+check('distributed: fallback plans also append test-distributed when a trigger path hits', () => {
   const fallback = buildPlan(Array.from({ length: 7 }, (_, i) => `internal/node/file${i}.go`));
   assert.equal(fallback.fallback, 'full');
-  assert.deepEqual(planIds(fallback.plan), ['make-check', 'make-test-contract']);
+  assert.deepEqual(planIds(fallback.plan), [
+    'make-check',
+    'make-test-contract',
+    'go-test-race-node',
+    'test-distributed',
+  ]);
+  // a fallback with no additive trigger stays plain make check + test-contract
+  const plain = buildPlan(Array.from({ length: 7 }, (_, i) => `internal/infra/sqlite/file${i}.go`));
+  assert.equal(plain.fallback, 'full');
+  assert.deepEqual(planIds(plain.plan), ['make-check', 'make-test-contract']);
+});
+
+check('distributed: #56 (14 files, fallback full) replay still gets the node/e2e checks', () => {
+  // The real alpha.13 regression (#56 / PR #306) changed 14 files across 5
+  // modules with 2 unknown paths -> fallback full. The additive selectors must
+  // still fire on that exact file list.
+  const files = [
+    'cmd/agent-groups/node.go',
+    'cmd/agent-groups/node_start_test.go',
+    'internal/app/node_evidence.go',
+    'internal/app/node_lifecycle_test.go',
+    'internal/app/node_tools.go',
+    'internal/app/nodes.go',
+    'internal/domain/shared/types.go',
+    'internal/hub/nodews.go',
+    'internal/node/ws.go',
+    'internal/node/ws_lifecycle_test.go',
+    'internal/nodewire/nodewire.go',
+    'internal/nodewire/nodewire_lifecycle_test.go',
+    'internal/runtime/manager.go',
+    'internal/runtime/manager_hubsock_owner_test.go',
+  ];
+  const out = buildPlan(files);
+  assert.equal(out.fallback, 'full');
+  assert.deepEqual(out.modules, ['hub', 'node', 'nodewire', 'runtime-adapters', 'app']);
+  assert.deepEqual(planIds(out.plan), [
+    'make-check',
+    'make-test-contract',
+    'go-test-race-app',
+    'go-test-race-node',
+    'go-test-race-hub',
+    'go-test-race-runtime',
+    'e2e-impact',
+    'test-distributed',
+  ]);
+  assert.deepEqual(e2eImpactSpecs(out.plan), [
+    'tests/m7-03-settings-cos.spec.mjs',
+    'tests/p1-f22-legacy-gone.spec.mjs',
+  ]);
+  assert.equal(planFor(out.plan, 'test-distributed').command, 'make test-distributed');
+});
+
+check('distributed: cmd/agent-groups/node*.go and shared/types.go hit the distributed triggers', () => {
+  for (const f of ['cmd/agent-groups/node.go', 'internal/domain/shared/types.go']) {
+    const out = buildPlan([f]);
+    assert.equal(out.fallback, 'full', `${f} still unknown -> fallback full`);
+    const step = distributedStep(out.plan);
+    assert.ok(step, `${f} should schedule test-distributed on the fallback plan (${planIds(out.plan)})`);
+    assert.equal(step.command, 'make test-distributed', f);
+  }
 });
 
 check('e2e-tests change: node --check + the changed spec', () => {
@@ -554,7 +621,9 @@ check('safety net: >6 changed files fall back to full', () => {
   const files = Array.from({ length: 7 }, (_, i) => `internal/hub/file${i}.go`);
   const out = buildPlan(files);
   assert.equal(out.fallback, 'full');
-  assert.deepEqual(planIds(out.plan), ['make-check', 'make-test-contract']);
+  // fallback keeps make check + test-contract first, then runs the additive
+  // selectors (here the hub -race run; hub/file*.go triggers no e2e/distributed)
+  assert.deepEqual(planIds(out.plan), ['make-check', 'make-test-contract', 'go-test-race-hub']);
   assert.ok(out.plan[0].command === 'make check');
   assert.ok(out.plan[1].command === 'make test-contract');
 });
@@ -644,7 +713,16 @@ check('safety net: >=3 modules fall back to full', () => {
   const out = buildPlan(['internal/hub/a.go', 'internal/node/b.go', 'internal/app/c.go']);
   assert.equal(out.fallback, 'full');
   assert.deepEqual(out.modules, ['hub', 'node', 'app']);
-  assert.deepEqual(planIds(out.plan), ['make-check', 'make-test-contract']);
+  // fallback + additive selectors: race for all three packages, and the node
+  // path also pulls in distributed
+  assert.deepEqual(planIds(out.plan), [
+    'make-check',
+    'make-test-contract',
+    'go-test-race-app',
+    'go-test-race-node',
+    'go-test-race-hub',
+    'test-distributed',
+  ]);
 });
 
 check('unknown path falls back to full with the path in the reason', () => {
