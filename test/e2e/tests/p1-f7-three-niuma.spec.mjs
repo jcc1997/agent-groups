@@ -133,7 +133,7 @@ test('P1 F7: one Leader runs three Niuma in separate threads — isolation, stuc
       goal: '把断网记账拆给三位 Niuma 并行做完',
       ownerAgentId: leader.agentId,
     });
-    await mcpTool(hub, cos.token, 'issue_update', { issueId: issue.id, status: 'open' });
+    await mcpTool(hub, cos.token, 'issue_update', { issueId: issue.id, status: 'in_progress' });
 
     /* --------------------------- Boss UI: start work ------------------------- */
     await openApp(page, { hub, path: '/rooms' });

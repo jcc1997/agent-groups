@@ -43,7 +43,7 @@ func registerWorkTools() {
 			"projectId":{"type":"string"},
 			"content":{"type":"string"}
 		},"required":["projectId","content"],"additionalProperties":false}`, toolPlaybookUpdate)
-	registerTool("issue_create", "创建 issue（仅 CoS）。默认待处理（draft），默认优先级 medium，自动分配项目内编号；track 必须为空或 Playbook 中已有 Track 名。", `{
+	registerTool("issue_create", "创建 issue（仅 CoS）。默认草稿（draft），默认优先级 medium，自动分配项目内编号；track 必须为空或 Playbook 中已有 Track 名。", `{
 		"type":"object","properties":{
 			"projectId":{"type":"string"},
 			"title":{"type":"string"},
@@ -54,10 +54,10 @@ func registerWorkTools() {
 			"ownerAgentId":{"type":"string","description":"可选：负责此 issue 的在职 leader agentId；省略时无 leader owner"},
 			"waitingOnIssueId":{"type":"string","description":"可选：同项目内等待的 issue id"}
 		},"required":["projectId","title"],"additionalProperties":false}`, toolIssueCreate)
-	registerTool("issue_list", "列出 issue（任意角色可读）。可按项目/状态/优先级/Track/负责人筛选；默认不含已归档。状态四态：draft（待处理）、open（进行中）、accepted（完成）、cancelled（取消）。", `{
+	registerTool("issue_list", "列出 issue（任意角色可读）。可按项目/状态/优先级/Track/负责人筛选；默认不含已归档。状态：draft（草稿）、discussing（需求讨论/定稿中）、ready（定稿待做）、in_progress（进行中）、accepted（已完成）、cancelled（已取消）；legacy accepting/rejected 显示为 in_progress、closed 显示为 accepted。", `{
 		"type":"object","properties":{
 			"projectId":{"type":"string"},
-			"status":{"type":"string","enum":["draft","open","accepted","cancelled"]},
+			"status":{"type":"string","enum":["draft","discussing","ready","in_progress","accepted","cancelled"]},
 			"track":{"type":"string"},
 			"ownerAgentId":{"type":"string"},
 			"priority":{"type":"string","enum":["high","medium","low"]},
@@ -65,7 +65,7 @@ func registerWorkTools() {
 		},"additionalProperties":false}`, toolIssueList)
 	registerTool("issue_read", "读取 issue 详情（含任务、项目摘要、完整 Playbook 与 Tracks）。任意角色可读。", `{
 		"type":"object","properties":{"issueId":{"type":"string"}},"required":["issueId"],"additionalProperties":false}`, toolIssueRead)
-	registerTool("issue_update", "更新 issue。CoS 可改全部字段（含 owner、状态、归档）；Leader 只能改自己负责 issue 的 frame 且不能带其它字段；Niuma 不可改。状态只能是 draft/open/cancelled（不能直接设 accepted；完成走 Leader 的 final_rollup 请求卡 + CoS 的 decision 批准，归档仅完成/取消可设 archived=true）。", `{
+	registerTool("issue_update", "更新 issue。CoS 可改全部字段（含 owner、状态、归档）；Leader 只能改自己负责 issue 的 frame 且不能带其它字段；Niuma 不可改。状态只能是 draft/discussing/ready/in_progress/cancelled（不能直接设 accepted；完成走 Leader 的 final_rollup 请求卡 + CoS 的 decision 批准，归档仅完成/取消可设 archived=true）。状态流转由人明确确认，系统只建议不自动翻；允许的流转：draft/discussing/ready/in_progress 之间可前进或退回（draft↔discussing↔ready→in_progress），任一活跃态可 cancelled，accepted/cancelled 可重开回 ready/in_progress/discussing。", `{
 		"type":"object","properties":{
 			"issueId":{"type":"string"},
 			"title":{"type":"string"},
@@ -75,7 +75,7 @@ func registerWorkTools() {
 			"priority":{"type":"string","enum":["high","medium","low"]},
 			"waitingOnIssueId":{"type":"string"},
 			"ownerAgentId":{"type":"string","description":"在职 leader agentId；空字符串释放负责人"},
-			"status":{"type":"string","enum":["draft","open","cancelled"]},
+			"status":{"type":"string","enum":["draft","discussing","ready","in_progress","cancelled"]},
 			"archived":{"type":"boolean"}
 		},"required":["issueId"],"additionalProperties":false}`, toolIssueUpdate)
 	registerTool("issue_owner", "issue 归属管理（仅 CoS）。CoS 可 claim（须指定在职 leader）/transfer/release，不受 in-flight 守卫拦截；目标是 active 且未归档的 leader。Leader/Niuma 不可调用（TOOL_FORBIDDEN）；leader 只能通过 issue_update 改自己负责 issue 的 Frame，其它写入受现有 task/白板 in-flight 守卫保护。", `{

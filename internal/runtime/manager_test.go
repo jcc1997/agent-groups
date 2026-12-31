@@ -787,15 +787,21 @@ func TestDSHNodeFakePluginProtocol(t *testing.T) {
 
 	m := newTestManager(t, func(deps *ManagerDeps) {
 		deps.DSHBin = wrapper
+		// This test spawns a real Node process over the DSH plugin protocol;
+		// on a loaded machine it can take well past the 5s default to report
+		// ready (READY_TIMEOUT load flake at load 20-40).
+		deps.ReadyTimeout = 30 * time.Second
+		deps.RequestTimeout = 10 * time.Second
+		deps.StopTimeout = 10 * time.Second
 	})
 	sink := newEventSink(m)
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 
 	if err := m.Spawn(ctx, specFor("dsh", "ag-node")); err != nil {
 		t.Fatalf("Spawn: %v", err)
 	}
-	sink.waitFor(t, 3*time.Second, func(ev Event) bool { return ev.Type == EventReady && ev.AgentID == "ag-node" })
+	sink.waitFor(t, 10*time.Second, func(ev Event) bool { return ev.Type == EventReady && ev.AgentID == "ag-node" })
 	if got := m.SessionID("ag-node"); got != "node-sess-ag-node" {
 		t.Fatalf("SessionID = %q, want node-sess-ag-node", got)
 	}
@@ -806,10 +812,10 @@ func TestDSHNodeFakePluginProtocol(t *testing.T) {
 	if applied != ModeFollowup {
 		t.Fatalf("applied = %q", applied)
 	}
-	sink.waitFor(t, 3*time.Second, func(ev Event) bool { return ev.Type == EventTurnFinished && ev.AgentID == "ag-node" })
+	sink.waitFor(t, 20*time.Second, func(ev Event) bool { return ev.Type == EventTurnFinished && ev.AgentID == "ag-node" })
 	// ready.json is written by the plugin only after ready_result.ok.
 	readyPath := filepath.Join(m.deps.DataDir, "agents", "ag-node", "ready.json")
-	eventually(t, 3*time.Second, func() bool { _, err := os.Stat(readyPath); return err == nil })
+	eventually(t, 20*time.Second, func() bool { _, err := os.Stat(readyPath); return err == nil })
 	if err := m.Cancel(ctx, "ag-node"); err != nil {
 		t.Fatalf("Cancel: %v", err)
 	}

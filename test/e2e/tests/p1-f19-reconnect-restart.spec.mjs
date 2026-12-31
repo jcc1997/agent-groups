@@ -441,7 +441,7 @@ test('P1 F19 disconnect + hub restart: no false idle, pending messages replay on
 
     await openShell(page, { hub, path: `/projects/${encodeURIComponent(project.id)}/issues/${encodeURIComponent(issue.id)}` });
     await expect(page.getByTestId('issue-detail')).toBeVisible({ timeout: 20_000 });
-    await expect(page.getByTestId('issue-status')).toHaveText('完成');
+    await expect(page.getByTestId('issue-status')).toHaveText('已完成');
     const taskRow = page.getByTestId('task-row').first();
     await expect(taskRow).toBeVisible({ timeout: 15_000 });
     await expect(taskRow.getByTestId('task-status')).toHaveText('完成');
