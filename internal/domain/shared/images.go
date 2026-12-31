@@ -35,3 +35,15 @@ type ImageUploadResult struct {
 	Size        int64  `json:"size"`
 	ContentType string `json:"contentType"`
 }
+
+// ImageDocRef is one knowledge-document -> image reference recorded when a doc
+// is written. Root mirrors the knowledge_read roots: project (ProjectID set),
+// agent (AgentID = the owning agent), boss. It lets an agent read an image that
+// a document it may read embeds.
+type ImageDocRef struct {
+	Root      string `json:"root"`
+	ProjectID string `json:"projectId,omitempty"`
+	AgentID   string `json:"agentId,omitempty"`
+	DocPath   string `json:"docPath"`
+	ImageID   string `json:"imageId"`
+}

@@ -115,6 +115,19 @@ func TestObsSpanNamesAndTraceIDs(t *testing.T) {
 		t.Fatalf("boss text: %v", err)
 	}
 	env.waitSends(leaderID, 1)
+	// waitSends returns as soon as the fake runtime records the wire send —
+	// before the hub settles the delivery, which is where the agent.turn span
+	// is opened and its handle recorded on the turn state. turn.finished ends
+	// that span; when it is consumed first (slow settle under load) the
+	// handle lands on an already-finished turn and is never ended, so
+	// SimpleSpanProcessor never exports it and the wait below times out.
+	// Wait for the span handle to be recorded before driving the turn events.
+	waitUntil(t, "agent.turn span opened", func() bool {
+		env.app.turnsMu.Lock()
+		defer env.app.turnsMu.Unlock()
+		st := env.app.turns[leaderID]
+		return st != nil && st.span.Valid()
+	})
 	if _, toolErr := env.callTool(leaderID, "whoami", map[string]any{}); toolErr != nil {
 		t.Fatalf("whoami: %v", toolErr)
 	}

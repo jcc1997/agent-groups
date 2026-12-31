@@ -99,3 +99,69 @@ func TestSetImageReferenceConcurrentFirstWins(t *testing.T) {
 		t.Fatalf("concurrent binding = room %q msg %q, not a single writer's pair", got.RoomID, got.MessageID)
 	}
 }
+
+// TestKnowledgeDocImageRefsReplaceListDelete pins the document→image reference
+// table contract: a rewrite replaces the doc's set (dropping stale ids), ids
+// dedupe, multiple documents can reference the same image, and a delete clears
+// only that document's refs.
+func TestKnowledgeDocImageRefsReplaceListDelete(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "hub.db"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = db.Close() }()
+	s := db.NewStore()
+	ctx := context.Background()
+
+	replace := func(root, projectID, agentID, docPath string, ids []string) {
+		t.Helper()
+		if err := s.WithTx(ctx, func(q ports.Queries) error {
+			return q.ReplaceImageDocRefs(ctx, root, projectID, agentID, docPath, ids)
+		}); err != nil {
+			t.Fatalf("ReplaceImageDocRefs(%s/%s): %v", root, docPath, err)
+		}
+	}
+
+	replace("project", "p1", "", "docs/a.md", []string{"img_1", "img_2", "img_1"})
+	replace("agent", "", "agent-a", "notes.md", []string{"img_2"})
+	replace("boss", "", "", "prefs.md", []string{"img_2"})
+
+	refs, err := s.ListImageDocRefs(ctx, "img_1")
+	if err != nil {
+		t.Fatalf("ListImageDocRefs img_1: %v", err)
+	}
+	if len(refs) != 1 || refs[0] != (shared.ImageDocRef{
+		Root: "project", ProjectID: "p1", DocPath: "docs/a.md", ImageID: "img_1",
+	}) {
+		t.Fatalf("img_1 refs = %+v", refs)
+	}
+	refs, err = s.ListImageDocRefs(ctx, "img_2")
+	if err != nil {
+		t.Fatalf("ListImageDocRefs img_2: %v", err)
+	}
+	if len(refs) != 3 {
+		t.Fatalf("img_2 refs = %+v, want 3 (project+agent+boss)", refs)
+	}
+
+	// Rewriting the project doc drops img_1 and keeps img_2.
+	replace("project", "p1", "", "docs/a.md", []string{"img_2"})
+	if refs, err = s.ListImageDocRefs(ctx, "img_1"); err != nil || len(refs) != 0 {
+		t.Fatalf("img_1 refs after rewrite = %+v err=%v, want none", refs, err)
+	}
+	if refs, err = s.ListImageDocRefs(ctx, "img_2"); err != nil || len(refs) != 3 {
+		t.Fatalf("img_2 refs after rewrite = %+v err=%v, want 3", refs, err)
+	}
+
+	// Deleting the project doc clears only that document's refs.
+	if err := s.DeleteImageDocRefs(ctx, "project", "p1", "", "docs/a.md"); err != nil {
+		t.Fatalf("DeleteImageDocRefs: %v", err)
+	}
+	if refs, err = s.ListImageDocRefs(ctx, "img_2"); err != nil || len(refs) != 2 {
+		t.Fatalf("img_2 refs after delete = %+v err=%v, want 2 (agent+boss)", refs, err)
+	}
+	// Rewriting with an empty set clears the document too.
+	replace("agent", "", "agent-a", "notes.md", nil)
+	if refs, err = s.ListImageDocRefs(ctx, "img_2"); err != nil || len(refs) != 1 {
+		t.Fatalf("img_2 refs after empty replace = %+v err=%v, want 1", refs, err)
+	}
+}

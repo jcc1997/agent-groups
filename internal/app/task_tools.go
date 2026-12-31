@@ -35,6 +35,9 @@ type TaskReadResult struct {
 	Playbook     string               `json:"playbook"`
 	PlaybookInfo TaskReadPlaybookInfo `json:"playbookInfo"`
 	Issue        shared.Issue         `json:"issue"`
+	// Notes is the additive task_notes projection (oldest first), omitted when
+	// the task has no notes.
+	Notes []shared.TaskNote `json:"notes,omitempty"`
 }
 
 // taskTxBeforeRecheckHook is a test seam invoked at the start of a task
@@ -419,9 +422,13 @@ func toolTaskRead(ctx context.Context, a *App, agentID string, raw json.RawMessa
 		playbook = res.Playbook
 		info.Hint = "完整 Playbook 已内联在 playbook 字段"
 	}
+	notes, nerr := a.store.ListTaskNotes(ctx, task.ID)
+	if nerr != nil {
+		return nil, internal(nerr)
+	}
 	return TaskReadResult{
 		Task: decorated, Project: res.Project, Playbook: playbook,
-		PlaybookInfo: info, Issue: res.Issue,
+		PlaybookInfo: info, Issue: res.Issue, Notes: notes,
 	}, nil
 }
 
