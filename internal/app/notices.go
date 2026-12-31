@@ -558,7 +558,7 @@ func (a *App) pushNoticeIfIdleLocked(ctx context.Context, agentID string) {
 	// Check idle before any notice build/scan; busy agents are left to the
 	// idle transition hook instead of polling every delivery window.
 	if agent, found, err := a.store.GetAgent(ctx, agentID); err != nil || !found ||
-		agent.Status != shared.AgentIdle || a.hasInflight(agentID) {
+		agent.Status != shared.AgentIdle || a.hasInflight(agentID) || a.compactBlocksDelivery(agentID) {
 		return
 	}
 	// If an older notice snapshot row is still pending, replay it first: it

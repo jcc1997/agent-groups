@@ -190,5 +190,7 @@ func (a *App) tryRecoverAgentFromError(ctx context.Context, agent shared.Agent, 
 		"evidence", evidence, "nodeProcessState", processState, "countInWindow", count+1)
 	a.scheduleNoticeCheck(ctx, agent.ID)
 	a.triggerPendingRestart(ctx, agent.ID)
+	// A queued compact intent (#54 C2a) runs now that the agent is idle.
+	a.triggerPendingCompact(ctx, agent.ID)
 	return true
 }

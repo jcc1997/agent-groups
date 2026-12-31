@@ -10,6 +10,8 @@ import type { RoomDraft } from '../../lib/drafts'
 import {
   boardReferenceId,
   createTokenElement,
+  hasLegacySkillCommand,
+  hasLegacySkillSlug,
   parseBoardReference,
   parseComposerTrigger,
   readTokens,
@@ -49,7 +51,7 @@ const props = defineProps<{
   onIssueQuery?: (query: string | null) => void
   /** Selected skill ids for the room's agent(s); omitted = every enabled repo skill. */
   skillIds?: string[]
-  /** Real shared skill repository rows (from stores/skills) — drives the `/` and `/skill` candidates. */
+  /** Real shared skill repository rows (from stores/skills) — drives the `$` skill candidates. */
   skillOptions?: { id: string; name?: string; description?: string; enabled?: boolean }[]
   /** Show the image attach/paste/drop entry (the send path must upload the files). */
   allowImages?: boolean
@@ -105,6 +107,8 @@ const ownedPreviewUrls = new Set<string>()
 let lastImagesSig: string | null = null
 let lastReferenceSig: string | null = null
 const trigger = ref<ComposerTriggerState | null>(null)
+/** One-line nudge when the user types the old `/skill` syntax (skills moved to `$`). */
+const legacySkillHint = ref('')
 /** Escape / outside click hides the popover without erasing the typed text. */
 const dismissed = ref(false)
 const activeIndex = ref(0)
@@ -402,12 +406,24 @@ function syncIssueQuery(next: string | null) {
   props.onIssueQuery?.(next)
 }
 function updateTrigger() {
-  trigger.value = parseComposerTrigger(editor.value?.innerText ?? '')
+  const text = editor.value?.innerText ?? ''
+  trigger.value = parseComposerTrigger(text)
+  updateLegacySkillHint(text)
   dismissed.value = false
   activeIndex.value = 0
   const issueQuery = trigger.value?.kind === 'issue-ref' ? trigger.value.query : null
   syncIssueQuery(issueQuery)
   if (trigger.value?.kind === 'issue-ref') props.onIssueRefOpen?.()
+}
+
+function updateLegacySkillHint(text: string) {
+  const skillIds = (props.skillOptions || []).map((skill) => skill.id)
+  if (!hasLegacySkillCommand(text) && !hasLegacySkillSlug(text, skillIds)) {
+    legacySkillHint.value = ''
+    return
+  }
+  const example = (props.skillOptions || []).find((skill) => skill.enabled !== false)?.id || 'grill-requirements'
+  legacySkillHint.value = `skill 触发已改为 $，例：$${example}`
 }
 /**
  * Plain text of the editor. `innerText` keeps the user's line breaks (a
@@ -464,6 +480,7 @@ async function send(): Promise<void> {
   reference.value = null
   if (editor.value) editor.value.replaceChildren()
   trigger.value = null
+  legacySkillHint.value = ''
   dismissed.value = false
   activeIndex.value = 0
   props.onUpdate('')
@@ -984,6 +1001,12 @@ watch(
         </div>
       </div>
     </div>
+    <p
+      v-if="legacySkillHint"
+      class="composer-skill-hint"
+      role="status"
+      data-testid="composer-skill-hint"
+    >{{ legacySkillHint }}</p>
     <ComposerCandidates
       v-if="popoverOpen"
       :id="listboxId"

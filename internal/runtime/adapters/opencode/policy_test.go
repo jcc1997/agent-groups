@@ -18,13 +18,20 @@ func TestClassifyProviderError(t *testing.T) {
 		wantCode  string
 		retryable bool
 	}{
-		{"free-limit", opencodeError{Type: "provider.free-limit", Message: "Free usage limit reached", Status: 429}, "TURN_FAILED", true},
-		{"quota", opencodeError{Type: "provider.quota", Message: "quota exhausted", Status: 429}, "TURN_FAILED", true},
-		{"rate", opencodeError{Type: "provider.rate-limit", Message: "rate limit", Status: 429}, "TURN_FAILED", true},
+		{"free-limit", opencodeError{Type: "provider.free-limit", Message: "Free usage limit reached", Status: 429}, "RATE_LIMITED", false},
+		{"quota", opencodeError{Type: "provider.quota", Message: "quota exhausted", Status: 429}, "RATE_LIMITED", false},
+		{"rate", opencodeError{Type: "provider.rate-limit", Message: "rate limit", Status: 429}, "RATE_LIMITED", false},
+		{"rate-limit type only", opencodeError{Type: "provider.rate-limit", Message: "slow down", Status: 0}, "RATE_LIMITED", false},
+		{"http 429", opencodeError{Type: "provider.error", Message: "Too Many Requests", Status: 429}, "RATE_LIMITED", false},
+		{"rate limit message", opencodeError{Type: "provider.error", Message: "Rate limit exceeded", Status: 0}, "RATE_LIMITED", false},
+		{"usage limit message", opencodeError{Type: "provider.error", Message: "usage limit reached", Status: 0}, "RATE_LIMITED", false},
+		{"concurrency limit message", opencodeError{Type: "provider.error", Message: "workspace concurrency limit (current limit: 20)", Status: 0}, "RATE_LIMITED", false},
 		{"auth", opencodeError{Type: "provider.auth", Message: "This API key has expired", Status: 401}, "AUTH_REQUIRED", false},
 		{"forbidden", opencodeError{Type: "provider.error", Message: "forbidden", Status: 403}, "AUTH_REQUIRED", false},
 		{"model", opencodeError{Type: "provider.model-not-found", Message: "Model unavailable", Status: 404}, "MODEL_UNAVAILABLE", false},
+		{"model not found message", opencodeError{Type: "provider.error", Message: "model not found", Status: 0}, "MODEL_UNAVAILABLE", false},
 		{"unknown", opencodeError{Type: "provider.error", Message: "boom", Status: 500}, "TURN_FAILED", false},
+		{"internal server error", opencodeError{Type: "provider.error", Message: "internal server error", Status: 500}, "TURN_FAILED", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
