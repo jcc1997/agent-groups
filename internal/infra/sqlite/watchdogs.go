@@ -148,3 +148,23 @@ func (c *conn) ClaimDueWatchdog(ctx context.Context, id, expectedNextFireAt, now
 	}
 	return n > 0, nil
 }
+
+// ExpireWatchdog atomically retires an active watchdog whose expiresAt passed:
+// compare-and-set on (status=active, next_fire_at=expected) sets status=expired
+// and clears next_fire_at without firing or touching fire_count.
+func (c *conn) ExpireWatchdog(ctx context.Context, id, expectedNextFireAt, now string) (bool, error) {
+	res, err := c.exec(ctx,
+		`UPDATE watchdogs
+		    SET status = ?, next_fire_at = NULL, updated_at = ?
+		  WHERE id = ? AND status = ? AND COALESCE(next_fire_at, '') = ?`,
+		shared.WatchdogExpired, now,
+		id, shared.WatchdogActive, expectedNextFireAt)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}

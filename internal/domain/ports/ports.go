@@ -237,6 +237,11 @@ type Queries interface {
 	// updated_at=now and incrementing fire_count. It reports whether this call
 	// won; concurrent or repeated claims on the same firing return false.
 	ClaimDueWatchdog(ctx context.Context, id, expectedNextFireAt, now, nextFireAt, newStatus string) (bool, error)
+	// ExpireWatchdog atomically retires an active watchdog whose expiresAt has
+	// passed: compare-and-set on (status=active, next_fire_at=expected) sets
+	// status=expired and clears next_fire_at without firing or touching
+	// fire_count. It reports whether this call won.
+	ExpireWatchdog(ctx context.Context, id, expectedNextFireAt, now string) (bool, error)
 
 	// ----- audit -----
 	InsertAudit(ctx context.Context, actorID, action, target, detail, createdAt string) error
