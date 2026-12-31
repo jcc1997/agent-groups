@@ -361,7 +361,7 @@ describe('issue detail page', () => {
     expect(router.currentRoute.value.fullPath).toBe('/rooms/leader-1')
   })
 
-  it('maps legacy closed to 完成 and unowned issues to 未指派', async () => {
+  it('maps legacy closed to 已完成 and unowned issues to 未指派', async () => {
     const hub = makeHub({
       issues: [
         detailIssue({
@@ -374,7 +374,7 @@ describe('issue detail page', () => {
       ],
     })
     const { wrapper } = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
-    expect(wrapper.get('[data-testid="issue-status"]').text()).toBe('完成')
+    expect(wrapper.get('[data-testid="issue-status"]').text()).toBe('已完成')
     const owner = wrapper.get('[data-testid="issue-owner"]')
     expect(owner.text()).toContain('未指派')
     expect(owner.text()).toContain('未分配负责人')
@@ -919,7 +919,7 @@ describe('issue detail feedback 061-065', () => {
     expect(owner.attributes('title')).toContain('Claude Code')
 
     const status = tags.get('[data-testid="issue-status"]')
-    expect(status.text()).toBe('进行中')
+    expect(status.text()).toBe('需求讨论 / 定稿中')
 
     const priorityTag = tags.get('[data-testid="issue-priority-tag"]')
     expect(priorityTag.text()).toContain('优先级')

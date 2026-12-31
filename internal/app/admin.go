@@ -486,7 +486,8 @@ func (a *App) BossCancelIssue(ctx context.Context, issueID, reason string) (shar
 }
 
 // BossReopenIssue implements POST /api/v1/issues/{id}/reopen: accepted/closed/
-// cancelled issues reopen to open (进行中).
+// cancelled issues reopen to ready (定稿待做) so they go back into the queue;
+// #71: a reopened issue is not "in progress" until work actually restarts.
 func (a *App) BossReopenIssue(ctx context.Context, issueID string) (shared.Issue, error) {
 	req, found, err := a.store.GetIssue(ctx, issueID)
 	if err != nil {
@@ -499,7 +500,7 @@ func (a *App) BossReopenIssue(ctx context.Context, issueID string) (shared.Issue
 		return shared.Issue{}, shared.Conflict("only accepted, closed, or cancelled issues can be reopened").
 			WithHint("current status: " + req.Status)
 	}
-	status := shared.IssueOpen
+	status := shared.IssueReady
 	return a.updateIssueBy(ctx, shared.BossMemberID, issueID, IssuePatchInput{Status: &status}, issueUpdateOptions{
 		auditAction: "issue.reopen", publishAction: "reopen", convergeSource: "reopen", notifyBoss: true,
 	})

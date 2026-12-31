@@ -124,6 +124,11 @@ func TestCancelDuringSlowPromptReturnsPromptly(t *testing.T) {
 	}
 	waitTextContains(t, h, 5*time.Second, "echo=after cancel")
 	waitTurnEnd(t, h, "r2", "end_turn")
+	// The fake records prompt_abandoned from the cancelled HTTP request's
+	// context callback. Under load that goroutine can be scheduled after the
+	// adapter has already reported the cancel; stop kills the fake process
+	// group, so wait for the record before stopping (assertions unchanged).
+	waitRecord(t, recordPath, "prompt_abandoned", func(r map[string]any) bool { return r["text"] == "slow cancel" }, 10*time.Second)
 	h.Send(t, adapterproto.Inbound{Type: "stop"})
 	if err := h.WaitExit(t, 5*time.Second); err != nil {
 		t.Fatalf("adapter exit: %v", err)
@@ -212,6 +217,11 @@ func TestSlowSteerDoesNotBlockCancel(t *testing.T) {
 	if elapsed := time.Since(start); elapsed > 1500*time.Millisecond {
 		t.Fatalf("cancel during slow steer took %s, want < 1.5s", elapsed)
 	}
+	// The fake records prompt_abandoned from the cancelled HTTP request's
+	// context callback. Under load that goroutine can be scheduled after the
+	// adapter has already reported the cancel; stop kills the fake process
+	// group, so wait for the record before stopping (assertions unchanged).
+	waitRecord(t, recordPath, "prompt_abandoned", func(r map[string]any) bool { return r["text"] == "slow steer" }, 10*time.Second)
 
 	h.Send(t, adapterproto.Inbound{Type: "stop"})
 	if err := h.WaitExit(t, 5*time.Second); err != nil {

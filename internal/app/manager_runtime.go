@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"agent-groups/internal/domain/shared"
+	"agent-groups/internal/platform/id"
 )
 
 // Manager runtime controls (2026-12-27): every agent has one manager — a
@@ -66,6 +67,69 @@ func normalizeContinueNote(note string) (string, *shared.Error) {
 		return "", shared.BadArg("note is too long (max 1000 characters)")
 	}
 	return note, nil
+}
+
+// continueNoteTaskPrefix marks a task note that came from a worker_continue
+// note so readers can tell it apart from ordinary task_note entries.
+const continueNoteTaskPrefix = "worker_continue note: "
+
+// recordWorkerContinueNote makes a manager's worker_continue note visible
+// beyond the continue reminder (feedback #86 T4). Preferred target: the niuma's
+// current in_progress task, recorded as a task_notes row. When no in_progress
+// task exists it falls back to the niuma's latest blocked task, and finally to
+// an audit-only record so the note is never dropped silently. Best-effort: any
+// failure is logged and swallowed; it must never block or roll back the
+// continue itself. It returns the recorded task id (or "audit" for the audit
+// fallback) and the task note id when one was written.
+func (a *App) recordWorkerContinueNote(ctx context.Context, actor, target shared.Agent, note string) (recorded, noteID string) {
+	if strings.TrimSpace(note) == "" {
+		return "", ""
+	}
+	tasks, err := a.store.ListTasksByOwner(ctx, target.ID)
+	if err != nil {
+		a.log.Warn("worker_continue note: list tasks failed", "agentId", target.ID, "error", err)
+		return "", ""
+	}
+	var chosen *shared.Task
+	for i := range tasks {
+		if tasks[i].Status == shared.TaskInProgress {
+			chosen = &tasks[i]
+			break
+		}
+	}
+	if chosen == nil {
+		for i := range tasks {
+			if tasks[i].Status == shared.TaskBlocked {
+				chosen = &tasks[i]
+				break
+			}
+		}
+	}
+	if chosen != nil {
+		row := shared.TaskNote{
+			ID:        id.New("tnote"),
+			TaskID:    chosen.ID,
+			AuthorID:  actor.ID,
+			Text:      continueNoteTaskPrefix + note,
+			CreatedAt: nowString(),
+		}
+		if ierr := a.store.InsertTaskNote(ctx, row); ierr != nil {
+			a.log.Warn("worker_continue note: task note insert failed", "taskId", chosen.ID, "error", ierr)
+			return "", ""
+		}
+		// Mirror the task_note tool's audit (target = task id) so the note also
+		// shows up in the issue change feed.
+		a.audit(ctx, a.store, actor.ID, "task.note", chosen.ID, map[string]any{
+			"noteId": row.ID, "via": "worker_continue",
+		})
+		return chosen.ID, row.ID
+	}
+	// No task to attach the note to: keep a queryable audit record instead of
+	// dropping it silently.
+	a.audit(ctx, a.store, actor.ID, "agent.continue.note", target.ID, map[string]any{
+		"note": note, "via": "worker_continue",
+	})
+	return "audit", ""
 }
 
 // loadOwnedNiuma resolves the caller and one niuma it owns (leader-only).
@@ -270,9 +334,18 @@ func toolWorkerContinue(ctx context.Context, a *App, agentID string, raw json.Ra
 	if serr != nil {
 		return nil, serr
 	}
-	return map[string]any{
+	out := map[string]any{
 		"agent": compactAgent(detail.Agent), "status": detail.Agent.Status, "continued": true,
-	}, nil
+	}
+	// Feedback #86 T4: also record the note where task/issue readers can find
+	// it. Best-effort only — recording failure never blocks the continue.
+	if recorded, noteID := a.recordWorkerContinueNote(ctx, actor, niuma, note); recorded != "" {
+		out["noteRecorded"] = recorded
+		if noteID != "" {
+			out["noteId"] = noteID
+		}
+	}
+	return out, nil
 }
 
 func toolWorkerResetSession(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {

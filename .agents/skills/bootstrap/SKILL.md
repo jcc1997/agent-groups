@@ -13,11 +13,11 @@ description: Start working on the Agent Groups repository as a Leader. Use once 
 
 按顺序读，读到能开工为止：
 
-1. [当前目标](../../../docs/project/strategy.md)：这个阶段要交出什么。
-2. [PRD](../../../docs/project/prd.md) 第 7、9 部分：验收口径、模块表和批次、9.4 的规则索引。
-3. [Playbook](../../../docs/project/playbook.md)：六个词（Track、Frame、Brief、Handback、Rollup、Proposal）在我们项目里具体是什么。
-4. [AGENTS.md](../../../AGENTS.md) 其余部分：架构分层、数据目录、Runtime 标准。
-5. `git log --oneline -15 origin/main` 和最近的 PR：上一批做到哪、还有什么没做。
+1. [Playbook](../../../docs/project/playbook.md)：六个词（Track、Frame、Brief、Handback、Rollup、Proposal）在我们项目里具体是什么。
+2. [AGENTS.md](../../../AGENTS.md) 其余部分：架构分层、数据目录、Runtime 标准。
+3. `git log --oneline -15 origin/main` 和最近的 PR：上一批做到哪、还有什么没做。
+
+> 原「当前目标」（`docs/project/strategy.md`）与「PRD」（`docs/project/prd.md`）两篇已于 2026-12-30 过期删除（历史见 Hub 项目知识库 git 历史）；现状从 Playbook、`docs/README.md` 和当前 issue 看起。
 
 文档和现场不一致时，以代码和 git 记录为准，把差异修掉或记下来。
 

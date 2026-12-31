@@ -55,11 +55,31 @@ func readRepoFileForPromptTest(t *testing.T, rel string) string {
 	return string(raw)
 }
 
+// assertRepoPlaybookIsPointerPage pins that docs/project/playbook.md is only a
+// short pointer page: the Hub project Playbook is the single authoritative
+// source (see docs/information-architecture.md §3), so the repo page must not
+// carry the full Playbook body again.
+func assertRepoPlaybookIsPointerPage(t *testing.T, playbook string) {
+	t.Helper()
+	for _, want := range []string{"Hub 项目 Playbook", "唯一权威源"} {
+		if !strings.Contains(playbook, want) {
+			t.Fatalf("docs/project/playbook.md pointer page missing %q", want)
+		}
+	}
+	for _, heading := range []string{"## Track\n", "## Frame\n", "## Brief\n", "## Handback\n", "## Rollup\n", "## Proposal\n"} {
+		if strings.Contains(playbook, heading) {
+			t.Fatalf("docs/project/playbook.md must be a pointer page, but still carries Playbook body heading %q", strings.TrimSpace(heading))
+		}
+	}
+}
+
 // TestPromptV10RollupConsistentAcrossCommonGlossaryPlaybook pins that the
-// fixed CommonPrompt, docs/glossary.md and the canonical Playbook all agree:
+// fixed CommonPrompt and docs/glossary.md agree on the Rollup vocabulary:
 // default Rollup = task-by-task status; an acceptance Rollup for a frozen
 // snapshot is a separate artifact. The old conclusion/options-first wording
-// must stay gone.
+// must stay gone. docs/project/playbook.md is now only a pointer to the Hub
+// project Playbook (the single authoritative source), so it is asserted to be
+// a pointer page instead of carrying the Rollup anchors itself.
 func TestPromptV10RollupConsistentAcrossCommonGlossaryPlaybook(t *testing.T) {
 	common := CommonPrompt()
 	if !strings.Contains(common, "task-by-task status") || !strings.Contains(common, "acceptance Rollup") {
@@ -70,53 +90,59 @@ func TestPromptV10RollupConsistentAcrossCommonGlossaryPlaybook(t *testing.T) {
 	}
 
 	glossary := readRepoFileForPromptTest(t, "docs/glossary.md")
-	playbook := readRepoFileForPromptTest(t, "docs/project/playbook.md")
-	for name, text := range map[string]string{"glossary": glossary, "playbook": playbook} {
-		for _, want := range []string{"task-by-task status", "验收 Rollup", "acceptance Rollup"} {
-			if !strings.Contains(text, want) {
-				t.Fatalf("%s missing Rollup anchor %q", name, want)
-			}
+	for _, want := range []string{"task-by-task status", "验收 Rollup", "acceptance Rollup"} {
+		if !strings.Contains(glossary, want) {
+			t.Fatalf("glossary missing Rollup anchor %q", want)
 		}
-		if strings.Contains(text, "结论式汇报") {
-			t.Fatalf("%s still carries the old conclusion-style Rollup wording", name)
-		}
+	}
+	if strings.Contains(glossary, "结论式汇报") {
+		t.Fatalf("glossary still carries the old conclusion-style Rollup wording")
 	}
 	if !strings.Contains(glossary, "默认是任务逐项状态") {
 		t.Fatalf("glossary does not define the task-by-task default Rollup")
 	}
-	if !strings.Contains(playbook, "日常 Rollup 默认按任务状态") {
-		t.Fatalf("playbook does not define the task-by-task default Rollup")
+
+	playbook := readRepoFileForPromptTest(t, "docs/project/playbook.md")
+	assertRepoPlaybookIsPointerPage(t, playbook)
+	if strings.Contains(playbook, "结论式汇报") {
+		t.Fatalf("docs/project/playbook.md pointer page still carries the old conclusion-style Rollup wording")
 	}
 }
 
-// TestRepoPlaybookSixSectionsAndRepoPractices pins that our own Playbook uses
-// the six-section prompt-v10 structure and keeps the repository's actual
-// practices (ship-change, checks, merge/release, mechanical-change review).
+// TestRepoPlaybookSixSectionsAndRepoPractices pins that docs/project/playbook.md
+// is a short pointer page to the Hub project Playbook (single authoritative
+// source), and that the repository's actual practices still live on repository
+// authoritative pages (AGENTS.md, docs/README.md, docs/engineering/*,
+// docs/information-architecture.md). The six-section Playbook body and the
+// Handback/Rollup wording now live in the Hub project Playbook, not here.
 func TestRepoPlaybookSixSectionsAndRepoPractices(t *testing.T) {
 	playbook := readRepoFileForPromptTest(t, "docs/project/playbook.md")
-	last := -1
-	for _, heading := range []string{"## Track\n", "## Frame\n", "## Brief\n", "## Handback\n", "## Rollup\n", "## Proposal\n"} {
-		idx := strings.Index(playbook, heading)
-		if idx < 0 || idx <= last {
-			t.Fatalf("docs/project/playbook.md missing or out-of-order heading %q", strings.TrimSpace(heading))
-		}
-		last = idx
-	}
-	for _, want := range []string{
-		"ship-change", "scripts/dev/task-new.sh", "make check", "make e2e", "make verify",
-		"合并", "发布", "release.md", "机械改动", "不派复核人",
-		"先问再做：发布、删除、花钱、对外发消息",
-		"没做到和没验证的写在最前",
-		"对着 Brief 逐条写结果，附上别人打得开的链接",
-		"有变化就说：做完了什么、卡在哪、接下来做什么",
-		"对着 Frame 逐条写结果和证据",
-		"背景、几个方案和代价、推荐哪个",
-	} {
-		if !strings.Contains(playbook, want) {
-			t.Fatalf("docs/project/playbook.md missing repo practice %q", want)
-		}
+	assertRepoPlaybookIsPointerPage(t, playbook)
+	if !strings.Contains(playbook, "information-architecture.md") {
+		t.Fatalf("docs/project/playbook.md pointer page should point to docs/information-architecture.md")
 	}
 	if strings.Contains(playbook, "列出项目的工作轨道") || strings.Contains(playbook, "接任务时如何框定") {
 		t.Fatalf("docs/project/playbook.md still has generic starter placeholder text")
+	}
+
+	var repoDocs strings.Builder
+	for _, rel := range []string{
+		"AGENTS.md",
+		"docs/README.md",
+		"docs/engineering/ci.md",
+		"docs/engineering/release.md",
+		"docs/information-architecture.md",
+	} {
+		repoDocs.WriteString(readRepoFileForPromptTest(t, rel))
+		repoDocs.WriteString("\n")
+	}
+	corpus := repoDocs.String()
+	for _, want := range []string{
+		"ship-change", "scripts/dev/task-new.sh", "make check", "make e2e", "make verify",
+		"合并", "发布", "release.md", "机械改动", "不派复核人",
+	} {
+		if !strings.Contains(corpus, want) {
+			t.Fatalf("repository authoritative pages missing repo practice %q", want)
+		}
 	}
 }
