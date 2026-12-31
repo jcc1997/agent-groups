@@ -37,6 +37,9 @@ on:
 
 permissions:
   contents: read
+  # Read PR title/body (for the "关联 issue #NN" column via `gh pr view`);
+  # still read-only.
+  pull-requests: read
 
 concurrency:
   group: preview-${{ inputs.name }}
