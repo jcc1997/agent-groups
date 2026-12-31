@@ -238,6 +238,12 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/token/rotate", s.requireBoss(http.HandlerFunc(s.handleRotateToken)))
 	mux.Handle("GET /api/v1/autogit/status", s.requireBoss(http.HandlerFunc(s.handleGitStatus)))
 
+	// Dashboard read APIs (issue 99): Boss token only.
+	mux.Handle("GET /api/v1/dashboard/summary", s.requireBoss(http.HandlerFunc(s.handleDashboardSummary)))
+	mux.Handle("GET /api/v1/dashboard/leaders", s.requireBoss(http.HandlerFunc(s.handleDashboardLeaders)))
+	mux.Handle("GET /api/v1/dashboard/series", s.requireBoss(http.HandlerFunc(s.handleDashboardSeries)))
+	mux.Handle("GET /api/v1/dashboard/pending", s.requireBoss(http.HandlerFunc(s.handleDashboardPending)))
+
 	// Shared MCP endpoint for all runtimes (agent token, D3 §1).
 	mux.Handle("POST /mcp", s.requireAgent(http.HandlerFunc(s.handleMCP)))
 

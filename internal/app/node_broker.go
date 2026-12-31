@@ -50,7 +50,11 @@ type nodePending struct {
 	nodeID    string
 	agentID   string
 	frameType string // M6.4: lets a ProcessState-less ack default by command kind
-	ch        chan nodewire.Ack
+	// processStateAtSend is the node-reported state when the command was sent ("" =
+	// unknown). A snapshot can arrive before the ack, so the ack is judged against
+	// this state, not against the state at ack time.
+	processStateAtSend string
+	ch                 chan nodewire.Ack
 }
 
 // nodeAgentProjection is one agent's latest in-memory runtime projection
@@ -100,6 +104,10 @@ type nodeBroker struct {
 	// ack.ProcessState / event.SessionID. Pure memory, never persisted.
 	snapshots map[string]map[string]nodeAgentProjection
 	nodeBoot  map[string]string
+	// runtimeStarts are queued runtime-start changes, applied after mu is released
+	// (see flushRuntimeStarts). flushMu keeps batches in queue order.
+	runtimeStarts []runtimeStartTransition
+	flushMu       sync.Mutex
 
 	// startAckTimeout is a test seam for nodeStartAckTimeout (wake timeout test).
 	startAckTimeout time.Duration
@@ -686,9 +694,10 @@ func (b *nodeBroker) HandleFrame(nodeID string, frame nodewire.Frame) {
 		p, ok = b.pending[ack.CommandID]
 		if ok && p.nodeID == nodeID {
 			delete(b.pending, ack.CommandID)
-			b.applyAckCommandLocked(p.agentID, nodeID, ack, p.frameType)
+			b.applyAckCommandLocked(p.agentID, nodeID, ack, p.frameType, p.processStateAtSend)
 		}
 		b.mu.Unlock()
+		b.flushRuntimeStarts()
 		if !ok {
 			return
 		}
@@ -797,13 +806,20 @@ func (b *nodeBroker) failPendingForNode(nodeID string) {
 
 // ----- helpers -----
 
+// snapshotProcessStateLocked returns the node-reported processState for one agent on
+// one node, or "" when unknown. Caller holds b.mu.
+func (b *nodeBroker) snapshotProcessStateLocked(nodeID, agentID string) string {
+	return b.snapshots[nodeID][agentID].ProcessState
+}
+
 func (b *nodeBroker) sendAndWait(ctx context.Context, nodeID, agentID string, frame nodewire.Frame, timeout time.Duration) (nodewire.Ack, error) {
 	if frame.ID == "" {
 		return nodewire.Ack{}, internal(fmt.Errorf("node frame %s has no command id", frame.Type))
 	}
 	ch := make(chan nodewire.Ack, 1)
 	b.mu.Lock()
-	b.pending[frame.ID] = nodePending{nodeID: nodeID, agentID: agentID, frameType: frame.Type, ch: ch}
+	b.pending[frame.ID] = nodePending{nodeID: nodeID, agentID: agentID, frameType: frame.Type,
+		processStateAtSend: b.snapshotProcessStateLocked(nodeID, agentID), ch: ch}
 	b.mu.Unlock()
 	if err := b.app.SendNodeFrame(ctx, nodeID, frame); err != nil {
 		b.removePending(frame.ID)
@@ -921,6 +937,7 @@ func (b *nodeBroker) applySnapshot(nodeID string, agents []nodewire.AgentSnapsho
 }
 
 func (b *nodeBroker) applySnapshotWithBoot(nodeID, bootID string, agents []nodewire.AgentSnapshot) {
+	defer b.flushRuntimeStarts()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	bootID = strings.TrimSpace(bootID)
@@ -1048,6 +1065,7 @@ func (b *nodeBroker) applySnapshotLocked(nodeID string, agents []nodewire.AgentS
 		if bootID == "" {
 			bootID = prev.BootID
 		}
+		b.queueRuntimeStartLocked(agentID, decideRuntimeStart(prev.ProcessState, strings.TrimSpace(snap.ProcessState)))
 		next[agentID] = nodeAgentProjection{
 			AgentID:                  agentID,
 			Status:                   snap.Status,
@@ -1161,7 +1179,7 @@ func applyTurnActiveLocked(p *nodeAgentProjection, active *bool, token, bootID s
 // sessionId/runtimeVersion always; processState from Ack.ProcessState, or a
 // command-kind default when an older node omits it (start/deliver→active,
 // stop→stopped, cancel→unchanged). Error acks never change the process state.
-func (b *nodeBroker) applyAckCommandLocked(agentID, nodeID string, ack nodewire.Ack, frameType string) {
+func (b *nodeBroker) applyAckCommandLocked(agentID, nodeID string, ack nodewire.Ack, frameType, sentState string) {
 	if agentID == "" {
 		return
 	}
@@ -1191,6 +1209,7 @@ func (b *nodeBroker) applyAckCommandLocked(agentID, nodeID string, ack nodewire.
 			state = nodewire.ProcessStateStopped
 		}
 	}
+	b.queueRuntimeStartLocked(agentID, decideCommandRuntimeStart(frameType, sentState, b.snapshots[nodeID][agentID].ProcessState, state))
 	b.upsertProjectionLocked(nodeID, agentID, func(p *nodeAgentProjection) {
 		if state != "" {
 			p.ProcessState = state
