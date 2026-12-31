@@ -17,6 +17,7 @@ import type { ChatMessage as ApiChatMessage } from './api/types'
 export type RoomKind = 'direct'
 
 export type Route =
+  | { name: 'dashboard' }
   | { name: 'leaders' }
   | { name: 'leader'; leaderId: string; room: RoomKind; thread?: string; hash?: string }
   | { name: 'leader-config'; leaderId: string }
