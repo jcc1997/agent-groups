@@ -462,8 +462,8 @@ func (a *Adapter) emitMCPConfig() bool {
 // model; TestFallbackPlatformToolsMatchesRegistry keeps it in sync and guards
 // against re-adding deleted tools such as memory_capture.
 var fallbackPlatformTools = []string{
-	"agent_create", "agent_delete", "agent_get", "agent_list",
-	"agent_continue", "agent_restart", "agent_reset_session",
+	"agent_compact", "agent_create", "agent_delete", "agent_get", "agent_list",
+	"agent_continue", "agent_request_compact", "agent_restart", "agent_reset_session",
 	"agent_start", "agent_stop", "agent_update",
 	"board_edit", "board_read",
 	"delivery_requeue",
@@ -487,7 +487,7 @@ var fallbackPlatformTools = []string{
 	"task_search", "task_status", "task_update", "token_usage",
 	"watchdog_cancel", "watchdog_create", "watchdog_list", "watchdog_update",
 	"whoami", "work_overview",
-	"worker_archive", "worker_config", "worker_continue", "worker_list",
+	"worker_archive", "worker_compact", "worker_config", "worker_continue", "worker_list",
 	"worker_reset_session", "worker_restart", "worker_spawn", "worker_start", "worker_stop",
 }
 
@@ -1114,15 +1114,20 @@ func (a *Adapter) handleClaudeResult(ctx context.Context, gen int, ev *claudeEve
 		if code == "" {
 			code = "RUNTIME_ERROR"
 		}
+		retryable := false
 		if authFailure {
 			code = "AUTH_REQUIRED"
 		} else {
-			code, _ = adapterutil.NormalizeError(code, message, false)
+			code, retryable = adapterutil.NormalizeError(code, message, false)
 		}
 		// Exactly one terminal error event per failed turn: auth precedence is
 		// decided before classification and FinishTurn emits the sole event.
 		a.turns.SetUsage(usage)
-		a.turns.FinishTurn("error", map[string]any{"code": code, "message": adapterutil.Truncate(redact(message), 2000)}, "")
+		a.turns.FinishTurn("error", map[string]any{
+			"code":      code,
+			"message":   adapterutil.Truncate(redact(message), 2000),
+			"retryable": retryable,
+		}, "")
 		return
 	}
 	if a.turns.ActiveTurn() == nil {

@@ -3,6 +3,7 @@ package claude
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"strings"
 	"testing"
@@ -108,5 +109,71 @@ func TestDrainStartupLinesFiltersGenerations(t *testing.T) {
 	a.claudeLines <- claudeLine{gen: 2, data: []byte(`{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["new error"]}`)}
 	if got := a.drainStartupLines(2); got != "new error" {
 		t.Fatalf("drainStartupLines(2) = %q, want new error", got)
+	}
+}
+
+// TestHandleClaudeResultRateLimited verifies a failed result whose message
+// describes a rate/concurrency limit is normalized to RATE_LIMITED with an
+// explicit non-retryable error event.
+func TestHandleClaudeResultRateLimited(t *testing.T) {
+	cases := []struct {
+		name string
+		line string
+	}{
+		{"rate_limit_error", `{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["rate_limit_error: Rate limit exceeded"]}`},
+		{"concurrency limit", `{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["workspace concurrency limit (current limit: 20)"]}`},
+		{"quota", `{"type":"result","subtype":"error_during_execution","is_error":true,"result":"quota exceeded"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			emit := adapterutil.NewEmitter(&out)
+			turns := adapterutil.NewTurnEngine(adapterutil.TurnEngineConfig{
+				TurnTimeout: time.Minute,
+				Emitter:     emit,
+			})
+			turns.SetHost(testTurnHost{})
+			a := &Adapter{
+				sessionID: "sess-current",
+				emit:      emit,
+				errWriter: io.Discard,
+				proc:      &procHandle{gen: 1},
+				turns:     turns,
+			}
+			turns.HandleSend(adapterproto.Inbound{Type: "send", RequestID: "r1", Text: "hi", Mode: "followup"}, "followup")
+			out.Reset()
+			a.handleClaudeLine(context.Background(), claudeLine{gen: 1, data: []byte(tc.line)})
+
+			var found bool
+			for _, raw := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+				if raw == "" {
+					continue
+				}
+				var frame struct {
+					Type  string `json:"type"`
+					Event string `json:"event"`
+					Data  struct {
+						Code      string `json:"code"`
+						Retryable *bool  `json:"retryable"`
+					} `json:"data"`
+				}
+				if err := json.Unmarshal([]byte(raw), &frame); err != nil {
+					t.Fatalf("unmarshal frame %q: %v", raw, err)
+				}
+				if frame.Type != "event" || frame.Event != "error" {
+					continue
+				}
+				found = true
+				if frame.Data.Code != "RATE_LIMITED" {
+					t.Fatalf("error code = %q, want RATE_LIMITED (frame %s)", frame.Data.Code, raw)
+				}
+				if frame.Data.Retryable == nil || *frame.Data.Retryable {
+					t.Fatalf("error retryable = %v, want explicit false (frame %s)", frame.Data.Retryable, raw)
+				}
+			}
+			if !found {
+				t.Fatalf("no error event emitted; output: %s", out.String())
+			}
+		})
 	}
 }

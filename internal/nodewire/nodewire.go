@@ -61,6 +61,10 @@ const (
 	TypeAgentDeliver = "hub.agent.deliver"
 	TypeAgentStop    = "hub.agent.stop"
 	TypeAgentCancel  = "hub.agent.cancel"
+	// TypeAgentCompact asks the node to compact the agent's current runtime
+	// session (#54 C1b). Additive: old nodes ignore the unknown frame type, so
+	// the Hub first checks the node's advertised compact capability.
+	TypeAgentCompact = "hub.agent.compact"
 	TypeNodeRevoked  = "hub.node.revoked"
 	// TypeNodePing is the Hub → Node active probe (additive; Node replies
 	// node.pong immediately without touching any agent). Old nodes ignore the
@@ -378,6 +382,19 @@ type AgentCancel struct {
 	// turn started by a queued followup.
 	ExpectedTurnToken string `json:"expectedTurnToken,omitempty"`
 }
+
+// AgentCompact asks the node to compact the agent's current runtime session and
+// ack only after compaction finished (#54 C1b). Old nodes ignore the unknown
+// frame type entirely.
+type AgentCompact struct {
+	CommandID string `json:"commandId"`
+	AgentID   string `json:"agentId"`
+}
+
+// Agent compact wire error code (additive; #54 C1b). Returned in Ack.ErrorCode
+// when the owning runtime has no Compact capability (for example a non-codex
+// runtime); the Hub maps it back onto runtime.ErrUnsupported.
+const CodeAgentCompactUnsupported = "COMPACT_UNSUPPORTED"
 
 // ModelsRefresh is the Hub → Node payload for TypeNodeModelsRefresh
 // (hub.node.models.refresh). Runtime is optional: empty refreshes every runtime

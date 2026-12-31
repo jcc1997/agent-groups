@@ -282,6 +282,15 @@ type Agent struct {
 	LastErrorKind string `json:"lastErrorKind,omitempty"`
 	LastErrorCode string `json:"lastErrorCode,omitempty"`
 	LastErrorAt   string `json:"lastErrorAt,omitempty"`
+	// CompactState/CompactAt/CompactReason are the additive projection of the
+	// agent's most recent compact intent (#54 C4; in-memory only, never
+	// persisted). CompactState is requested|queued|running|done|failed,
+	// CompactAt is the last transition time (RFC3339) and CompactReason is the
+	// scrubbed failure reason (empty when done). All three are omitted when the
+	// agent has no compact intent.
+	CompactState  string `json:"compactState,omitempty"`
+	CompactAt     string `json:"compactAt,omitempty"`
+	CompactReason string `json:"compactReason,omitempty"`
 	// InterruptedTurnID is the turn id of the most recent retryable-timeout
 	// interrupted turn (in-memory projection; not persisted). It is set when a
 	// timeout-classified turn.finished leaves the agent stalled and cleared on

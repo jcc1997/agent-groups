@@ -248,6 +248,18 @@ type App struct {
 	errClassMu sync.Mutex
 	errClasses map[string]agentErrorClass
 
+	// compactIntents is the in-memory per-agent compact intent state machine
+	// (#54 C2a: requested -> queued -> running -> done | failed). Never
+	// persisted (no DB schema change); every transition writes an audit row.
+	compactMu      sync.Mutex
+	compactIntents map[string]compactIntent
+
+	// compactFeedbackRooms maps an agent (the CoS) to the room where the Boss
+	// last issued /compact so the completion feedback lands in the same room
+	// (#54 C2b). In-memory only.
+	compactFeedbackMu    sync.Mutex
+	compactFeedbackRooms map[string]string
+
 	// boardMu serialises whiteboard read-modify-write (content truth is markdown,
 	// D4 §2.2: single-process mutex is the serialization point).
 	boardMu sync.Mutex
@@ -325,6 +337,8 @@ func New(d Deps) *App {
 		interruptedTurnIDs:     map[string]string{},
 		stalledNotifiedTurnIDs: map[string]string{},
 		errClasses:             map[string]agentErrorClass{},
+		compactIntents:         map[string]compactIntent{},
+		compactFeedbackRooms:   map[string]string{},
 		rateWindows:            map[string][]time.Time{},
 		sayGateRetry:           map[string]time.Time{},
 		startedAt:              time.Now().UTC(),

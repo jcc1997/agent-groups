@@ -130,6 +130,37 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
+      # verify.log only names the failing stage; the per-stage logs under
+      # .dev/evidence/verify-*/ hold the actual failure detail. Upload them so
+      # a failed release can be diagnosed after the run.
+      - name: Upload verification stage logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-verify-stage-logs
+          path: .dev/evidence/verify-*
+          if-no-files-found: ignore
+          retention-days: 30
+
+      # On failure also print the failing stage's log tail into the job log so
+      # the failure is visible without downloading artifacts.
+      - name: Show failed verification stage logs
+        if: failure()
+        run: |
+          set -u
+          if [ ! -f verify.log ]; then
+            echo "no verify.log; listing evidence dir"
+            ls -la .dev/evidence 2>/dev/null || true
+            exit 0
+          fi
+          grep -E '^(FAIL|FAILED) stage=' verify.log || true
+          awk '/^FAIL stage=/ { for (i = 1; i <= NF; i++) if ($i ~ /^log=/) { sub(/^log=/, "", $i); print $i } }' verify.log |
+            while IFS= read -r f; do
+              [ -f "$f" ] || continue
+              echo "===== last 200 lines of $f ====="
+              tail -n 200 "$f"
+            done
+
       - name: Upload frontend verification summary
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
