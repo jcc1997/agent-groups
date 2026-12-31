@@ -289,7 +289,10 @@ func toolTaskCreate(ctx context.Context, a *App, agentID string, raw json.RawMes
 		CreatedAt:          now,
 		UpdatedAt:          now,
 	}
-	var created shared.Task
+	var (
+		created     shared.Task
+		dispatchMsg *shared.Message
+	)
 	err = a.store.WithTx(ctx, func(q ports.Queries) error {
 		req2, found, gerr := q.GetIssue(ctx, issueID)
 		if gerr != nil {
@@ -305,6 +308,7 @@ func toolTaskCreate(ctx context.Context, a *App, agentID string, raw json.RawMes
 		if derr != nil {
 			return derr
 		}
+		var explicitTarget shared.Agent
 		if explicitOwner != "" {
 			target, tfound, aerr := q.GetAgent(ctx, explicitOwner)
 			if aerr != nil {
@@ -316,6 +320,7 @@ func toolTaskCreate(ctx context.Context, a *App, agentID string, raw json.RawMes
 			if !tfound || !agents.Runnable(target.Status) {
 				return taskOwnerRunnableError(explicitOwner, target.Name, target, tfound)
 			}
+			explicitTarget = target
 		}
 		t.DependsOn = work.EncodeDependsOnIDs(deps2)
 		t.DependsOnIDs = deps2
@@ -330,6 +335,21 @@ func toolTaskCreate(ctx context.Context, a *App, agentID string, raw json.RawMes
 			return shared.NotFound("task not found after create")
 		}
 		created = got
+		// Direct assignment (ownerAgentId): anchor the task to a dispatch
+		// message in the owner's office room (thread root). No explicit owner
+		// (backlog) leaves the anchors empty.
+		if explicitOwner != "" {
+			msg, derr := a.attachTaskDispatchAnchorTx(ctx, q, agent, explicitTarget, req2, &created, "", false)
+			if derr != nil {
+				return derr
+			}
+			if msg != nil {
+				dispatchMsg = msg
+				if uerr := q.UpdateTask(ctx, created); uerr != nil {
+					return uerr
+				}
+			}
+		}
 		detail := map[string]any{
 			"taskId":                    created.ID,
 			"issueId":                   created.IssueID,
@@ -358,6 +378,7 @@ func toolTaskCreate(ctx context.Context, a *App, agentID string, raw json.RawMes
 		return nil, internal(err)
 	}
 	a.publishTaskUpdated(req.ProjectID, created.IssueID, created.ID, "create")
+	a.publishTaskDispatchMessage(ctx, agentID, dispatchMsg)
 	out, decorateErr := a.decorateTask(ctx, a.store, req, created)
 	if decorateErr != nil {
 		return nil, internal(decorateErr)
@@ -751,9 +772,10 @@ func toolTaskAssign(ctx context.Context, a *App, agentID string, raw json.RawMes
 		owner = strings.TrimSpace(*args.OwnerAgentID)
 	}
 	var (
-		req       shared.Issue
-		task      shared.Task
-		rejection *taskOwnerRejection
+		req         shared.Issue
+		task        shared.Task
+		rejection   *taskOwnerRejection
+		dispatchMsg *shared.Message
 	)
 	err := a.store.WithTx(ctx, func(q ports.Queries) error {
 		invokeTaskTxRecheckHook(ctx, q)
@@ -784,6 +806,7 @@ func toolTaskAssign(ctx context.Context, a *App, agentID string, raw json.RawMes
 			return perr
 		}
 		ownerStatus := ""
+		var assignTarget shared.Agent
 		if owner != "" {
 			target, tfound, gerr := q.GetAgent(ctx, owner)
 			if gerr != nil {
@@ -803,6 +826,7 @@ func toolTaskAssign(ctx context.Context, a *App, agentID string, raw json.RawMes
 				return rejection
 			}
 			ownerStatus = target.Status
+			assignTarget = target
 		}
 		now := nowString()
 		previousOwner := task.OwnerAgentID
@@ -814,6 +838,22 @@ func toolTaskAssign(ctx context.Context, a *App, agentID string, raw json.RawMes
 			task.Status = shared.TaskBacklog
 		}
 		task.UpdatedAt = now
+		// Assignment anchors (#85 T2): a Niuma owner needs a dispatch thread.
+		// - no anchor yet -> post a dispatch message and write the anchors
+		// - re-assigned to a different Niuma -> post a reassign message and
+		//   update the anchors (new owner's office room)
+		// - same owner with an existing anchor -> no-op (idempotent)
+		// - released (owner "") or non-Niuma owner -> no message, anchors kept
+		if owner != "" && assignTarget.Role == shared.RoleNiuma {
+			reassign := task.ThreadRootID != "" && owner != previousOwner
+			if task.ThreadRootID == "" || reassign {
+				msg, derr := a.attachTaskDispatchAnchorTx(ctx, q, actor, assignTarget, req, &task, previousOwner, reassign)
+				if derr != nil {
+					return derr
+				}
+				dispatchMsg = msg
+			}
+		}
 		if uerr := q.UpdateTask(ctx, task); uerr != nil {
 			return uerr
 		}
@@ -837,6 +877,7 @@ func toolTaskAssign(ctx context.Context, a *App, agentID string, raw json.RawMes
 		return nil, internal(err)
 	}
 	a.publishTaskUpdated(req.ProjectID, req.ID, task.ID, "assign")
+	a.publishTaskDispatchMessage(ctx, agentID, dispatchMsg)
 	out, decorateErr := a.decorateTask(ctx, a.store, req, task)
 	if decorateErr != nil {
 		return nil, internal(decorateErr)
