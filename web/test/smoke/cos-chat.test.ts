@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Agent, IssueDetail, Project } from '../../src/api/types'
 import type { ExecutionNode } from '../../src/api/nodes'
 import CoSChat from '../../src/components/CoSChat.vue'
+import MessageImages from '../../src/components/ui/MessageImages.vue'
 import { createTokenElement } from '../../src/lib/composerTokens'
 import { resetDraftCacheForTests, readRoomDraft } from '../../src/lib/drafts'
 import { clearPageSettled, reportPageSettled } from '../../src/lib/pageSettled'
@@ -542,6 +543,93 @@ describe('CoSChat floating window structure and routing', () => {
     document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
     await nextTick()
     expect(chat.state).toBe('collapsed')
+  })
+
+  it('ignores pointerdowns inside the teleported image viewer when closing it (120)', async () => {
+    const { wrapper } = await mountChat({ attachTo: document.body })
+    const chat = useCosChatStore()
+    const root = () => wrapper.get('[data-testid="cos-chat"]')
+    chat.setOpen(true)
+    await nextTick()
+    expect(chat.state).toBe('open')
+
+    const images = mount(MessageImages, {
+      props: {
+        images: [{ url: 'data:image/png;base64,ONE' }, { url: 'data:image/png;base64,TWO' }],
+      },
+      attachTo: document.body,
+    })
+    await images.get('[data-testid="msg-image"]').trigger('click')
+    await nextTick()
+
+    const viewer = () => document.body.querySelector<HTMLElement>('[data-testid="msg-image-viewer"]')
+    expect(viewer()).toBeTruthy()
+    // Teleported to <body>: the viewer lives outside the CoS chat root.
+    expect(root().element.contains(viewer())).toBe(false)
+
+    // pointerdown inside the viewer (overlay, next button, close button) is
+    // not an outside click on the CoS window.
+    for (const target of [
+      viewer()!,
+      viewer()!.querySelector<HTMLElement>('[data-testid="msg-image-viewer-next"]')!,
+      viewer()!.querySelector<HTMLElement>('.msg-image-viewer-close')!,
+    ]) {
+      expect(target).toBeTruthy()
+      target.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+      await nextTick()
+      expect(chat.state).toBe('open')
+      expect(chat.visible).toBe(true)
+      expect((root().element as HTMLElement).style.display).toBe('')
+    }
+
+    // Clicking × closes only the viewer; the CoS window stays open.
+    viewer()!.querySelector<HTMLElement>('.msg-image-viewer-close')!.click()
+    await nextTick()
+    expect(viewer()).toBeNull()
+    expect(chat.state).toBe('open')
+    expect(root().attributes('data-cos-chat-state')).toBe('open')
+
+    // Escape also only closes the viewer.
+    await images.get('[data-testid="msg-image"]').trigger('click')
+    await nextTick()
+    expect(viewer()).toBeTruthy()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await nextTick()
+    expect(viewer()).toBeNull()
+    expect(chat.state).toBe('open')
+
+    // An outside pointerdown on <body> still hides the empty CoS window.
+    document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+    await nextTick()
+    expect(chat.state).toBe('hidden')
+    expect(chat.visible).toBe(false)
+
+    // With a draft, pointerdown inside the viewer must not collapse the bar either.
+    chat.setOpen(true)
+    await nextTick()
+    setEditor(wrapper, '<p>还没发的草稿</p>', '还没发的草稿')
+    await wrapper.get('[data-testid="chat-composer"]').trigger('input')
+    await nextTick()
+    await images.get('[data-testid="msg-image"]').trigger('click')
+    await nextTick()
+    expect(viewer()).toBeTruthy()
+    viewer()!
+      .querySelector<HTMLElement>('.msg-image-viewer-close')!
+      .dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+    await nextTick()
+    expect(chat.state).toBe('open')
+    viewer()!.querySelector<HTMLElement>('.msg-image-viewer-close')!.click()
+    await nextTick()
+    expect(viewer()).toBeNull()
+    expect(chat.state).toBe('open')
+
+    // An outside <body> pointerdown still collapses to the compact bar.
+    document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+    await nextTick()
+    expect(chat.state).toBe('collapsed')
+
+    images.unmount()
+    wrapper.unmount()
   })
 
   it('opens and focuses the composer with ⌘K / Ctrl+K even while typing, never stealing other typing keys (109)', async () => {

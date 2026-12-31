@@ -284,6 +284,9 @@ function onDocumentPointerDown(event: PointerEvent): void {
   if (chatRoot.value?.contains(target)) return
   // The topbar CoS toggle owns its own click-to-expand behaviour.
   if (target.closest?.('[data-testid="cos-status-toggle"]')) return
+  // The image viewer is teleported to <body>; pointerdowns inside it belong to
+  // the preview (close/overlay/prev/next), not to an outside click (issue 120).
+  if (target.closest?.('[data-testid="msg-image-viewer"]')) return
   chatStore.collapse(draftHasContent())
 }
 
