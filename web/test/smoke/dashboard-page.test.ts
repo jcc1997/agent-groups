@@ -85,7 +85,7 @@ const PENDING = [
     targetLabel: '#100 UI',
     projectId: 'proj-1',
     createdAt: new Date(NOW - 2 * HOUR).toISOString(),
-    messageId: 'msg-1',
+    requestMessageId: 'msg-1',
     roomId: 'room-1',
   },
   {
@@ -167,6 +167,7 @@ describe('DashboardPage', () => {
     expect(pendingRows).toHaveLength(2)
     expect(pendingRows[0]!.text()).toContain('Final Rollup')
     expect(pendingRows[0]!.text()).toContain('验收 #100')
+    expect(pendingRows[0]!.text()).toContain('请验收 #100')
     expect(pendingRows[0]!.text()).toContain('小王')
     expect(pendingRows[0]!.text()).toContain('#100 UI')
     expect(pendingRows[1]!.text()).toContain('无项目')

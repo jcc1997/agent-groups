@@ -130,6 +130,13 @@ function pendingTarget(item: DashboardPendingRequest): string {
   return ''
 }
 
+function pendingSummary(item: DashboardPendingRequest): string {
+  const title = (item.title ?? '').trim()
+  const summary = (item.summary ?? '').trim()
+  if (!summary || summary === title) return ''
+  return summary
+}
+
 function pendingWait(item: DashboardPendingRequest): string {
   return pendingWaitLabel(item, nowTick.value)
 }
@@ -138,6 +145,7 @@ function pendingKey(item: DashboardPendingRequest): string {
   return (
     item.id ||
     item.messageId ||
+    item.requestMessageId ||
     `${item.kind}:${item.targetType ?? ''}:${item.targetId ?? item.createdAt ?? ''}`
   )
 }
@@ -418,6 +426,9 @@ onBeforeUnmount(() => {
             <Tag :alert="item.kind === 'final_rollup'">{{ pendingKindLabel(item.kind) }}</Tag>
             <span class="dash-pending-main">
               <span class="dash-pending-title">{{ item.title || item.summary || '待审批请求' }}</span>
+              <span v-if="pendingSummary(item)" class="dash-pending-summary">
+                {{ pendingSummary(item) }}
+              </span>
               <span class="dash-pending-meta">
                 <span v-if="item.authorName">{{ item.authorName }}</span>
                 <span v-if="pendingTarget(item)">{{ pendingTarget(item) }}</span>
@@ -625,6 +636,13 @@ onBeforeUnmount(() => {
 .dash-pending-title {
   font-size: 12.5px;
   font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dash-pending-summary {
+  font-size: 11px;
+  color: var(--ink-2);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

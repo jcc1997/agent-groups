@@ -151,14 +151,17 @@ export function chartTimeLabel(at: string, range: DashboardRange): string {
 
 /** In-site link to jump to a pending request's message or target issue. */
 export function dashboardPendingPath(item: DashboardPendingRequest): string {
+  const canonical = (item.link ?? '').trim()
+  if (canonical.startsWith('/') && !canonical.startsWith('//')) return canonical
   const explicit = (item.url ?? '').trim()
   if (explicit.startsWith('/') && !explicit.startsWith('//')) return explicit
   const viaMessage = pendingRequestTarget({
-    messageId: item.messageId ?? item.id,
+    messageId: item.messageId ?? item.id ?? item.requestMessageId,
     roomId: item.roomId,
     url: item.url,
   })
   if (viaMessage) return viaMessage
+  if (canonical.startsWith('http://') || canonical.startsWith('https://')) return canonical
   if (explicit.startsWith('http://') || explicit.startsWith('https://')) return explicit
   const issueId = item.issueId ?? (item.targetType === 'task' ? undefined : item.targetId)
   if (issueId && item.projectId) {

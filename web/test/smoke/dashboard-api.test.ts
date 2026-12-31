@@ -148,7 +148,7 @@ describe('dashboard normalizers', () => {
 
     const pending = normalizeDashboardPendingRequest({
       kind: 'final_rollup',
-      id: 'msg-9',
+      requestMessageId: 'msg-9',
       roomId: 'room-2',
       title: '验收',
       summary: '请验收',
@@ -164,6 +164,7 @@ describe('dashboard normalizers', () => {
       link: '/rooms/room-2#msg-msg-9',
     })
     expect(pending).toMatchObject({
+      requestMessageId: 'msg-9',
       messageId: 'msg-9',
       title: '验收',
       targetType: 'issue',
@@ -173,6 +174,25 @@ describe('dashboard normalizers', () => {
       stale: true,
       url: '/rooms/room-2#msg-msg-9',
     })
+
+    const handback = normalizeDashboardPendingRequest({
+      kind: 'handback',
+      requestMessageId: 'msg-10',
+      issueId: 'iss-1',
+      issueNumber: 100,
+      issueTitle: 'UI feedback',
+      taskId: 'task-1',
+      taskNumber: 3,
+      taskTitle: '修 bug',
+      status: 'pending',
+    })
+    expect(handback).toMatchObject({
+      targetType: 'task',
+      targetId: 'task-1',
+      issueId: 'iss-1',
+      status: 'pending',
+    })
+    expect(handback?.targetLabel).toContain('#100 · task #3 修 bug')
   })
 })
 

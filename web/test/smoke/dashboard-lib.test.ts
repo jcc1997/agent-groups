@@ -75,6 +75,17 @@ describe('dashboard pending links', () => {
   it('prefers an in-site url, then the request message, then the target issue', () => {
     expect(
       dashboardPendingPath({
+        kind: 'handback',
+        summary: '',
+        link: '/rooms/r1?thread=m1',
+        url: 'https://example.com/elsewhere',
+        requestMessageId: 'm1',
+        roomId: 'r1',
+      }),
+    ).toBe('/rooms/r1?thread=m1')
+
+    expect(
+      dashboardPendingPath({
         kind: 'final_rollup',
         summary: '',
         url: '/projects/p1/issues/i1',

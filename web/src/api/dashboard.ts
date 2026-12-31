@@ -53,6 +53,8 @@ export interface DashboardPendingRequest {
   kind: string
   /** Request message id (the row's stable id). */
   id?: string
+  /** #92 P2b canonical request message id. */
+  requestMessageId?: string
   title?: string
   summary: string
   authorId?: string
@@ -67,8 +69,11 @@ export interface DashboardPendingRequest {
   age?: string
   ageSeconds?: number
   stale?: boolean
+  status?: string
   messageId?: string
   roomId?: string
+  /** #92 P2b canonical in-site link (e.g. /rooms/{room}?thread={messageId}). */
+  link?: string
   url?: string
 }
 
@@ -315,11 +320,15 @@ export function normalizeDashboardPendingRequest(
     (targetTaskId || taskTitle || taskNumber ? 'task' : issueId || issueTitle || issueNumber ? 'issue' : undefined)
   const targetId = targetTaskId ?? issueId ?? pickString(target, 'id') ?? (targetIssueIds.length === 1 ? targetIssueIds[0] : undefined)
   function issueLabel(): string | undefined {
-    if (issueTitle) {
-      return issueNumber ? `#${issueNumber} ${issueTitle}` : issueTitle
+    const issueRef = issueNumber ? `#${issueNumber}` : ''
+    if (taskTitle) {
+      const taskLabel = taskNumber ? `task #${taskNumber} ${taskTitle}` : taskTitle
+      if (issueTitle) return `${issueRef || issueTitle} · ${taskLabel}`
+      if (issueRef) return `${issueRef} · ${taskLabel}`
+      return taskLabel
     }
-    if (issueNumber) return `#${issueNumber}`
-    if (taskTitle) return taskNumber ? `task #${taskNumber} ${taskTitle}` : taskTitle
+    if (issueTitle) return issueRef ? `${issueRef} ${issueTitle}` : issueTitle
+    if (issueNumber) return issueRef
     if (taskNumber) return `task #${taskNumber}`
     if (targetIssueIds.length > 1) return `${targetIssueIds.length} 个 issue`
     return undefined
@@ -327,9 +336,18 @@ export function normalizeDashboardPendingRequest(
   const targetLabel =
     pickString(record, 'targetLabel', 'target_label') ?? issueLabel() ?? pickString(target, 'label')
   const summary = pickString(record, 'summary', 'body', 'text') ?? ''
+  const messageId = pickString(
+    record,
+    'requestMessageId',
+    'request_message_id',
+    'messageId',
+    'message_id',
+    'id',
+  )
   return {
     kind: kind || 'request',
-    id: pickString(record, 'id', 'requestId', 'request_id', 'messageId', 'message_id'),
+    id: messageId,
+    requestMessageId: messageId,
     title: pickString(record, 'title', 'subject') ?? targetLabel,
     summary: summary || targetLabel || '',
     authorId: pickString(record, 'authorId', 'author_id'),
@@ -344,8 +362,10 @@ export function normalizeDashboardPendingRequest(
     age: pickString(record, 'age'),
     ageSeconds: pickNumber(record, 'ageSeconds', 'age_seconds'),
     stale: pickBool(record, 'stale') === true,
-    messageId: pickString(record, 'messageId', 'message_id', 'id'),
+    status: pickString(record, 'status'),
+    messageId,
     roomId: pickString(record, 'roomId', 'room_id'),
+    link: pickString(record, 'link', 'href'),
     url: pickString(record, 'url', 'link', 'href'),
   }
 }
