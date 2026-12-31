@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -305,75 +306,132 @@ func docsIAMarkdownFilesUnder(t *testing.T, root, dir string) []string {
 	return files
 }
 
-// TestDocsIAMigratedDocsArePointersOrIndexes pins §5.3 (3): docs that moved to
-// the Hub knowledge base remain only as short pointers or indexes in the repo.
-func TestDocsIAMigratedDocsArePointersOrIndexes(t *testing.T) {
+// TestDocsIAInternalDocsNotInRepo pins the repo/Hub boundary from
+// docs/information-architecture.md (external-developer visibility is the
+// first criterion): team-internal records and Hub-only pages must not live in
+// the repository, and no markdown records remain under the old static-reviews
+// and trials paths.
+func TestDocsIAInternalDocsNotInRepo(t *testing.T) {
 	root := repoRootForDocsIATest(t)
 
-	// Only the README indexes may remain under static-reviews and trials.
-	for _, dir := range []string{"docs/project/static-reviews", "docs/project/trials"} {
-		want := dir + "/README.md"
-		got := docsIAMarkdownFilesUnder(t, root, dir)
-		if len(got) != 1 || got[0] != want {
-			t.Fatalf("%s must contain only README.md after migration, found %v", dir, got)
-		}
-	}
-
-	// #84 T3: these four pointer pages were deleted together with their
-	// (expired) Hub pages; the repo must not keep pointing at them.
 	for _, rel := range []string{
+		// team-internal / Hub-only pages removed from the repo
+		"FOUNDERS-LETTER.md",
+		"docs/project/playbook.md",
+		"docs/project/static-reviews/README.md",
+		"docs/project/trials/README.md",
+		"docs/doc-governance-2026-12-30.md",
+		"docs/doc-inventory.md",
+		// expired pointer pages already deleted
 		"docs/concepts.md",
 		"docs/project/strategy.md",
 		"docs/project/agent-as-user.md",
 		"docs/project/prd.md",
 	} {
 		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel))); err == nil {
-			t.Errorf("%s must be deleted after the Hub page expired (#84 T3)", rel)
+			t.Errorf("%s must not live in the repo (team-internal or Hub-only)", rel)
 		}
 	}
 
-	// FOUNDERS-LETTER.md is still a pointer page to the Hub knowledge base.
-	const foundersLetter = "FOUNDERS-LETTER.md"
-	info, err := os.Stat(filepath.Join(root, filepath.FromSlash(foundersLetter)))
-	if err != nil {
-		t.Fatalf("stat %s: %v", foundersLetter, err)
+	// No records remain under the old record directories: static reviews and
+	// trial records/evidence are team-internal (Hub-only). Trial evidence JSON
+	// was archived to the Hub project knowledge (the raw JSON stays in git
+	// history), so nothing may live under docs/project/trials in the repo.
+	for _, dir := range []string{"docs/project/static-reviews", "docs/project/trials"} {
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(dir))); err == nil {
+			t.Errorf("%s must not exist in the repo (team records are Hub-only)", dir)
+		}
 	}
-	if info.Size() >= 1500 {
-		t.Errorf("%s must stay a short pointer page (< 1500 bytes), got %d bytes", foundersLetter, info.Size())
-	}
-	if body := readRepoFileForPromptTest(t, foundersLetter); !strings.Contains(body, "Hub 项目知识库") {
-		t.Errorf("%s pointer page must point at the Hub knowledge base (missing %q)", foundersLetter, "Hub 项目知识库")
-	}
+}
 
-	// Playbook stays a pointer page to the Hub authoritative source.
-	playbook := readRepoFileForPromptTest(t, "docs/project/playbook.md")
-	if !strings.Contains(playbook, "Hub 项目 Playbook") {
-		t.Error("docs/project/playbook.md pointer page must name the Hub 项目 Playbook")
+// docsIABoundaryDocs returns repo-relative slash paths of the repo
+// external-facing Markdown docs the visibility-first rule applies to:
+// README/AGENTS/SECURITY, docs/**, project skills (.agents/skills/**),
+// test/**/README.md and web/test/README.md.
+func docsIABoundaryDocs(t *testing.T, root string) []string {
+	t.Helper()
+	seen := map[string]bool{}
+	add := func(rel string) {
+		if seen[rel] {
+			return
+		}
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel))); err == nil {
+			seen[rel] = true
+		}
 	}
-	for _, heading := range []string{"## Track", "## Frame", "## Brief", "## Handback", "## Rollup", "## Proposal"} {
-		for _, line := range strings.Split(playbook, "\n") {
-			if strings.TrimSpace(line) == heading {
-				t.Errorf("docs/project/playbook.md must be a pointer page, but carries Playbook body heading %q", heading)
+	for _, rel := range []string{"README.md", "AGENTS.md", "SECURITY.md", "web/test/README.md"} {
+		add(rel)
+	}
+	for _, rel := range docsIAMarkdownFilesUnder(t, root, "docs") {
+		add(rel)
+	}
+	for _, rel := range docsIAMarkdownFilesUnder(t, root, ".agents/skills") {
+		add(rel)
+	}
+	for _, rel := range docsIAMarkdownFilesUnder(t, root, "test") {
+		if path.Base(rel) == "README.md" {
+			add(rel)
+		}
+	}
+	files := make([]string, 0, len(seen))
+	for rel := range seen {
+		files = append(files, rel)
+	}
+	sort.Strings(files)
+	return files
+}
+
+// docsIAForbiddenInternalMarkers are the team-internal markers that must not
+// appear in repo external-facing docs (docs/information-architecture.md §1.2).
+// They deliberately avoid product-general terms (CoS / Leader / Niuma,
+// Rollup / Handback / Playbook) so those stay allowed in product docs.
+var docsIAForbiddenInternalMarkers = []struct {
+	name string
+	re   *regexp.Regexp
+}{
+	{"issue id (iss_...)", regexp.MustCompile(`\biss_[0-9A-Za-z_]*[0-9]`)},
+	{"task id (task_...)", regexp.MustCompile(`\btask_[0-9A-Za-z_]*[0-9]`)},
+	{"request/project id", regexp.MustCompile(`\b(?:req|proj)_[0-9A-Za-z_]*[0-9]`)},
+	{"issue number reference", regexp.MustCompile(`issue #\d+`)},
+	{"PR number reference", regexp.MustCompile(`PR #\d+`)},
+	{"dated progress narration", regexp.MustCompile(`20\d\d-\d\d-\d\d`)},
+	{"internal requirement id", regexp.MustCompile(`\b(?:ENG|REL|LEAD)-[0-9]+`)},
+	{"Hub knowledge entry reference", regexp.MustCompile(`Hub 知识库|Hub 项目知识库`)},
+}
+
+// TestDocsIABoundaryNoInternalMarkers pins the anti-drift check in
+// docs/information-architecture.md §6.2: no repo external-facing doc may carry
+// team-internal markers (Boss 2026-12-31 visibility rule). Fenced/inline code
+// is ignored so example data is not flagged; the rule page itself is exempt
+// because it lists the forbidden patterns as examples.
+func TestDocsIABoundaryNoInternalMarkers(t *testing.T) {
+	root := repoRootForDocsIATest(t)
+	const rulePage = "docs/information-architecture.md"
+	for _, rel := range docsIABoundaryDocs(t, root) {
+		if rel == rulePage {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatalf("read %s: %v", rel, err)
+		}
+		body := docsIAMarkdownOutsideCode(string(raw))
+		for _, m := range docsIAForbiddenInternalMarkers {
+			if loc := m.re.FindStringIndex(body); loc != nil {
+				t.Errorf("%s contains forbidden internal marker %s: %q", rel, m.name, body[loc[0]:loc[1]])
 			}
 		}
 	}
+}
 
-	// Trials evidence stays in the repo (blocked from kb_write): 14 JSON files.
-	evidenceDir := filepath.Join(root, "docs", "project", "trials", "evidence")
-	jsonCount := 0
-	err = filepath.WalkDir(evidenceDir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
+// TestDocsIABoundaryRuleAnchors pins the mandatory criteria keywords in
+// docs/information-architecture.md so the visibility-first rule page cannot
+// silently lose its core criteria.
+func TestDocsIABoundaryRuleAnchors(t *testing.T) {
+	body := readRepoFileForPromptTest(t, "docs/information-architecture.md")
+	for _, want := range []string{"外部开发者", "Hub", "不得出现", "判定顺序"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("docs/information-architecture.md missing required rule anchor %q", want)
 		}
-		if !d.IsDir() && strings.EqualFold(filepath.Ext(path), ".json") {
-			jsonCount++
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("walk %s: %v", evidenceDir, err)
-	}
-	if jsonCount != 14 {
-		t.Errorf("docs/project/trials/evidence should keep the 14 trial evidence JSON files, found %d", jsonCount)
 	}
 }

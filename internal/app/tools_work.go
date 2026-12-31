@@ -51,7 +51,7 @@ func registerWorkTools() {
 		"type":"object","properties":{
 			"projectId":{"type":"string"},
 			"title":{"type":"string"},
-			"goal":{"type":"string","description":"背景和想要的结果"},
+			"goal":{"type":"string","description":"背景和目标"},
 			"frame":{"type":"string"},
 			"track":{"type":"string"},
 			"priority":{"type":"string","enum":["high","medium","low"]},
