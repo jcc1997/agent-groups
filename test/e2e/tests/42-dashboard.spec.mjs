@@ -5,6 +5,7 @@ import {
   createIssueApi,
   createLeaderApi,
   createProjectApi,
+  ensureOnboardingCompleted,
   hideCosChat,
   hubState,
   listAgentsApi,
@@ -167,6 +168,8 @@ test('自动更新不闪骨架，也不清掉项目筛选', async ({ page }) => 
 
 test('待审批：多张 Final Rollup 合成一行，Proposal 按项目筛选出现，点击跳到消息', async ({ page }) => {
   const hub = hubState();
+  // Request cards need the singleton CoS as recipient even when this spec runs alone.
+  await ensureOnboardingCompleted(hub);
   const leader = await createLeaderApi(hub, { name: uid('E-dash 待审批 Leader') });
   const project = await createProjectApi(hub, uid('E-dash 待审批项目'));
   const first = await createIssueApi(hub, project.id, { title: uid('E-dash 待审批 A'), goal: 'g', frame: 'f', ownerAgentId: leader.agentId });
@@ -200,7 +203,9 @@ test('待审批：多张 Final Rollup 合成一行，Proposal 按项目筛选出
 });
 
 test('页面开着时：新 Leader 与新请求卡自己出现，不整页刷新', async ({ page }) => {
-  const hub = await openDashboard(page);
+  const hub = hubState();
+  await ensureOnboardingCompleted(hub);
+  await openDashboard(page);
   await waitForFirstLoad(page);
   await markWindow(page);
   const before = await dashboardLeaders(hub);
