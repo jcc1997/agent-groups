@@ -3,7 +3,8 @@
 #   F1 首次设置完成后 CoS 先开口；
 #   F2 Boss 聊需求 → 建项目、写白板（Markdown + mermaid）、发链接（Boss 点开看白板）→ 写 Playbook、建两个 issue；
 #   F3 Boss 说「开工」→ CoS 看机器、建 Leader 小周、派第一个 issue → 小周回理解、建 Niuma 阿牛、写 Frame；
-#   F4 CoS 说「动手吧」→ 小周建 task、写 Brief、@阿牛 → 阿牛 thread 里问一句 → 小周答 →
+#   F4 CoS 说「动手吧」→ 小周建 task（带 ownerAgentId：Hub 在阿牛 office 房自动发【派工】
+#      锚点消息当 thread 根）→ 阿牛在锚点 thread 里问一句 → 小周答 →
 #      阿牛发 Handback → 小周批 → 小周发 Final Rollup → CoS 批并派第二个 issue、告诉 Boss。
 # Boss 只在 F1–F3 说话；「开工」之后的串联全靠 room_say / request / decision 的投递与通知。
 # 写法见 README.md。
@@ -262,7 +263,9 @@ CoS:
               - type: link
                 url: "/projects/$项目.id/issues/$议题1.id#frame"
 
-  # 第 2 段（F4）：CoS 看过 Frame 说「动手吧」。小周建 task、写 Brief，@阿牛。
+  # 第 2 段（F4）：CoS 看过 Frame 说「动手吧」。小周建 task、写 Brief 并派给阿牛：
+  # task_create 带 ownerAgentId 时 Hub 自动在阿牛 office 房发【派工】锚点消息（thread 根，
+  # 带 taskId 与 reply_to 指引）并叫醒阿牛；小周不再另发手工派活消息。
   - - task_create:
         issueId: $议题1.id
         title: 实现断网记账和本地存储
@@ -289,16 +292,7 @@ CoS:
           - 在 thread 里发 Handback：对照每条写明做到没有、在哪里看、哪些没验证，附上提交和测试结果。
         ownerAgentId: $阿牛.agent.id
       save: 任务1
-    - room_say:
-        roomId: $阿牛.roomId
-        mentions: [$阿牛.agent.id]
-        messages:
-          - kind: text
-            content:
-              - "@阿牛 做这个 task「实现断网记账和本地存储」，Brief 在任务里，做完在 thread 里交回来。"
-              - type: link
-                url: "/projects/$项目.id/issues/$议题1.id#task-$任务1.number"
-      save: 派活消息
+    - no_reply: { reason: task 已经派给阿牛（【派工】锚点），等他在 thread 里提问 }
 
   # 第 3 段（F4）：阿牛在 thread 里问存储格式，小周回答。
   - - room_say:
@@ -354,11 +348,11 @@ CoS:
               - 收到，第二个 issue「同步不重复」我先写 Frame，写好了发给你。
 
 阿牛:
-  # 第 1 段（F4）：小周派了 task。读完 Brief，在 thread 里问一句。
+  # 第 1 段（F4）：小周派了 task（【派工】锚点叫醒）。读完 Brief，在锚点 thread 里问一句。
   - - task_read: { taskId: $任务1.id }
     - room_say:
         roomId: $阿牛.roomId
-        reply_to: $派活消息.messages.0.id
+        reply_to: $任务1.threadRootId
         messages:
           - kind: text
             content:
@@ -369,7 +363,7 @@ CoS:
   - - task_note: { taskId: $任务1.id, text: 完成本地存储 JSONL 写入、重启恢复和离线提示，断网记三笔已验证。 }
     - room_say:
         roomId: $阿牛.roomId
-        reply_to: $派活消息.messages.0.id
+        reply_to: $任务1.threadRootId
         messages:
           - kind: text
             content:
