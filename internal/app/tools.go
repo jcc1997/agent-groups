@@ -101,6 +101,7 @@ func init() {
 	registerSkillTools()
 	registerRoomEnterTool()
 	registerRoomMembersTool()
+	registerRoomListTool()
 	registerHubSearchTool()
 	registerTaskSearchTool()
 	registerPendingRequestsTool()

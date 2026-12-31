@@ -1552,6 +1552,26 @@ type RoomSummary struct {
 	Members       []RoomMember       `json:"members"`
 }
 
+// RoomDirectoryEntry is one room_list MCP directory row: a read-only room
+// summary (id/kind/title + linked issue/project + member count + latest
+// activity) with the caller's own unread count so an agent can pick a room id
+// without remembering it.
+type RoomDirectoryEntry struct {
+	ID             string             `json:"id"`
+	Kind           string             `json:"kind"`
+	Title          string             `json:"title"`
+	Status         string             `json:"status"`
+	IssueID        string             `json:"issueId,omitempty"`
+	IssueNumber    int                `json:"issueNumber,omitempty"`
+	IssueTitle     string             `json:"issueTitle,omitempty"`
+	ProjectID      string             `json:"projectId,omitempty"`
+	MemberCount    int                `json:"memberCount"`
+	LatestSeq      int64              `json:"latestSeq"`
+	UnreadCount    int                `json:"unreadCount"`
+	LastActivityAt string             `json:"lastActivityAt,omitempty"`
+	LatestMessage  *RoomLatestMessage `json:"latestMessage,omitempty"`
+}
+
 // RoomDetail is GET /api/v1/rooms/{id}.
 type RoomDetail struct {
 	RoomSummary

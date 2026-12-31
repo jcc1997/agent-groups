@@ -24,7 +24,7 @@ const permissionsSchemaJSON = `{"type":"object","description":"权限开关（ca
 // id; delegated_by=boss is derived server-side (never trusted from the client).
 
 func registerAgentAdminTools() {
-	registerTool("agent_list", "列出 agent（leader/niuma；默认排除 cos，可按 role/leaderId/status 过滤）。仅 cos 可调用（管理面）。", `{
+	registerTool("agent_list", "列出 agent（leader/niuma；默认排除 cos，可按 role/leaderId/status 过滤），含实时只读状态：status、working/workingRoomId/workingSince、currentRoom、currentTaskId/currentTaskTitle、lastTurn、lastActivityAt、lastMessage 摘要、processState/sessionState/nodeStatus/nodeName。仅 cos 可调用（管理面）。", `{
 		"type":"object","properties":{
 			"role":{"type":"string","enum":["leader","niuma","cos"],"description":"可选：按角色过滤；省略时默认排除 cos"},
 			"leaderId":{"type":"string","description":"可选：只列属于该 leader 的 niuma"},
@@ -135,6 +135,44 @@ func adminAgentView(agent shared.Agent) map[string]any {
 	}
 	if agent.UnreadCount != 0 {
 		out["unreadCount"] = agent.UnreadCount
+	}
+	// Realtime read-only projections (never tokens/configs): the in-memory
+	// working indicator, the agent's site room, the last turn outcome and the
+	// node/runtime state, so agent_list answers "what is it doing right now".
+	if agent.Working {
+		out["working"] = true
+		if agent.WorkingRoomID != "" {
+			out["workingRoomId"] = agent.WorkingRoomID
+		}
+		if agent.WorkingSince != "" {
+			out["workingSince"] = agent.WorkingSince
+		}
+	}
+	if agent.CurrentRoom != nil {
+		out["currentRoom"] = agent.CurrentRoom
+	}
+	if agent.LastTurn != nil {
+		out["lastTurn"] = agent.LastTurn
+	}
+	if agent.LastTurn != nil && agent.LastTurn.At != "" {
+		out["lastActivityAt"] = agent.LastTurn.At
+	} else if agent.UpdatedAt != "" {
+		out["lastActivityAt"] = agent.UpdatedAt
+	}
+	if agent.ProcessState != "" {
+		out["processState"] = agent.ProcessState
+	}
+	if agent.SessionState != "" {
+		out["sessionState"] = agent.SessionState
+	}
+	if agent.NodeStatus != "" {
+		out["nodeStatus"] = agent.NodeStatus
+	}
+	if agent.NodeName != "" {
+		out["nodeName"] = agent.NodeName
+	}
+	if msg := strings.TrimSpace(agent.LastMessage); msg != "" {
+		out["lastMessage"] = truncateRunes(msg, roomListSnippetRunes)
 	}
 	return out
 }
