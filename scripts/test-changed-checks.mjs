@@ -172,6 +172,16 @@ check('preview paths map to preview_test.sh', () => {
   assert.deepEqual(planIds(buildPlan(['test/preview/preview_test.sh']).plan), ['preview-test']);
 });
 
+check('scripts/test-frontend.mjs is the unified runner, not a helper self-test', () => {
+  // Changing the unified frontend entry must not make the gate run it: that
+  // would nest a full build + vitest + e2e inside the gate.
+  const out = buildPlan(['scripts/test-frontend.mjs'], {
+    scriptSelfTests: ['scripts/test-frontend.mjs', 'scripts/test-changed-checks.mjs'],
+  });
+  assert.equal(planFor(out.plan, 'helper-selftests'), undefined);
+  assert.ok(planIds(out.plan).includes('node-check'));
+});
+
 check('safety net: >6 changed files fall back to full', () => {
   const files = Array.from({ length: 7 }, (_, i) => `internal/hub/file${i}.go`);
   const out = buildPlan(files);
