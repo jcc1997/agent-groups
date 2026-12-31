@@ -398,10 +398,10 @@ onMounted(() => {
 .agent-knowledge-title {
   margin: var(--space-1) 0 0;
   font-family: var(--serif);
-  font-size: 18px;
+  font-size: var(--font-size-18);
   font-weight: var(--font-weight-medium);
   color: var(--ink);
-  line-height: 1.3;
+  line-height: var(--line-height-1-3);
   overflow-wrap: anywhere;
 }
 .agent-knowledge-picker {
@@ -541,7 +541,7 @@ onMounted(() => {
 }
 .agent-knowledge-markdown {
   font-size: var(--font-size-lg);
-  line-height: 1.8;
+  line-height: var(--line-height-1-8);
   color: var(--ink-2);
   overflow-wrap: anywhere;
 }

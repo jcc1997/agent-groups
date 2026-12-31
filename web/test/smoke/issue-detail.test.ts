@@ -975,12 +975,12 @@ describe('issue tags feedback 148', () => {
       expect(match, `${selector} rule`).toBeTruthy()
       return match![1]!
     }
-    const sizeOf = (body: string) => Number(body.match(/font-size:\s*([\d.]+)px/)?.[1] ?? 0)
+    const sizeOf = (body: string) => body.match(/font-size:\s*([^;]+);/)?.[1]?.trim() ?? ''
     const base = rule('.issue-tag')
-    expect(sizeOf(base)).toBe(11.5)
-    expect(base).toMatch(/line-height:\s*1\.4/)
+    expect(sizeOf(base)).toBe('var(--font-size-11-5)')
+    expect(base).toMatch(/line-height:\s*var\(--line-height-snug\)/)
     expect(base).toMatch(/min-height:\s*28px/)
-    expect(base).toMatch(/padding:\s*2px 10px/)
+    expect(base).toMatch(/padding:\s*var\(--space-0-5\) var\(--space-2-5\)/)
     // Status / key / note / select trigger / task count / inflight chip all match.
     expect(sizeOf(rule('.issue-tag--status'))).toBe(sizeOf(base))
     expect(sizeOf(rule('.issue-tag-key'))).toBe(sizeOf(base))
@@ -990,6 +990,8 @@ describe('issue tags feedback 148', () => {
     const trigger = css.match(/\.issue-tag--select :deep\(\.ui-select-trigger\)\s*\{([^}]*)\}/)
     expect(trigger, '.issue-tag--select trigger rule').toBeTruthy()
     expect(sizeOf(trigger![1]!)).toBe(sizeOf(base))
-    expect(rule('.issue-tag--select')).toMatch(/padding:\s*2px 10px/)
+    expect(rule('.issue-tag--select')).toMatch(
+      /padding:\s*var\(--space-0-5\) var\(--space-2-5\)/,
+    )
   })
 })
