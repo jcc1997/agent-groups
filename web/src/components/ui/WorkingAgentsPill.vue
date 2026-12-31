@@ -162,7 +162,7 @@ function openItem(item: WorkingAgentItem): void {
   margin: var(--space-1-5) 0 0;
   padding: 0;
   display: grid;
-  gap: 2px;
+  gap: var(--space-0-5);
   border: 1px solid var(--hair);
   border-radius: var(--radius-lg);
   background: var(--sheet);

@@ -1589,9 +1589,9 @@ onBeforeUnmount(() => {
 .config-archived-note { margin: 0 0 var(--space-2); }
 .config-error { margin: 0 0 var(--space-2); color: var(--red); font-size: var(--font-size-sm); line-height: var(--line-height-relaxed); }
 .config-dirty { margin: 0 0 var(--space-2); font-family: var(--mono); font-size: var(--font-size-2xs); color: var(--amber); }
-.config-inherit-tag { display: inline-block; margin-left: var(--space-1-5); font-family: var(--mono); font-size: 8px; color: var(--amber); border: 1px solid var(--amber); border-radius: var(--radius-xs); padding: 0 var(--space-0-75); vertical-align: 1px; }
+.config-inherit-tag { display: inline-block; margin-left: var(--space-1-5); font-family: var(--mono); font-size: var(--font-size-8); color: var(--amber); border: 1px solid var(--amber); border-radius: var(--radius-xs); padding: 0 var(--space-0-75); vertical-align: 1px; }
 .config-readonly-inline { font-family: var(--mono); font-size: var(--font-size-md); line-height: 36px; color: var(--ink-2); }
-.node-id { font-size: 10.5px; color: var(--muted); overflow-wrap: anywhere; }
+.node-id { font-size: var(--font-size-10-5); color: var(--muted); overflow-wrap: anywhere; }
 .config-actions-row { display: flex; align-items: center; gap: var(--space-2-5); margin-top: var(--space-3); flex-wrap: wrap; }
 .config-now-card { overflow: hidden; }
 .config-now-top { display: flex; align-items: flex-start; gap: var(--space-4); padding: var(--space-3) var(--space-3-5); }
@@ -1601,7 +1601,7 @@ onBeforeUnmount(() => {
 .config-now-state[data-tone='off'] { color: var(--muted); }
 .config-now-facts { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-2) var(--space-5); }
 .config-now-field { display: grid; gap: var(--space-0-75); min-width: 0; }
-.config-now-label { font-family: var(--mono); font-size: 8.5px; letter-spacing: .04em; color: var(--muted); }
+.config-now-label { font-family: var(--mono); font-size: var(--font-size-8-5); letter-spacing: .04em; color: var(--muted); }
 .config-now-value { font-size: var(--font-size-md); font-weight: var(--font-weight-medium); color: var(--ink); overflow-wrap: anywhere; }
 .config-now-field.is-error .config-now-value { color: var(--red); }
 .config-now-error { color: var(--red); }
@@ -1614,7 +1614,7 @@ onBeforeUnmount(() => {
 .config-fallback summary { font-size: var(--font-size-sm); font-weight: var(--font-weight-medium); color: var(--muted); }
 .config-toggles { display: grid; }
 .config-toggles :deep(.ui-row__main) { min-width: 0; }
-.config-toggles :deep(.ui-row-label b) { display: inline-flex; align-items: center; gap: var(--space-1-5); font-size: 12.5px; font-weight: var(--font-weight-medium); }
+.config-toggles :deep(.ui-row-label b) { display: inline-flex; align-items: center; gap: var(--space-1-5); font-size: var(--font-size-12-5); font-weight: var(--font-weight-medium); }
 .config-num-input { width: 88px; }
 .team-list { display: grid; gap: var(--space-2); }
 .niuma-row {
@@ -1631,14 +1631,14 @@ onBeforeUnmount(() => {
 .niuma-main { min-width: 0; display: grid; gap: var(--space-1); }
 .niuma-top { display: flex; align-items: center; gap: var(--space-1-5); flex-wrap: wrap; min-width: 0; }
 .niuma-name { font-size: var(--font-size-lg); font-weight: var(--font-weight-medium); }
-.niuma-slug { font-size: 8.5px; color: var(--muted); }
-.niuma-status { display: inline-flex; align-items: center; gap: var(--space-1); margin-left: auto; font-family: var(--mono); font-size: 8.5px; color: var(--muted); white-space: nowrap; }
-.niuma-meta-line { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); font-size: 9.5px; color: var(--muted); align-items: center; }
+.niuma-slug { font-size: var(--font-size-8-5); color: var(--muted); }
+.niuma-status { display: inline-flex; align-items: center; gap: var(--space-1); margin-left: auto; font-family: var(--mono); font-size: var(--font-size-8-5); color: var(--muted); white-space: nowrap; }
+.niuma-meta-line { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); font-size: var(--font-size-9-5); color: var(--muted); align-items: center; }
 .niuma-node { color: var(--muted); }
-.niuma-task { font-size: 10.5px; color: var(--ink-2); }
-.niuma-workspace { font-size: 9.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.niuma-task { font-size: var(--font-size-10-5); color: var(--ink-2); }
+.niuma-workspace { font-size: var(--font-size-9-5); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .niuma-skill-chips { display: flex; flex-wrap: wrap; gap: var(--space-1); align-items: center; }
-.niuma-skill-empty { font-size: 9.5px; color: var(--muted); }
+.niuma-skill-empty { font-size: var(--font-size-9-5); color: var(--muted); }
 .niuma-actions { display: flex; gap: var(--space-1); flex-wrap: wrap; justify-content: flex-end; align-items: center; }
 .niuma-icon-btn { width: 28px; height: 28px; }
 .team-skeleton { display: grid; gap: var(--space-2); }

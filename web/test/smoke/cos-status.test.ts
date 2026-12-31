@@ -418,7 +418,7 @@ describe('CoS status toggle in the topbar (164)', () => {
     expect(statusRule).toMatch(/top:\s*50%/)
     expect(statusRule).toMatch(/transform:\s*translate\(-50%,\s*-50%\)/)
     // 192: readable 13-14px ink text, constrained so it never overlaps brand/right.
-    expect(statusRule).toMatch(/font-size:\s*1[34]px/)
+    expect(statusRule).toMatch(/font-size:\s*var\(--font-size-lg\)/)
     expect(statusRule).toMatch(/color:\s*var\(--ink\)/)
     expect(statusRule).toMatch(/max-width:\s*calc\(100% - \d+px\)/)
     const tagRule = /\.cos-status-tag\s*\{([^}]*)\}/.exec(source)?.[1] ?? ''
@@ -428,7 +428,7 @@ describe('CoS status toggle in the topbar (164)', () => {
     // 197: unified 32px pill with hairline border, sheet background and hover.
     expect(statusRule).toMatch(/height:\s*32px/)
     expect(statusRule).toMatch(/border:\s*1px solid var\(--hair\)/)
-    expect(statusRule).toMatch(/border-radius:\s*999px/)
+    expect(statusRule).toMatch(/border-radius:\s*var\(--radius-pill\)/)
     expect(statusRule).toMatch(/background:\s*var\(--sheet\)/)
     expect(source).toMatch(/\.cos-status:hover\s*\{[^}]*border-color:\s*var\(--hair-strong\)/)
     const textRule = /\.cos-status-text\s*\{([^}]*)\}/.exec(source)?.[1] ?? ''
@@ -440,14 +440,14 @@ describe('CoS status toggle in the topbar (164)', () => {
     expect(shortcutRule).toMatch(/box-shadow:/)
     const nameRule = /\.cos-status-name\s*\{([^}]*)\}/.exec(source)?.[1] ?? ''
     expect(nameRule).toMatch(/color:\s*var\(--ink\)/)
-    expect(nameRule).toMatch(/font-weight:\s*[56]00/)
+    expect(nameRule).toMatch(/font-weight:\s*var\(--font-weight-semibold\)/)
     // #110: the site chip (and its CSS) is removed from the topbar.
     expect(source).not.toContain('cos-status-site')
     const phaseRule = /\.cos-status-phase\s*\{([^}]*)\}/.exec(source)?.[1] ?? ''
     expect(phaseRule).toMatch(/display:\s*(inline-)?flex/)
-    expect(phaseRule).toMatch(/font-weight:\s*[56]00/)
+    expect(phaseRule).toMatch(/font-weight:\s*var\(--font-weight-semibold\)/)
     const dotRule = /\.cos-status-dot\s*\{([^}]*)\}/.exec(source)?.[1] ?? ''
-    expect(dotRule).toMatch(/border-radius:\s*50%/)
+    expect(dotRule).toMatch(/border-radius:\s*var\(--radius-circle\)/)
     expect(source).toMatch(/\.cos-status\.is-thinking\s+\.cos-status-dot[^{]*\{[^}]*background:/)
     expect(source).toMatch(/\.cos-status\.is-working\s+\.cos-status-phase[^{]*\{[^}]*color:\s*var\(--copper-ink\)/)
     expect(source).toMatch(/\.cos-status\.is-bad\s+\.cos-status-dot[^{]*\{[^}]*background:\s*var\(--red\)/)

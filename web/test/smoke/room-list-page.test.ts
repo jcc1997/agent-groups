@@ -791,9 +791,9 @@ describe('room list search and shared header', () => {
     const { resolve } = await import('node:path')
     const appCss = readFileSync(resolve(process.cwd(), 'src/styles/app.css'), 'utf8')
     // Same copper rounded bar as .nav-item.active::before.
-    expect(appCss).toMatch(/\.nav-item\.active::before \{[^}]*width:\s*2px;[^}]*border-radius:\s*2px;[^}]*background:\s*var\(--copper\)/)
+    expect(appCss).toMatch(/\.nav-item\.active::before \{[^}]*width:\s*2px;[^}]*border-radius:\s*var\(--radius-2\);[^}]*background:\s*var\(--copper\)/)
     expect(appCss).toMatch(
-      /\.leader-row\.active::before \{[^}]*content:\s*"";[^}]*position:\s*absolute;[^}]*width:\s*2px;[^}]*border-radius:\s*2px;[^}]*background:\s*var\(--copper\)/,
+      /\.leader-row\.active::before \{[^}]*content:\s*"";[^}]*position:\s*absolute;[^}]*width:\s*2px;[^}]*border-radius:\s*var\(--radius-2\);[^}]*background:\s*var\(--copper\)/,
     )
     expect(appCss).toMatch(/\.leader-row\.active::before \{\s*left:\s*calc\(var\(--space-2-5\) \* -1\);\s*\}/)
     // The list column must not clip the bar outside the row: the scroll
