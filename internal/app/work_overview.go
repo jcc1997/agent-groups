@@ -78,11 +78,16 @@ func (a *App) WorkOverviewFiltered(ctx context.Context, filter WorkOverviewFilte
 		Agents:      []shared.WorkOverviewAgent{},
 		Attention:   []shared.WorkOverviewAttention{},
 		// Gate stays nil (JSON null) until #51 gate state is wired.
-		Gate: nil,
+		Gate:             nil,
+		PendingHandbacks: []shared.PendingHandback{},
 	}
 	pending, err := a.requests.PendingSnapshot(ctx, a.store)
 	if err != nil {
 		return out, internal(err)
+	}
+	handbackNow := pendingHandbackNow()
+	for _, entry := range pending.handback {
+		out.PendingHandbacks = append(out.PendingHandbacks, pendingHandbackView(entry, handbackNow))
 	}
 	projects, err := a.store.ListProjects(ctx)
 	if err != nil {
