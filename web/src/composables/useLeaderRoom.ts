@@ -976,6 +976,7 @@ export function useBossRoom() {
       mentions: mentions.length ? mentions : undefined,
       images: images.length ? images : undefined,
       reference: payload.reference,
+      data: payload.data,
       ...(context.viewId ? { viewId: context.viewId } : {}),
       ...(context.viewUrl ? { viewUrl: context.viewUrl } : {}),
     })

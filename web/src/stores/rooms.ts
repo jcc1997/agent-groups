@@ -587,6 +587,8 @@ export const useRoomsStore = defineStore('rooms', () => {
       threadRootId?: string
       images?: ChatImage[]
       reference?: ReferenceCard
+      /** Additive structured message data (e.g. CoS project context). */
+      data?: Record<string, unknown>
       viewId?: string
       viewUrl?: string
     } = {},
@@ -597,7 +599,7 @@ export const useRoomsStore = defineStore('rooms', () => {
     const reference = options.reference
     if (!trimmed && !images.length && !reference) return null
     const clientRequestId = newClientRequestId()
-    const data: Record<string, unknown> = {}
+    const data: Record<string, unknown> = { ...(options.data ?? {}) }
     if (images.length) data.images = images
     if (reference) data.ref = referenceData(reference)
     const optimistic: ChatMessage = {
