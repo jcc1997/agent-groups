@@ -255,6 +255,7 @@ var allowedRuntimePortSymbols = map[string]bool{
 	"CodeRuntimeNotFound":           true,
 	"CodeRuntimeVersionUnsupported": true,
 	"CodeSpawnFailed":               true,
+	"CodeUpstreamUnavailable":       true,
 	"DeliveryResult":                true,
 	"ErrUnsupported":                true,
 	"Event":                         true,

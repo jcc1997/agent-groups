@@ -34,6 +34,10 @@ func classifyLastErrorKind(code string) string {
 	case "RATE_LIMITED":
 		// Rate-limited is a distinct, non-retryable failure (#50).
 		return "rate_limited"
+	case runtime.CodeUpstreamUnavailable:
+		// Model-provider upstream outage (503 / no healthy upstream); a
+		// distinct non-retryable failure (#97).
+		return "upstream_unavailable"
 	case "TURN_TIMEOUT", "TURN_TIMEOUT_ESCALATED":
 		return "timeout"
 	case shared.CodeNodeOffline:
