@@ -659,4 +659,11 @@ function rowAria(row: RoomListRow): string {
 @media (max-width: 720px) {
   .leader-index-resizer { display: none; }
 }
+/* issue #125 T125-3d (M7): phone search controls get a 44px hit area. */
+@media (max-width: 720px) {
+  .index-search { min-height: 44px; }
+  .index-search-input { min-height: 44px; padding: 0; }
+  .index-search-expand { width: 44px; height: 44px; }
+  .index-search-clear { min-width: 44px; min-height: 44px; }
+}
 </style>

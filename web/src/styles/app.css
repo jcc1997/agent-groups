@@ -511,7 +511,7 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
 @media (max-width: 720px) {
   .leader-page {
     height: calc(
-      100dvh - var(--layout-topbar) - var(--space-4-5) - 56px - var(--safe-bottom, 0px) -
+      100dvh - var(--layout-topbar) - var(--safe-top, 0px) - var(--space-4-5) - 56px - var(--safe-bottom, 0px) -
         var(--space-3)
     );
   }
@@ -2123,12 +2123,32 @@ pre.md-mermaid-fallback { border-color: var(--hair-strong); }
   }
 }
 
+/* issue #125 T125-3d (A-08/M7): phone touch targets — every common control
+   gets a >= 44px hit area at <=720px. Where a control must stay visually
+   small (inline text buttons) the hit area grows with transparent padding and
+   a matching negative margin so nothing else moves. */
+@media (max-width: 720px) {
+  .icon-btn { width: 44px; height: 44px; }
+  .btn { min-height: 44px; }
+  .btn-sm { min-height: 44px; padding: var(--space-2) var(--space-3); }
+  .input, .select, .textarea { min-height: 44px; }
+  /* text keeps its 6px top gap (margin-top 6 - padding 14 = -8); position
+     relative keeps the enlarged hit area above the positioned `.msg-collapse`. */
+  .msg-expand-btn { position: relative; padding: 14px 10px; margin: -8px -10px -14px; }
+  .md-image-lightbox-close { width: 44px; height: 44px; top: 8px; right: 10px; }
+}
+
 /* issue #125 batch 2c residual (<=720): page title / topbar heights match the
    mobile design, wide markdown tables scroll instead of wrapping per glyph,
    and the code-block toolbar reserves a top row so it never covers the code. */
 @media (max-width: 720px) {
   .page-title { font-size: 28px; }
-  .topbar { height: 48px; flex: 0 0 48px; }
+  /* Phone topbar: 48px (A-10) + the notch safe-top inset (T125-3d A-06/M11). */
+  .topbar {
+    height: calc(48px + var(--safe-top, 0px));
+    flex: 0 0 calc(48px + var(--safe-top, 0px));
+    padding: var(--safe-top, 0px) var(--space-3) 0;
+  }
   .md-table > table { min-width: 520px; }
   .md-table th { white-space: nowrap; }
   pre.md-code-block[data-md-copy-ready] { padding-top: calc(var(--space-2) + 20px); }
