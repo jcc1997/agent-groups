@@ -251,6 +251,7 @@ var allowedRuntimePortSymbols = map[string]bool{
 	"CodeModelUnavailable":          true,
 	"CodeOf":                        true,
 	"CodeReadyTimeout":              true,
+	"CodeRuntimeInitTimeout":        true,
 	"CodeRuntimeNotFound":           true,
 	"CodeRuntimeVersionUnsupported": true,
 	"CodeSpawnFailed":               true,
