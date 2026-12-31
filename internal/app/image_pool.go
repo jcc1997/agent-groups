@@ -275,7 +275,7 @@ var markdownLinkDestRe = regexp.MustCompile(`\]\(\s*(?:<([^>]*)>|([^)\s]+))(?:\s
 // the Hub origin or an absolute URL whose origin matches publicURL (foreign
 // hosts are ignored).
 func extractKnowledgeImageIDs(content, publicURL string) []string {
-	if content == "" || !strings.Contains(content, "/api/v1/images/") {
+	if content == "" || !strings.Contains(content, "api/v1/images/") {
 		return nil
 	}
 	matches := markdownLinkDestRe.FindAllStringSubmatch(content, -1)
