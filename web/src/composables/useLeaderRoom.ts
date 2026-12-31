@@ -975,6 +975,7 @@ export function useBossRoom() {
     const mentions = mentionsFor(payload)
     await rooms.sendText(rid, payload.text, {
       mentions: mentions.length ? mentions : undefined,
+      issueRefs: payload.issueRefs,
       images: images.length ? images : undefined,
       reference: payload.reference,
       ...(context.viewId ? { viewId: context.viewId } : {}),

@@ -1176,6 +1176,30 @@ describe('CoSChat @ person reference and # issue search (108)', () => {
     expect(hub.state.posts[0]!.mentions).toBeUndefined()
     expect(JSON.stringify(hub.state.posts[0])).not.toContain('leader-1')
   })
+
+  it('sends a chosen # issue token with data.issueRefs so cross-project links resolve', async () => {
+    const { wrapper, hub } = await mountChat()
+    const editor = wrapper.get('[data-testid="chat-composer"]').element as HTMLElement
+    editor.innerHTML = ''
+    editor.appendChild(
+      createTokenElement({ type: 'issue', id: 'p1|issue-11', label: '#11 断网记账' }),
+    )
+    editor.appendChild(document.createTextNode('看一下'))
+    Object.defineProperty(editor, 'innerText', {
+      configurable: true,
+      get: () => editor.textContent ?? '',
+    })
+    await wrapper.get('[data-testid="chat-composer"]').trigger('input')
+    await flushPromises()
+    await wrapper.get('[data-testid="chat-send"]').trigger('click')
+    await flushPromises()
+
+    expect(hub.state.posts).toHaveLength(1)
+    expect(hub.state.posts[0]!.content).toEqual(['#11 看一下'])
+    expect(hub.state.posts[0]!.data).toMatchObject({
+      issueRefs: [{ number: 11, projectId: 'p1', issueId: 'issue-11', title: '断网记账' }],
+    })
+  })
 })
 
 describe('CoSChat issue references and page-flip records (PRD-04)', () => {
