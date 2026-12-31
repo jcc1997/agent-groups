@@ -414,6 +414,29 @@ scripts/install-node.sh --version <version> --hub-url https://<domain>
 
 建议：把仓库与 worktree 移到非受保护目录（如 `~/agent-group`），数据目录与二进制不用动。迁移后需要修复 worktree 的双向指针（在仓库根跑一次 `git worktree repair`）、重建指向绝对路径的 `node_modules` 软链（优先用相对软链）、并更新各 worktree 的 `.dev/env.sh`。`scripts/dev/migrate-repo.sh` 可以先 dry-run 清点再 `--apply` 统一处理。迁移完成前不删除旧目录；需要时可先做一份 APFS clone 备份，并在低负载窗口进行。
 
+### 9.4 卸载与重装
+
+`scripts/uninstall-node.sh` 是 `scripts/install-node.sh` 的对口卸载（用户级，非交互、幂等）：停用并删除服务（macOS LaunchAgent plist / Linux systemd `--user` 或 `--system` unit）、删除 `~/.local/bin/{ag,agent-groups}`、清掉安装脚本写进 shell rc 的 PATH 块。**节点数据默认保留**。
+
+```bash
+# 1) 先在 Hub 撤销该节点：设置 → 执行节点 → 撤销（或 DELETE /api/v1/nodes/<node-id>，带 boss token）。
+#    脚本不自己调 Hub，只打印提示（有 node.json 时带上 nodeId / hubUrl，不打印 token）。
+# 2) 在 Node 主机卸载（默认保留 <data-dir> 与 workspace root）：
+scripts/uninstall-node.sh
+# 只留二进制或只留 PATH 块：
+scripts/uninstall-node.sh --keep-binary --keep-path
+# 真的要清数据（删除前会打印将删的路径；--dry-run 只打印不删）：
+scripts/uninstall-node.sh --purge-data
+# 只看计划：
+scripts/uninstall-node.sh --dry-run
+```
+
+- 默认数据目录 `$AG_NODE_HOME` 或 `~/.agent-groups-node`（`node.json` 里有 node token）、工作区 `$AG_NODE_WORKSPACE_ROOT` 或 `~/.agent-groups-workspace`；`--data-dir` / `--workspace-root` / `--install-dir` 可改（与安装脚本同一默认值）。只有 `--purge-data` 会删这两个目录；它拒绝 `/`、`$HOME` 或空路径，且在任何改动之前先校验。
+- 幂等：服务文件、二进制、PATH 块本来就不在时照常 exit 0；没有可停的服务也不会报错。
+- 重装 = 重新跑 `scripts/install-node.sh`（`--binary` 或 `--version`，见 §9.1）。若卸载时保留了数据（`node.json` 还在），重装不要带 `--join-token`（带了也只会提示 already joined，除非 `--rejoin`）；服务继续用原 node token 连接，无需重新在 Hub 注册。
+- 自测：`bash scripts/test-uninstall-node.sh`（临时 HOME + stub `uname`/`launchctl`/`systemctl`，不碰真实系统；已接入 `make test-helpers`）。
+- 手工方式（root/systemd 系统级、`/opt/agent-groups` 等自定义路径）与 Hub 侧卸载见 §10。
+
 ## 10. 卸载与数据保留
 
 先明确要保留什么；**未经 Boss 明确确认，不删除正式数据、备份和凭据**。
