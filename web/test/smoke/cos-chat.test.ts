@@ -1578,3 +1578,79 @@ describe('CoSChat project switcher header and structured project context (#102)'
     expect(hub.state.posts[2]).not.toHaveProperty('data')
   })
 })
+
+describe('CoS chat <=720 bottom sheet (issue #125 M6)', () => {
+  it('renders the scrim only while the chat is open', async () => {
+    const { wrapper } = await mountChat()
+    const chat = useCosChatStore()
+    expect(wrapper.find('[data-testid="cos-chat-scrim"]').exists()).toBe(false)
+    chat.setOpen(true)
+    await nextTick()
+    expect(wrapper.find('[data-testid="cos-chat-scrim"]').exists()).toBe(true)
+    chat.collapse(true)
+    await nextTick()
+    expect(wrapper.find('[data-testid="cos-chat-scrim"]').exists()).toBe(false)
+  })
+
+  it('marks .main inert while open on narrow screens only', async () => {
+    const main = document.createElement('div')
+    main.className = 'main'
+    document.body.appendChild(main)
+    const original = window.matchMedia
+    const stubMatch = (matches: boolean) =>
+      ((query: string) => ({
+        matches,
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      })) as unknown as typeof window.matchMedia
+    try {
+      window.matchMedia = stubMatch(true)
+      const { wrapper } = await mountChat()
+      const chat = useCosChatStore()
+      chat.setOpen(true)
+      await nextTick()
+      expect((main as HTMLElement & { inert?: boolean }).inert).toBe(true)
+      chat.collapse(false)
+      await nextTick()
+      expect((main as HTMLElement & { inert?: boolean }).inert).toBe(false)
+
+      // Desktop (>720) keeps the floating window: never inert.
+      window.matchMedia = stubMatch(false)
+      chat.setOpen(true)
+      await nextTick()
+      expect((main as HTMLElement & { inert?: boolean }).inert ?? false).toBe(false)
+      wrapper.unmount()
+    } finally {
+      window.matchMedia = original
+      main.remove()
+    }
+  })
+
+  it('ships the <=720 bottom-sheet, collapsed-bar clearance and room-clearance CSS', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const sfc = readFileSync(resolve(process.cwd(), 'src/components/CoSChat.vue'), 'utf8')
+    const media = sfc.slice(sfc.indexOf('@media (max-width: 720px)'))
+    expect(media).toMatch(
+      /\.cos-chat \{[\s\S]*?bottom: 0;[\s\S]*?width: 100%;[\s\S]*?transform: none;[\s\S]*?border-radius: 14px 14px 0 0;/,
+    )
+    expect(media).toMatch(/padding-bottom:\s*var\(--safe-bottom, 0px\)/)
+    expect(media).toMatch(
+      /\.cos-chat\.is-collapsed \{[\s\S]*?bottom: calc\(56px \+ var\(--safe-bottom, 0px\) \+ var\(--space-2\)\);/,
+    )
+    expect(media).toMatch(/\.cos-chat-scrim \{[\s\S]*?z-index: 39;/)
+    // The desktop rules stay intact (base .cos-chat keeps its centred box).
+    expect(sfc).toMatch(/\.cos-chat \{\s*position: fixed;\s*z-index: 40;\s*top: 50%;\s*left: 50%;/)
+    expect(sfc).toMatch(/\.cos-chat\.is-collapsed \{[\s\S]*?z-index: 39;/)
+
+    const css = readFileSync(resolve(process.cwd(), 'src/styles/app.css'), 'utf8')
+    expect(css).toMatch(
+      /body:has\(\.cos-chat\[data-cos-chat-state="collapsed"\]\) \.leader-page:has\(\.room\) \{\s*padding-bottom: 44px;/,
+    )
+  })
+})
