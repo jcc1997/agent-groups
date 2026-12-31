@@ -154,15 +154,27 @@ const (
 	DecisionRejected = "rejected"
 )
 
-// Issue statuses (D4 issues.status).
+// Issue statuses (D4 issues.status; #71 issue lifecycle, CoS 2026-12-29):
+//
+//	draft → discussing → ready → in_progress → accepted | cancelled
+//
+// archived is a cross-cutting flag (see Issue.ArchivedAt), not a lifecycle
+// status. open / accepting / rejected / closed are legacy stored/wire values
+// kept for compatibility; DisplayIssueStatus and the #71 data migration map
+// them onto the lifecycle above.
 const (
-	IssueDraft     = "draft"
-	IssueOpen      = "open"
-	IssueAccepting = "accepting"
-	IssueAccepted  = "accepted"
-	IssueRejected  = "rejected"
-	IssueClosed    = "closed"
-	IssueCancelled = "cancelled"
+	IssueDraft      = "draft"
+	IssueDiscussing = "discussing"
+	IssueReady      = "ready"
+	IssueInProgress = "in_progress"
+	IssueAccepted   = "accepted"
+	IssueCancelled  = "cancelled"
+
+	// Legacy stored/wire values (kept so old rows and API callers still parse).
+	IssueOpen      = "open"      // pre-#71 "open": split into discussing/ready/in_progress
+	IssueAccepting = "accepting" // pre-prompt-v10 acceptance-only state
+	IssueRejected  = "rejected"  // pre-prompt-v10 acceptance-only state
+	IssueClosed    = "closed"    // pre-#71 synonym of accepted
 )
 
 // Issue priorities (D4 issues.priority).

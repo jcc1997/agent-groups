@@ -192,7 +192,7 @@ Review 默认是**静态 diff review + 证据核对**：先读 PR/分支 diff，
 | 层级 | 范围 | 谁跑 / 怎么跑 |
 |---|---|---|
 | task 定向验证 | 改动包/文件对应的最小定向单测（改了什么 → 对应测试） | Niuma 在 task 内跑，写进 Handback（SHA/命令/结果/耗时） |
-| batch 门禁 | 唯一集成分支上一次完整门禁（`make check` / contract / race / e2e 按需） | 由 gate owner 在集成分支跑一次，日志/SHA 留存 |
+| 候选版本门禁 | 合入 main 的改动按选测跑完后的整包门禁（`make check` / contract / race / e2e 按需）；tag 后由 release.yml 在同一 SHA 跑完整 `make verify` | 由 gate owner 跑一次（走 #51 heavy-gate 互斥），日志/SHA 留存 |
 | 发布候选 | 干净 `main` / 候选 SHA 上 `make verify` 一次 | 发布前统一跑一次，不按 PR 逐个重跑 |
 
 - 禁止每个 PR / 每个 reviewer 各自重跑整包或全量 `make verify`；同 SHA 同检查只跑一次并复用记录。
@@ -210,25 +210,25 @@ Review 结论固定写三句，并保留未验证项：
 
 ## 按改动选测（changed paths → 必需测试）
 
-目标是**不跳过相关测试，也不重复跑全量**：先看 `git diff --name-only <base>...HEAD` 命中下表哪些行，取并集；每行「最少要跑」是 task 内必跑，「重型 / 何时升级」只在对应情形或 batch gate 跑。轻量检查在 task 内跑完写进 Handback；重型项（整包、`-race`、全量 e2e、`make verify`）放行后由 batch gate owner 在唯一集成分支跑一次，并走 #51 机器级重型门禁（见「验证分层」）。
+目标是**不跳过相关测试，也不重复跑全量**：先看 `git diff --name-only <base>...HEAD` 命中下表哪些行，取并集；每行「最少要跑」是 task 内必跑，「重型 / 何时升级」只在对应情形或 候选版本门禁 跑。轻量检查在 task 内跑完写进 Handback；重型项（整包、`-race`、全量 e2e、`make verify`）放行后由 gate owner 在唯一集成分支跑一次，并走 #51 机器级重型门禁（见「验证分层」）。
 
 | 改动路径 | 最少要跑（task 内，轻量） | 重型 / 何时升级 |
 |---|---|---|
-| `web/src/**`、`web/test/**`（页面/组件/store） | 改动对应的单文件 vitest：`cd web && npx vitest run <file>`（如 `test/smoke/board-edit.test.ts`）；类型改动加 `cd web && pnpm typecheck` | 整包 `make test-web`（`pnpm test:unit`）→ batch gate；改到页面/交互流程时另跑对应单条 e2e spec（见下一行） |
-| `web/src/**` 路由/导航/交互流程、`test/e2e/tests/**` | 相关单条 spec：`cd test/e2e && E2E_HUB_PORT=<自由端口> npx playwright test tests/<name>.spec.mjs`（如 `p1-f14-page-edit.spec.mjs`、`p1-f16-board.spec.mjs`、`26-chat-images.spec.mjs`） | 全量 `make e2e`（4 shard）→ batch gate 一次 |
-| `internal/hub/**` | `go test ./internal/hub -count=1`（失败时用 `-run <Test>` 缩窄） | `make test-race`、`make test-distributed`（多 Node/投递）→ batch gate |
-| `internal/node/**` | `go test ./internal/node -count=1`（高负载 flake 用例用 `-run` 定向，如 `TestRunWSConnectionEpochHeartbeatPingPong`、`TestCapabilitiesOpencodeIsDynamic`） | `make test-race`（含 `./internal/node`）→ batch gate |
-| `internal/runtime/adapters/<adapter>/**`（claude/codex/opencode/pi） | `go test ./internal/runtime/adapters/<adapter> -count=1`；跨 adapter 契约改动加 `go test ./internal/runtime -run TestRuntimeConformance -count=3` | 全量 `make test-contract` / `make test-race` → batch gate |
-| `internal/infra/boards/**`、`internal/infra/files/**`、`internal/infra/autogit/**`、`internal/domain/knowledge/**`、`internal/domain/whiteboard/**`（knowledge/board） | `go test ./internal/infra/boards ./internal/infra/files ./internal/infra/autogit -count=1`；knowledge 相关加 `go test ./internal/app -run 'TestKnowledge' -count=1` | 白板/知识流程加单条 e2e（如 `08-autogit.spec.mjs`、`28-reference-cards.spec.mjs`、`p1-f16-board.spec.mjs`）；全量 `make e2e` → batch gate |
-| `internal/domain/agents/prompts/**`、`internal/domain/agents/skills/**`、`internal/domain/agents/personas/**`（内置 prompts/skills/personas，go:embed） | `go test ./internal/domain/agents -count=1`；定向 app：`go test ./internal/app -run 'TestAgentFacingPromptAndSkillGuidance|TestCommonPromptToolOverviewRegistered|TestPromptPreviewV10|TestRoleDefaultSkillSelections|TestInstructionRefresh|TestListSkillsRepoBuiltinOrder|TestSkillToolWordingUsesManagementNotBoss' -count=1`；加 `go test ./test/architecture -count=1` | 整包 `make check` / `make verify` → batch gate |
-| `internal/app/**`（delivery / notices / 会话 / 设置等） | `go test ./internal/app -run '<相关 Test 前缀>' -count=1`（如投递/通知：`TestKickoff|TestT3b|TestNotice`；设置/权限用对应用例） | 整包 `go test ./internal/app`、`make test-race`、`make test-distributed` → batch gate |
-| `internal/infra/sqlite/**`、`internal/domain/delivery/**`（存储/投递） | 对应包单测 + 事务/投递定向：`go test ./internal/infra/sqlite ./internal/domain/delivery ./internal/app -run 'TestDelivery|TestM65' -count=1` | 迁移/存储兼容：单条 `11-migration-upgrade.spec.mjs`；`make test-race` → batch gate |
-| `scripts/**`、`Makefile`、`test/architecture/**`、`.github/workflows/**` | `go test ./test/architecture -count=1`；helper 自测：`bash scripts/test-<name>.sh`（`test-bootstrap-watch.sh`、`test-dev-watch.sh`、`test-deploy-backup.sh`、`test-dev-task-scripts.sh`） | 改门禁语义：batch gate 跑 `make check` 与对应 `make verify` 阶段；CI/workflow 改动按上方「CI 和发布」做隔离演练 |
-| `scripts/preview/**`、`deploy/preview/**`、`test/preview/**` | `bash test/preview/preview_test.sh` | 需在 preview 宿主验证的 → batch gate |
-| `test/e2e/**`（harness/helpers/单 spec） | 改到的单条 spec + `node --check <改过的 .mjs>`；`helpers.mjs`/`playwright.config.ts` 改动跑 1–2 条代表 spec | 全量 `make e2e` → batch gate 一次 |
+| `web/src/**`、`web/test/**`（页面/组件/store） | 改动对应的单文件 vitest：`cd web && npx vitest run <file>`（如 `test/smoke/board-edit.test.ts`）；类型改动加 `cd web && pnpm typecheck` | 整包 `make test-web`（`pnpm test:unit`）→ 候选版本门禁；改到页面/交互流程时另跑对应单条 e2e spec（见下一行） |
+| `web/src/**` 路由/导航/交互流程、`test/e2e/tests/**` | 相关单条 spec：`cd test/e2e && E2E_HUB_PORT=<自由端口> npx playwright test tests/<name>.spec.mjs`（如 `p1-f14-page-edit.spec.mjs`、`p1-f16-board.spec.mjs`、`26-chat-images.spec.mjs`） | 全量 `make e2e`（4 shard）→ 候选版本门禁 一次 |
+| `internal/hub/**` | `go test ./internal/hub -count=1`（失败时用 `-run <Test>` 缩窄） | `make test-race`、`make test-distributed`（多 Node/投递）→ 候选版本门禁 |
+| `internal/node/**` | `go test ./internal/node -count=1`（高负载 flake 用例用 `-run` 定向，如 `TestRunWSConnectionEpochHeartbeatPingPong`、`TestCapabilitiesOpencodeIsDynamic`） | `make test-race`（含 `./internal/node`）→ 候选版本门禁 |
+| `internal/runtime/adapters/<adapter>/**`（claude/codex/opencode/pi） | `go test ./internal/runtime/adapters/<adapter> -count=1`；跨 adapter 契约改动加 `go test ./internal/runtime -run TestRuntimeConformance -count=3` | 全量 `make test-contract` / `make test-race` → 候选版本门禁 |
+| `internal/infra/boards/**`、`internal/infra/files/**`、`internal/infra/autogit/**`、`internal/domain/knowledge/**`、`internal/domain/whiteboard/**`（knowledge/board） | `go test ./internal/infra/boards ./internal/infra/files ./internal/infra/autogit -count=1`；knowledge 相关加 `go test ./internal/app -run 'TestKnowledge' -count=1` | 白板/知识流程加单条 e2e（如 `08-autogit.spec.mjs`、`28-reference-cards.spec.mjs`、`p1-f16-board.spec.mjs`）；全量 `make e2e` → 候选版本门禁 |
+| `internal/domain/agents/prompts/**`、`internal/domain/agents/skills/**`、`internal/domain/agents/personas/**`（内置 prompts/skills/personas，go:embed） | `go test ./internal/domain/agents -count=1`；定向 app：`go test ./internal/app -run 'TestAgentFacingPromptAndSkillGuidance|TestCommonPromptToolOverviewRegistered|TestPromptPreviewV10|TestRoleDefaultSkillSelections|TestInstructionRefresh|TestListSkillsRepoBuiltinOrder|TestSkillToolWordingUsesManagementNotBoss' -count=1`；加 `go test ./test/architecture -count=1` | 整包 `make check` / `make verify` → 候选版本门禁 |
+| `internal/app/**`（delivery / notices / 会话 / 设置等） | `go test ./internal/app -run '<相关 Test 前缀>' -count=1`（如投递/通知：`TestKickoff|TestT3b|TestNotice`；设置/权限用对应用例） | 整包 `go test ./internal/app`、`make test-race`、`make test-distributed` → 候选版本门禁 |
+| `internal/infra/sqlite/**`、`internal/domain/delivery/**`（存储/投递） | 对应包单测 + 事务/投递定向：`go test ./internal/infra/sqlite ./internal/domain/delivery ./internal/app -run 'TestDelivery|TestM65' -count=1` | 迁移/存储兼容：单条 `11-migration-upgrade.spec.mjs`；`make test-race` → 候选版本门禁 |
+| `scripts/**`、`Makefile`、`test/architecture/**`、`.github/workflows/**` | `go test ./test/architecture -count=1`；helper 自测：`bash scripts/test-<name>.sh`（`test-bootstrap-watch.sh`、`test-dev-watch.sh`、`test-deploy-backup.sh`、`test-dev-task-scripts.sh`） | 改门禁语义：候选版本门禁 跑 `make check` 与对应 `make verify` 阶段；CI/workflow 改动按上方「CI 和发布」做隔离演练 |
+| `scripts/preview/**`、`deploy/preview/**`、`test/preview/**` | `bash test/preview/preview_test.sh` | 需在 preview 宿主验证的 → 候选版本门禁 |
+| `test/e2e/**`（harness/helpers/单 spec） | 改到的单条 spec + `node --check <改过的 .mjs>`；`helpers.mjs`/`playwright.config.ts` 改动跑 1–2 条代表 spec | 全量 `make e2e` → 候选版本门禁 一次 |
 
 - **轻量**（task 内必跑）：对应包的 `gofmt`/`go vet`、`pnpm typecheck`、单包/单文件单测、单条 e2e spec、helper 自测脚本。
-- **重型**（不在 task 里跑）：`go test ./...`、整包 `go test ./internal/app`、`make test-race`、`make test-contract`、`make test-distributed`、`make e2e`、`make check`、`make verify`——放行后由 batch gate owner 在唯一集成分支跑一次，日志留 SHA/命令/结果/耗时；同 SHA 同命令直接复用，不重复跑。
+- **重型**（不在 task 里跑）：`go test ./...`、整包 `go test ./internal/app`、`make test-race`、`make test-contract`、`make test-distributed`、`make e2e`、`make check`、`make verify`——放行后由 gate owner 在唯一集成分支跑一次，日志留 SHA/命令/结果/耗时；同 SHA 同命令直接复用，不重复跑。
 - 命中多行取并集；不确定命中哪行时按最接近的模块行跑最小候选（或问 Leader），**不允许跳过相关测试**，也不允许把没跑过的重型项写成「全绿」。
 - **fallback 安全网（`scripts/changed-checks.mjs`）**：改动文件超阈值、命中 ≥3 个模块、或任何未知路径 → 回退全量 `make check` + `make test-contract`。其中「>6 文件」阈值**只数非 fixture 文件**：`fixtures/`、`__fixtures__/`、`testdata/`、`snapshots/` 目录下的纯数据文件（`.json/.jsonl/.txt/.csv/.tsv/.yaml/.yml/.sql/.md/.log/.out/.golden/.snap/.png/.jpg/.jpeg/.gif/.webp/.svg`）不计入，单模块的脚本 + fixture 批量改动仍走小 plan（如 `scripts/fixtures/release-record/**` + 脚本 → `arch-test` + `bash scripts/test-release-record.sh`）；同一目录下的源码（`.go/.js/.mjs/.ts/.vue/.sh/.py` 等，如 `testdata` 里的 fake adapter / architecture fixture 包）仍按代码计数。`scripts/fixtures/<name>/**` 变更会并入对应的 `scripts/test-<name>.{sh,py,mjs}` 自测（存在时）。模块数、未知路径、跨模块规则不变，不弱化安全网。
 
@@ -248,7 +248,7 @@ Review 结论固定写三句，并保留未验证项：
 
 ## 门禁记录与度量（gate record / 复用）
 
-配合「Review 与验证分层」「按改动选测」和「机器级重型检查互斥门禁（heavy-gate）」：每条门禁记录（task 定向 / batch gate / release candidate）都留一条格式统一的记录，使同 SHA 同命令可直接复用而不重复执行，并能统计耗时、重跑与阻塞。
+配合「Review 与验证分层」「按改动选测」和「机器级重型检查互斥门禁（heavy-gate）」：每条门禁记录（task 定向 / 候选版本门禁）都留一条格式统一的记录，使同 SHA 同命令可直接复用而不重复执行，并能统计耗时、重跑与阻塞。
 
 ### 记录格式（一行一条，可 grep / awk 汇总）
 
@@ -258,7 +258,7 @@ TSV 首行固定列顺序，一行一条记录；缺值写 `-`：
 |---|---|---|
 | 1 | `time` | 完成时间（UTC，`YYYY-MM-DDTHH:MM:SSZ`） |
 | 2 | `sha` | 被测确切 SHA（40 位；短 SHA 不算） |
-| 3 | `layer` | `task` / `batch` / `release`（对应「验证分层」） |
+| 3 | `layer` | `task` / `release`（对应「验证分层」；原 `batch` 层在 Release Train 下并入 `release`） |
 | 4 | `gate` | `check` / `contract` / `race` / `distributed` / `e2e` / `verify`，或定向命令标签 |
 | 5 | `command` | 实际执行的命令（原样含参数；命令含制表符时先改写成单行） |
 | 6 | `result` | `passed` / `failed` / `skipped`（与退出码一致，不作删改） |
@@ -272,20 +272,20 @@ TSV 首行固定列顺序，一行一条记录；缺值写 `-`：
 
 ```tsv
 time	sha	layer	gate	command	result	duration_s	owner	load	classify	evidence
-2026-12-30T01:20:00Z	0fbdaf7ac1e2b3d4e5f60718293a4b5c6d7e8f90	batch	check	make check	passed	305	gate-owner-kyle	12.4	clean	.dev/evidence/gates/20261230T012000Z-0fbdaf7a-check.log
+2026-12-30T01:20:00Z	0fbdaf7ac1e2b3d4e5f60718293a4b5c6d7e8f90	release	check	make check	passed	305	gate-owner-kyle	12.4	clean	.dev/evidence/gates/20261230T012000Z-0fbdaf7a-check.log
 ```
 
 - **只追加不改写**：同 gate 重跑时保留首次失败记录并另起一条（不要用「重跑至绿」覆盖首跑）。
 - **记录位置**（本机、gitignored 的 `.dev/evidence/` 下，见「持久证据约定」）：
   - 聚合入口：`.dev/evidence/gates/records.tsv`（谁跑完谁追加一行）。
   - 日志命名：`.dev/evidence/gates/<YYYYMMDDTHHMMSSZ>-<sha12>-<gate>.log`（或 `.txt`）；同 SHA 同 gate 的重跑加 `-run2` 等后缀，首次与重跑分开。
-  - 要长期留存的结论/摘要写进 issue/task 或 `docs/engineering/`（`.dev/evidence/` 不入库）；每批结束时附一份 Batch 摘要（见 T67d）。
+  - 要长期留存的结论/摘要写进 issue/task 或 `docs/engineering/`（`.dev/evidence/` 不入库）；每次发布候选 / 发布结束时附一份候选摘要。
 - **与 `check-job.py` / #51 heavy-gate 对齐**：走后台 job 时 `evidence` 指向 `.dev/checks/<job>/`，`sha` 取 `result.json` 的 `head`，`result` 取 `state`/`exit`，`duration_s` 为 `result.json` 与 `started.json` 的 mtime 差；`owner` 用 `heavy-gate.sh --owner` 的同一标识（`check-job.py` 默认 `AG_AGENT_ID` 或 `check-job-<pid>`）及 `label`，可对照 `heavy-gate.sh status` 的 holder（owner/label/mode/pid/started/TTL）；排队等待时间单列或计入耗时并在 `classify`/备注说明。
 - **`gate-timeout` / `gate-busy` 不算产品失败**：`make gate` 每条检查经 heavy-gate 互斥；等锁超过 `--max-wait`（默认 1800s）heavy-gate 以 **exit 124** 退出，`classify` 记 `gate-timeout`；`--no-wait` 被拒（exit 75）记 `gate-busy`；只有其它非 0 退出码记 `product-fail`（`result` 列仍是 `passed`/`failed`，复用规则不变）。
 
 ### 可统计项（从 `records.tsv` 直接汇总）
 
-- **batch gate 耗时**：`layer=batch` 的 `duration_s` 按 `sha` / 批次求和，并与 Batch001 对比。
+- **候选版本门禁耗时**：`layer=release` 的 `duration_s` 按 `sha` 求和。
 - **重跑次数**：同一 `(sha, gate, command)` 出现 >1 条记录（首跑失败后重跑、或同检查被重复执行）。
 - **load flake 次数**：`classify=load-flake` 的条数。
 - **基线红项阻塞次数**：`classify=baseline-red` 的条数（命中「已解决红项与已知 flake」但被重跑的项）。

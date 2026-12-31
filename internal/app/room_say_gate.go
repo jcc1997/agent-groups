@@ -4,6 +4,7 @@ import (
 	"context"
 	"sort"
 	"strings"
+	"time"
 
 	"agent-groups/internal/domain/ports"
 	"agent-groups/internal/domain/rooms"
@@ -17,11 +18,69 @@ type sayGateTarget struct {
 	threadRootID string
 }
 
+// sayGateClass is the unified pre-send unread-gate classification for one
+// room_say message. room_say (#87 T1) and the cross-room broadcast primitive
+// (#88 T2) share this single decision:
+//   - sayGateConversation: the message expects a reply (main-timeline chat or a
+//     thread reply). The sender must have caught up in that conversation scope,
+//     otherwise the send fails with NOT_CAUGHT_UP.
+//   - sayGateAnnounce: a notice / announce / broadcast does not expect a reply,
+//     so unrelated unread messages never block it.
+type sayGateClass int
+
+const (
+	sayGateConversation sayGateClass = iota
+	sayGateAnnounce
+)
+
+// sayGateClassOf is the one classification helper for room_say gate decisions.
+// Thread replies are always conversation: the per-thread unread gate stays in
+// force even when the batch is flagged announce. Otherwise a notice card
+// (kind:"notice") or an announce/broadcast marker is an announcement; plain
+// chat is conversation.
+func sayGateClassOf(kind string, announce, threadReply bool) sayGateClass {
+	if threadReply {
+		return sayGateConversation
+	}
+	if announce || strings.EqualFold(strings.TrimSpace(kind), shared.MessageNotice) {
+		return sayGateAnnounce
+	}
+	return sayGateConversation
+}
+
+// sayGateNeedsCatchUp reports whether the unread gate applies to a class: only
+// messages that expect a reply (conversation / thread replies) are gated.
+func sayGateNeedsCatchUp(class sayGateClass) bool {
+	return class == sayGateConversation
+}
+
+// sayBatchGateClass classifies a whole room_say batch with the same helper: any
+// conversation or thread-reply message makes the batch conversation, so mixed
+// batches keep the gate; only a batch whose messages are all announcements is
+// announce. Broadcast callers (#88 T2) that gate once per room use this.
+func sayBatchGateClass(batch rooms.SayBatch) sayGateClass {
+	if len(batch.Messages) == 0 {
+		return sayGateConversation
+	}
+	for _, in := range batch.Messages {
+		threadReply := strings.TrimSpace(firstNonEmpty(
+			in.ReplyTo, batch.ReplyTo, in.ThreadRootID, batch.ThreadRootID,
+		)) != ""
+		if sayGateNeedsCatchUp(sayGateClassOf(in.Kind, batch.Announce, threadReply)) {
+			return sayGateConversation
+		}
+	}
+	return sayGateAnnounce
+}
+
 // sayBatchTargets resolves every message's reply target in a room_say batch
 // the same way insertion does, deduping targets so a batch may mix main and
 // several threads without checking/reporting a scope twice. autoRoots maps a
 // message index to the request thread root used by single-decision approval
-// messages that have no explicit reply_to/threadRootId.
+// messages that have no explicit reply_to/threadRootId. Announcement-class
+// messages (notice cards, announce/broadcast) expect no reply, so they skip
+// the unread gate and contribute no target; thread replies always stay
+// conversation-class and keep their gate.
 func (a *App) sayBatchTargets(ctx context.Context, q ports.Queries, roomID string, batch rooms.SayBatch, autoRoots map[int]string) ([]sayGateTarget, error) {
 	out := make([]sayGateTarget, 0, len(batch.Messages))
 	seen := map[string]bool{}
@@ -36,6 +95,9 @@ func (a *App) sayBatchTargets(ctx context.Context, q ports.Queries, roomID strin
 				}
 				rootID = root.ID
 			}
+		}
+		if !sayGateNeedsCatchUp(sayGateClassOf(in.Kind, batch.Announce, rootID != "")) {
+			continue
 		}
 		if seen[rootID] {
 			continue
@@ -178,24 +240,81 @@ func (a *App) sayBlockingDetails(ctx context.Context, agent shared.Agent, msgs [
 
 // sayNotCaughtUpError builds the structured overlap rejection: NOT_CAUGHT_UP
 // (HTTP 409) with details.messages carrying the blocking new sentence(s).
-func (a *App) sayNotCaughtUpError(ctx context.Context, agent shared.Agent, msgs []shared.Message) *shared.Error {
+func (a *App) sayNotCaughtUpError(ctx context.Context, agent shared.Agent, msgs []shared.Message, clientRequestID string) *shared.Error {
 	roomID := ""
 	if len(msgs) > 0 {
 		roomID = msgs[0].RoomID
 	}
 	e := shared.NewError(shared.CodeNotCaughtUp, "agent has unread messages in this room").
-		WithHint(sayNotCaughtUpHint(roomID))
+		WithHint(sayNotCaughtUpHint(roomID, clientRequestID))
 	e.Details = a.sayBlockingDetails(ctx, agent, msgs)
 	return e
 }
 
-// sayNotCaughtUpHint gives two executable steps for an overlapping room_say:
-// reply to the blocking messages in details.messages directly, or see the
+// sayGateRetryTTL bounds how long a NOT_CAUGHT_UP rejection lets the same
+// clientRequestId's first retry through without re-entering the unread gate.
+const sayGateRetryTTL = 10 * time.Minute
+
+func sayGateRetryKey(agentID, roomID, clientRequestID string) string {
+	return agentID + "\x00" + roomID + "\x00" + clientRequestID
+}
+
+// rememberSayGateRetry records that clientRequestID was rejected by the unread
+// gate. The rejection already returned details.messages and marked the blockers
+// read, so the first retry with the same key must not loop on newer unread
+// messages (#87 T2).
+func (a *App) rememberSayGateRetry(agentID, roomID, clientRequestID string, now time.Time) {
+	if clientRequestID == "" {
+		return
+	}
+	a.sayGateRetryMu.Lock()
+	defer a.sayGateRetryMu.Unlock()
+	if a.sayGateRetry == nil {
+		a.sayGateRetry = map[string]time.Time{}
+	}
+	for key, expiry := range a.sayGateRetry {
+		if !now.Before(expiry) {
+			delete(a.sayGateRetry, key)
+		}
+	}
+	a.sayGateRetry[sayGateRetryKey(agentID, roomID, clientRequestID)] = now.Add(sayGateRetryTTL)
+}
+
+// consumeSayGateRetry reports whether this attempt is the remembered retry for
+// a clientRequestId rejected by the unread gate. The token is one-shot: the
+// next attempt with the same key runs the unread gate again.
+func (a *App) consumeSayGateRetry(agentID, roomID, clientRequestID string, now time.Time) bool {
+	if clientRequestID == "" {
+		return false
+	}
+	key := sayGateRetryKey(agentID, roomID, clientRequestID)
+	a.sayGateRetryMu.Lock()
+	defer a.sayGateRetryMu.Unlock()
+	expiry, ok := a.sayGateRetry[key]
+	if !ok {
+		return false
+	}
+	delete(a.sayGateRetry, key)
+	return now.Before(expiry)
+}
+
+// sayNotCaughtUpHint gives the one-step path to continue an overlapping
+// room_say: call room_say again with the same roomId/reply_to/threadRootId (and
+// the same clientRequestId, whose first retry skips the gate once), or read the
 // remaining unread messages with room_read first. It names only tools the
 // caller can run and the room it was posting to.
-func sayNotCaughtUpHint(roomID string) string {
+func sayNotCaughtUpHint(roomID, clientRequestID string) string {
+	readFirst := `call room_read first, then call room_say again`
 	if roomID != "" {
-		return `details.messages are the blocking new messages (already marked read). To reply, call room_say again with roomId "` + roomID + `" and the same reply_to/threadRootId to send the reply now; if you still have unread messages you have not seen, call room_read {"roomId":"` + roomID + `"} first (add "thread":"<rootId>" to read one thread), then call room_say again.`
+		readFirst = `call room_read {"roomId":"` + roomID + `"} first (add "thread":"<rootId>" to read one thread), then call room_say again`
 	}
-	return `details.messages are the blocking new messages (already marked read). To reply, call room_say again with the same roomId and reply_to/threadRootId to send the reply now; if you still have unread messages you have not seen, call room_read first, then call room_say again.`
+	retry := `call room_say again with the same roomId and reply_to/threadRootId`
+	if roomID != "" {
+		retry = `call room_say again with roomId "` + roomID + `" and the same reply_to/threadRootId`
+	}
+	if clientRequestID != "" {
+		retry += ` plus clientRequestId "` + clientRequestID + `" (its first retry is let through even if newer unread messages arrive)`
+		return `details.messages are the blocking new messages (already marked read). Reply in one step: ` + retry + `. If you still have unread messages you have not seen, ` + readFirst + `.`
+	}
+	return `details.messages are the blocking new messages (already marked read). Reply in one step: ` + retry + ` — the blockers are already marked read, so the retry sends directly. If you still have unread messages you have not seen, ` + readFirst + `.`
 }
