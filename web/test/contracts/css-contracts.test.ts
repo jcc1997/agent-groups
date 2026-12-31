@@ -121,11 +121,13 @@ function reducedMotionBlock(source: string): string {
 // readable (WCAG AA >= 4.5:1) in both light and dark themes.
 
 const appCss = read('src/styles/app.css')
+// Token values are defined once in tokens.css (single source); app.css only consumes them.
+const tokensCss = read('src/styles/tokens.css')
 
 // Renamed from the smoke file's local `tokenBlock` (the css-tokens helper above
 // takes an explicit source argument).
-function appTokenBlock(selector: RegExp): Record<string, string> {
-  const match = appCss.match(selector)
+function tokensBlock(selector: RegExp): Record<string, string> {
+  const match = tokensCss.match(selector)
   const body = match?.[1] ?? ''
   const tokens: Record<string, string> = {}
   for (const entry of body.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) {
@@ -134,8 +136,8 @@ function appTokenBlock(selector: RegExp): Record<string, string> {
   return tokens
 }
 
-const lightTokens = appTokenBlock(/:root\s*\{([\s\S]*?)\}/)
-const darkTokens = appTokenBlock(/html\[data-theme="dark"\]\s*\{([\s\S]*?)\}/)
+const lightTokens = tokensBlock(/:root\s*\{([\s\S]*?)\}/)
+const darkTokens = tokensBlock(/html\[data-theme="dark"\]\s*\{([\s\S]*?)\}/)
 
 function hexToRgb(hex: string): [number, number, number] {
   let value = hex.replace('#', '')
@@ -228,7 +230,7 @@ describe('CSS custom properties (UI-04)', () => {
     const all = sourceFiles(srcRoot).map((file) => stripComments(readFileSync(file, 'utf8'))).join('\n')
     expect(all).not.toMatch(/var\(--(?:accent|amber-soft|knowledge-line-left)\b/)
 
-    const app = read('src/styles/app.css')
+    const app = read('src/styles/tokens.css')
     const light = tokenBlock(app, /:root\s*\{([\s\S]*?)\}/)
     const dark = tokenBlock(app, /html\[data-theme="dark"\]\s*\{([\s\S]*?)\}/)
     for (const [theme, tokens] of [['light', light], ['dark', dark]] as const) {
@@ -366,11 +368,15 @@ describe('issue #72 T1a Wave2: settings-sections source CSS contracts', () => {
   })
 
   it('154/161: settings shell uses compact section heads and a narrow label column', () => {
+    // The values are defined once in tokens.css; settings.css must consume them via var().
+    const tokens = read('src/styles/tokens.css')
     const css = read('src/styles/settings.css')
-    expect(css).toMatch(/--settings-head-num:\s*18px;/)
-    expect(css).toMatch(/--settings-head-gap:\s*6px;/)
-    expect(css).toMatch(/--settings-label-col:\s*\d+px;/)
-    const labelCol = Number(css.match(/--settings-label-col:\s*(\d+)px;/)?.[1])
+    expect(tokens).toMatch(/--settings-head-num:\s*18px;/)
+    expect(tokens).toMatch(/--settings-head-gap:\s*6px;/)
+    expect(css).toMatch(/var\(--settings-head-num\)/)
+    expect(css).toMatch(/var\(--settings-head-gap\)/)
+    expect(tokens).toMatch(/--settings-label-col:\s*\d+px;/)
+    const labelCol = Number(tokens.match(/--settings-label-col:\s*(\d+)px;/)?.[1])
     expect(labelCol).toBeGreaterThanOrEqual(72)
     expect(labelCol).toBeLessThanOrEqual(88)
   })

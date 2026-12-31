@@ -262,7 +262,7 @@ function onSearchKeydown(event: KeyboardEvent): void {
   max-height: 176px;
   overflow-y: auto;
   border: 1px solid var(--hair);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   padding: var(--space-1);
   background: var(--sheet-2);
 }
@@ -275,14 +275,14 @@ function onSearchKeydown(event: KeyboardEvent): void {
   text-align: left;
   border: 0;
   background: none;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   padding: var(--space-1-5) var(--space-2);
-  font-size: 12px;
+  font-size: var(--font-size-md);
   color: var(--ink-2);
   cursor: pointer;
 }
 .model-option.is-active { background: var(--sheet); color: var(--ink); }
-.model-option.is-selected { color: var(--copper-ink); font-weight: 600; }
+.model-option.is-selected { color: var(--copper-ink); font-weight: var(--font-weight-semibold); }
 .model-option-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .model-option-id {
   flex: 1 1 auto;
@@ -292,24 +292,24 @@ function onSearchKeydown(event: KeyboardEvent): void {
   white-space: nowrap;
   color: var(--muted);
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: var(--font-size-xs);
 }
-.model-badge { flex: 0 0 auto; font-size: 9px; line-height: 1.6; padding: 0 var(--space-1-5); border: 1px solid currentColor; border-radius: 999px; }
+.model-badge { flex: 0 0 auto; font-size: var(--font-size-2xs); line-height: var(--line-height-relaxed); padding: 0 var(--space-1-5); border: 1px solid currentColor; border-radius: var(--radius-pill); }
 .model-badge--probe { color: var(--green); }
 .model-badge--catalog { color: var(--amber); }
 .model-note { margin: 0; padding: var(--space-1-5) var(--space-2); font-size: 10.5px; color: var(--muted); }
-.model-error { margin: 0; font-size: 11px; color: var(--red); line-height: 1.6; }
+.model-error { margin: 0; font-size: var(--font-size-sm); color: var(--red); line-height: var(--line-height-relaxed); }
 .model-retry { justify-self: start; }
-.model-hint { margin: 0; font-size: 10.5px; color: var(--muted); line-height: 1.6; }
+.model-hint { margin: 0; font-size: 10.5px; color: var(--muted); line-height: var(--line-height-relaxed); }
 .model-selected {
   display: flex;
   align-items: center;
   gap: var(--space-1-5);
   min-width: 0;
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   color: var(--ink-2);
   border: 1px dashed var(--hair-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   padding: var(--space-1-5) var(--space-2);
 }
 /* Feedback 219/#36: the text group wraps inside the chip, while the clear ×
@@ -322,7 +322,7 @@ function onSearchKeydown(event: KeyboardEvent): void {
   gap: var(--space-1-5);
   min-width: 0;
 }
-.model-selected b { font-weight: 600; color: var(--ink); }
+.model-selected b { font-weight: var(--font-weight-semibold); color: var(--ink); }
 .model-selected-label {
   min-width: 0;
   overflow: hidden;
@@ -336,7 +336,7 @@ function onSearchKeydown(event: KeyboardEvent): void {
   white-space: nowrap;
   color: var(--muted);
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: var(--font-size-xs);
 }
 .model-clear {
   flex: 0 0 auto;
@@ -347,7 +347,7 @@ function onSearchKeydown(event: KeyboardEvent): void {
   border: 0;
   background: none;
   color: var(--muted);
-  font-size: 14px;
+  font-size: var(--font-size-xl);
   line-height: 1;
   cursor: pointer;
   padding: 0 var(--space-1);

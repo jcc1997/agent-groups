@@ -61,7 +61,7 @@ const tone = computed(() => {
   align-items: center;
   gap: var(--space-1-25);
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: var(--font-size-2xs);
   color: var(--muted);
   min-width: 0;
 }
@@ -77,9 +77,9 @@ const tone = computed(() => {
   border: 1px solid currentColor;
   background: none;
   color: inherit;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   padding: 0 4px;
   font-size: 8.5px;
-  line-height: 1.5;
+  line-height: var(--line-height-base);
 }
 </style>

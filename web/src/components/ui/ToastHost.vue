@@ -41,7 +41,7 @@ const ui = useUiStore()
   left: 50%;
   bottom: calc(var(--space-16) + env(safe-area-inset-bottom, 0px));
   transform: translateX(-50%);
-  z-index: 200;
+  z-index: var(--z-toast);
   display: grid;
   gap: var(--space-2);
   pointer-events: none;
@@ -53,14 +53,14 @@ const ui = useUiStore()
   gap: var(--space-2);
   max-width: min(420px, 86vw);
   padding: var(--space-2) var(--space-3);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   border: 1px solid var(--hair-strong);
   background: var(--sheet);
   color: var(--ink);
-  font-size: 12px;
-  line-height: 1.5;
+  font-size: var(--font-size-md);
+  line-height: var(--line-height-base);
   box-shadow: var(--shadow);
-  animation: ag-toast-in .18s var(--ease);
+  animation: ag-toast-in var(--duration-slow) var(--ease);
 }
 .toast__message {
   flex: 1 1 auto;
