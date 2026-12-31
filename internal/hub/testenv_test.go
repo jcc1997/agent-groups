@@ -46,8 +46,9 @@ import (
 // issue 73 adds issue_docs_list/add/remove (+3) = 78;
 // task_search adds cross-issue task query (+1) = 79;
 // #92 P2b adds pending_requests (CoS unified pending-requests query, +1) = 80.
-// #99 adds metrics_query (CoS-only dashboard metrics tool, +1) = 81.
-const wantToolCount = 81
+// #92 P2c adds attention (unified attention query, +1) = 81.
+// #99 adds metrics_query (CoS-only dashboard metrics tool, +1) = 82.
+const wantToolCount = 82
 
 // fakeRuntime implements runtime.Port for HTTP/MCP tests.
 type fakeRuntime struct {

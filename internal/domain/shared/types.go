@@ -1150,6 +1150,74 @@ type PendingRequestsResult struct {
 	Items []PendingRequest `json:"items"`
 }
 
+// Attention classes for the unified attention query (#92 P2c).
+const (
+	AttentionClassApproval = "approval"
+	AttentionClassAnomaly  = "anomaly"
+)
+
+// AttentionItem is one unified attention row. class=approval rows are the
+// PendingRequests read model (same source, same fields: handback /
+// final_rollup / proposal, kind = the request kind); class=anomaly rows are
+// the work_overview attention anomaly kinds (agent_error, agent_stalled,
+// task_stale, idle_in_progress, stale_issue, stale_task). Read-only.
+type AttentionItem struct {
+	Class string `json:"class"` // approval|anomaly
+	Kind  string `json:"kind"`
+	// Kinds lists every anomaly kind grouped into this item (the most urgent
+	// one is Kind). Approval rows carry their single request kind.
+	Kinds []string `json:"kinds"`
+
+	// Approval / target fields (same shape as PendingRequest for approval).
+	Title            string                 `json:"title,omitempty"`
+	Body             string                 `json:"body,omitempty"`
+	AuthorID         string                 `json:"authorId,omitempty"`
+	AuthorName       string                 `json:"authorName,omitempty"`
+	RoomID           string                 `json:"roomId,omitempty"`
+	ProjectID        string                 `json:"projectId,omitempty"`
+	ProjectIDs       []string               `json:"projectIds,omitempty"`
+	MultiProject     bool                   `json:"multiProject,omitempty"`
+	Targets          []PendingRequestTarget `json:"targets,omitempty"`
+	IssueID          string                 `json:"issueId,omitempty"`
+	IssueNumber      int                    `json:"issueNumber,omitempty"`
+	IssueTitle       string                 `json:"issueTitle,omitempty"`
+	IssueIDs         []string               `json:"issueIds,omitempty"`
+	TaskID           string                 `json:"taskId,omitempty"`
+	TaskNumber       int                    `json:"taskNumber,omitempty"`
+	TaskTitle        string                 `json:"taskTitle,omitempty"`
+	AgentID          string                 `json:"agentId,omitempty"`
+	AgentName        string                 `json:"agentName,omitempty"`
+	RequestMessageID string                 `json:"requestMessageId,omitempty"`
+	WaitingOn        string                 `json:"waitingOn,omitempty"`
+	Reasons          []string               `json:"reasons,omitempty"`
+	Status           string                 `json:"status,omitempty"`
+	CreatedAt        string                 `json:"createdAt,omitempty"`
+	AgeSeconds       int64                  `json:"ageSeconds"`
+	Age              string                 `json:"age,omitempty"`
+	Stale            bool                   `json:"stale"`
+	At               string                 `json:"at,omitempty"`
+	URL              string                 `json:"url,omitempty"`
+	Link             string                 `json:"link,omitempty"`
+}
+
+// AttentionFilter narrows the unified attention query. Class defaults to all
+// (approval|anomaly); Kind matches the item kind (handback|final_rollup|
+// proposal or an anomaly kind); ProjectID matches the target project.
+type AttentionFilter struct {
+	Class     string // approval|anomaly|all ("" = all)
+	ProjectID string
+	Kind      string
+	Limit     int
+}
+
+// AttentionResult is the unified attention query result: total matching rows
+// plus the limit-capped page, most urgent first.
+type AttentionResult struct {
+	Total int             `json:"total"`
+	Limit int             `json:"limit"`
+	Items []AttentionItem `json:"items"`
+}
+
 // WorkOverview is the compact global read model returned by the CoS-only
 // work_overview tool. All arrays are non-nil (empty arrays when no data).
 // The projects/awaitingCoS fields keep their original shape; agents,
