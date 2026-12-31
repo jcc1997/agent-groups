@@ -17,8 +17,8 @@ import {
 } from '../helpers.mjs';
 
 // T34 (rewritten for the current issue list): `/projects/:id/issues`
-// defaults to incomplete issues (draft + open), exposes the status select
-// (incomplete / draft / open / accepted / cancelled / archived / all), keeps
+// defaults to incomplete issues (draft / discussing / ready / in_progress), exposes the status select
+// (incomplete / draft / discussing / ready / in_progress / accepted / cancelled / archived / all), keeps
 // historical detail deep links reachable, and only filters the view — never
 // mutates issue status/data. Accepted history comes from an approved Final
 // Rollup (the legacy acceptance flow is gone).
@@ -71,12 +71,12 @@ test('T34 project status filter: default incomplete, status switch, history deep
   const project = await createProjectApi(hub, uid('T34 筛选项目'));
   const emptyProject = await createProjectApi(hub, uid('T34 筛选空项目'));
 
-  // Open issue (long Chinese title)
+  // Ready issue (long Chinese title; the #71 "active, not yet started" state)
   const openReq = await createIssueApi(hub, project.id, {
     title: OPEN_TITLE,
-    goal: 'open issue stays visible by default',
+    goal: 'ready issue stays visible by default',
     frame: 'still visible under default unfinished filter',
-    status: 'open',
+    status: 'ready',
     ownerAgentId: leader.agentId,
   });
 
@@ -134,12 +134,12 @@ test('T34 project status filter: default incomplete, status switch, history deep
   await expect(page.getByTestId('project-page')).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId('issue-filter-status')).toHaveValue('incomplete');
 
-  // Default incomplete: draft + open on the list.
+  // Default incomplete: draft + ready on the list.
   const defaultIds = [openReq.id, draftReq.id].sort();
   await expect(page.locator('[data-testid="issue-row"]')).toHaveCount(2, { timeout: 20_000 });
   expect(await listIssueIds(page)).toEqual(defaultIds);
   await expect(page.locator(`[data-testid="issue-row"][data-issue-id="${draftReq.id}"] [data-testid="issue-row-title"]`)).toHaveAttribute('title', DRAFT_TITLE);
-  await expect(page.locator(`[data-testid="issue-row"][data-issue-id="${openReq.id}"] [data-testid="issue-row-status-label"]`)).toContainText('进行中');
+  await expect(page.locator(`[data-testid="issue-row"][data-issue-id="${openReq.id}"] [data-testid="issue-row-status-label"]`)).toContainText('定稿待做');
   await expect(page.locator(`[data-testid="issue-row"][data-issue-id="${acceptedReq.id}"]`)).toHaveCount(0);
   await expect(page.locator(`[data-testid="issue-row"][data-issue-id="${cancelledReq.id}"]`)).toHaveCount(0);
 

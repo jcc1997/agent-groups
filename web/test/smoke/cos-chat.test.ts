@@ -1212,7 +1212,7 @@ describe('CoSChat issue references and page-flip records (PRD-04)', () => {
     const link = wrapper.get('[data-testid="issue-ref"]')
     expect(link.text()).toBe('#11')
     expect(link.attributes('href')).toBe('/projects/p1/issues/issue-11')
-    expect(link.attributes('title')).toBe('断网记账 · 进行中')
+    expect(link.attributes('title')).toBe('断网记账 · 需求讨论 / 定稿中')
   })
 
   it('uses a Boss message viewUrl as its project context but keeps CoS messages without context plain', async () => {

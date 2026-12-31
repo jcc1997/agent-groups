@@ -7,12 +7,16 @@ const PROJECT_STATUS: Record<string, string> = {
 
 const ISSUE_STATUS: Record<string, string> = {
   draft: '草稿',
-  open: '进行中',
-  accepting: '待验收',
-  accepted: '已验收',
-  rejected: '已打回',
-  closed: '已关闭',
+  discussing: '需求讨论 / 定稿中',
+  ready: '定稿待做',
+  in_progress: '进行中',
+  accepted: '已完成',
   cancelled: '已取消',
+  // Legacy stored/wire values follow work.DisplayIssueStatus (#71).
+  open: '需求讨论 / 定稿中',
+  accepting: '进行中',
+  rejected: '进行中',
+  closed: '已完成',
 }
 
 const TASK_STATUS: Record<string, string> = {
@@ -42,7 +46,7 @@ export function taskStatusLabel(status: string): string {
 export function issueStatusTone(status: string): string {
   if (status === 'accepted' || status === 'closed') return 'done'
   if (status === 'rejected' || status === 'cancelled') return 'bad'
-  if (status === 'accepting') return 'warn'
+  if (status === 'accepting' || status === 'in_progress') return 'warn'
   return ''
 }
 
