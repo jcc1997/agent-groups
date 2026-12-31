@@ -284,7 +284,7 @@ describe('issue list rendering', () => {
     const pendingRow = rowById(wrapper, 'iss-pending')
     expect(pendingRow.get('[data-testid="issue-row-number"]').text()).toBe('#1')
     expect(pendingRow.get('[data-testid="issue-row-title"]').text()).toBe('待批 issue')
-    expect(pendingRow.get('[data-testid="issue-row-status-label"]').text()).toBe('待处理')
+    expect(pendingRow.get('[data-testid="issue-row-status-label"]').text()).toBe('草稿')
     expect(pendingRow.get('[data-testid="issue-row-pending"]').text()).toBe('等 CoS 批')
     expect(pendingRow.get('[data-testid="issue-row-leader"]').text()).toContain('Leader Alpha')
     expect(pendingRow.get('[data-testid="issue-row-leader"] .ui-avatar').attributes('title')).toBe('Leader Alpha')
@@ -297,13 +297,13 @@ describe('issue list rendering', () => {
 
     const longRow = rowById(wrapper, 'iss-long')
     expect(longRow.get('[data-testid="issue-row-title"]').attributes('title')).toBe(longTitle)
-    expect(longRow.get('[data-testid="issue-row-status-label"]').text()).toBe('完成')
+    expect(longRow.get('[data-testid="issue-row-status-label"]').text()).toBe('已完成')
     expect(longRow.get('[data-testid="issue-row-priority"]').text()).toBe('中')
     expect(longRow.get('[data-testid="issue-row-leader"]').text()).toContain('Leader Beta')
     expect(longRow.get('[data-testid="issue-row-leader"] .ui-avatar').exists()).toBe(true)
 
     const openRow = rowById(wrapper, 'iss-open')
-    expect(openRow.get('[data-testid="issue-row-status-label"]').text()).toBe('进行中')
+    expect(openRow.get('[data-testid="issue-row-status-label"]').text()).toBe('需求讨论 / 定稿中')
     expect(openRow.get('[data-testid="issue-row-tasks"]').text()).toBe('0/0')
     expect(openRow.get('[data-testid="issue-row-priority"]').text()).toBe('低')
     expect(openRow.get('[data-testid="issue-row-leader"]').text()).toContain('未指派')
@@ -311,7 +311,7 @@ describe('issue list rendering', () => {
     expect(openRow.find('[data-testid="issue-row-pending"]').exists()).toBe(false)
 
     const cancelRow = rowById(wrapper, 'iss-cancel')
-    expect(cancelRow.get('[data-testid="issue-row-status-label"]').text()).toBe('取消')
+    expect(cancelRow.get('[data-testid="issue-row-status-label"]').text()).toBe('已取消')
     expect(cancelRow.get('[data-testid="issue-row-priority"]').text()).toBe('—')
     expect(cancelRow.get('[data-testid="issue-row-number"]').text()).toBe('#4')
 
@@ -786,7 +786,7 @@ describe('issue list SSE realtime', () => {
     })
     const first = await mountProjectPage('/projects/proj-1/issues/iss-a', hub)
     await flushPromises()
-    expect(first.wrapper.get('[data-testid="issue-status"]').text()).toBe('进行中')
+    expect(first.wrapper.get('[data-testid="issue-status"]').text()).toBe('需求讨论 / 定稿中')
     first.wrapper.unmount()
 
     // The cascade finishes while the Boss is on another route; only the
@@ -799,7 +799,7 @@ describe('issue list SSE realtime', () => {
 
     const second = await mountProjectPage('/projects/proj-1/issues/iss-a', hub)
     await flushSse()
-    expect(second.wrapper.get('[data-testid="issue-status"]').text()).toBe('完成')
+    expect(second.wrapper.get('[data-testid="issue-status"]').text()).toBe('已完成')
   })
 
   it('coalesces rapid issue/task events so forced project reloads never overlap', async () => {
@@ -1053,7 +1053,7 @@ describe('IssueList row accessible name', () => {
     const pendingRow = rows.find((row) => row.attributes('data-issue-id') === 'iss-a11y')!
     expect(pendingRow.text()).toContain('#7')
     expect(pendingRow.text()).toContain('可访问名称 issue')
-    expect(pendingRow.text()).toContain('进行中')
+    expect(pendingRow.text()).toContain('需求讨论 / 定稿中')
     expect(pendingRow.text()).toContain('等 CoS 批')
     expect(pendingRow.text()).toContain('Leader Alpha')
     expect(pendingRow.text()).toContain('2/5')

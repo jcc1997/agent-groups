@@ -6,7 +6,6 @@ import { topbarConnection } from '../lib/connectionStatus'
 import { useCoSStore } from '../stores/cos'
 import { useCosChatStore } from '../stores/cosChat'
 import { useNodesStore } from '../stores/nodes'
-import { useViewContextStore } from '../stores/viewContext'
 import { useWorkingStore } from '../stores/working'
 import Icon from './ui/Icon.vue'
 
@@ -23,7 +22,6 @@ const cos = useCoSStore()
 const chat = useCosChatStore()
 const nodes = useNodesStore()
 const working = useWorkingStore()
-const viewContext = useViewContextStore()
 const status = computed(() => resolveCosStatus(cos.agent, nodes.nodes))
 const hasCos = computed(() => Boolean(cos.id || cos.name))
 const cosName = computed(() => cos.name || 'CoS')
@@ -41,8 +39,10 @@ type CosPhase = 'idle' | 'thinking' | 'working'
  * - error/offline (`resolveCosStatus` not ok) → Idle (the button keeps its
  *   `data-state`/`is-bad` error styling and tooltip).
  * - active = hub working projection for CoS, or `cos.status` busy/starting.
- * - CoS Chat open while the agent is mid-turn → Thinking ... (the chat itself
- *   shows 正在整理…); otherwise active CoS → Working.
+ * - CoS Chat open while the agent is mid-turn *in the boss room* → Thinking ...
+ *   (the chat itself shows 正在整理…); otherwise active CoS → Working. When CoS
+ *   is on another site the chat is not showing that turn, so it stays Working
+ *   (feedback 231).
  * - everything else → Idle.
  */
 function resolveCosPhase(input: {
@@ -50,13 +50,30 @@ function resolveCosPhase(input: {
   agentStatus: string
   working: boolean
   chatOpen: boolean
+  inBossRoom: boolean
 }): CosPhase {
   if (input.state !== 'ok') return 'idle'
   const active = input.working || input.agentStatus === 'busy' || input.agentStatus === 'starting'
   if (!active) return 'idle'
-  if (input.chatOpen && (input.agentStatus === 'busy' || input.agentStatus === 'starting')) return 'thinking'
+  if (
+    input.inBossRoom &&
+    input.chatOpen &&
+    (input.agentStatus === 'busy' || input.agentStatus === 'starting')
+  ) return 'thinking'
   return 'working'
 }
+
+/**
+ * CoS usually sits in the boss room (its home site). An explicit `currentRoom`
+ * elsewhere (e.g. a leader/team room) means CoS Chat is not what it is working
+ * on, so the topbar must not show Thinking for the boss chat.
+ */
+const cosInBossRoom = computed(() => {
+  const current = cos.currentRoom
+  if (!current) return true
+  if (current.id && cos.roomId) return current.id === cos.roomId
+  return current.kind === 'boss'
+})
 
 const cosPhase = computed<CosPhase>(() =>
   resolveCosPhase({
@@ -64,13 +81,14 @@ const cosPhase = computed<CosPhase>(() =>
     agentStatus: cos.status,
     working: working.isWorking(cos.id),
     chatOpen: chat.open,
+    inBossRoom: cosInBossRoom.value,
   }),
 )
 const phaseText = computed(() =>
   cosPhase.value === 'thinking' ? 'Thinking ...' : cosPhase.value === 'working' ? 'Working' : 'Idle',
 )
-/** Current site label from the page context (e.g. 房间 / 小周 直聊). */
-const siteLabel = computed(() => viewContext.label || '页面')
+/** Site label follows where CoS is (e.g. 老板房), not where the Boss is looking (230). */
+const siteLabel = computed(() => cos.currentRoom?.title?.trim() || '页面')
 
 function isMacPlatform(): boolean {
   if (typeof navigator === 'undefined') return false

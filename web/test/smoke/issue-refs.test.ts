@@ -62,7 +62,7 @@ describe('renderMarkdown issue references (#11)', () => {
     expect(link.getAttribute('data-project-id')).toBe('p1')
     expect(link.getAttribute('data-issue-id')).toBe('issue-11')
     expect(link.getAttribute('data-issue-status')).toBe('open')
-    expect(link.getAttribute('title')).toBe('断网记账 · 进行中')
+    expect(link.getAttribute('title')).toBe('断网记账 · 需求讨论 / 定稿中')
   })
 
   it('keeps #N plain text without an issue map or for unknown numbers', () => {
@@ -156,7 +156,7 @@ describe('MessageBubble / MessageContent issue links', () => {
     expect(link.text()).toBe('#11')
     expect(link.attributes('href')).toBe('/projects/p1/issues/issue-11')
     expect(link.attributes('title')).toContain('断网记账')
-    expect(link.attributes('title')).toContain('进行中')
+    expect(link.attributes('title')).toContain('需求讨论 / 定稿中')
   })
 
   it('keeps #11 as plain text when no project context is supplied', async () => {
@@ -208,7 +208,7 @@ describe('MessageBubble / MessageContent issue links', () => {
     const link = wrapper.get('[data-testid="issue-ref"]')
     expect(link.text()).toBe('#22')
     expect(link.attributes('href')).toBe('/projects/p2/issues/issue-22')
-    expect(link.attributes('title')).toBe('联网同步 · 已验收')
+    expect(link.attributes('title')).toBe('联网同步 · 已完成')
     const called = fetchMock.mock.calls.some(([input]) => {
       const url = new URL(String(input), 'http://localhost')
       return url.pathname === '/api/v1/issues' && url.searchParams.get('projectId') === 'p2'
@@ -266,7 +266,7 @@ describe('message surfaces wiring the project context', () => {
     await flushPromises()
     const link = wrapper.get('[data-testid="issue-ref"]')
     expect(link.attributes('href')).toBe('/projects/p1/issues/issue-11')
-    expect(link.attributes('title')).toBe('断网记账 · 进行中')
+    expect(link.attributes('title')).toBe('断网记账 · 需求讨论 / 定稿中')
   })
 
   it('links #11 in leader room messages via the leader bound default project', async () => {
@@ -353,7 +353,7 @@ describe('message surfaces wiring the project context', () => {
     const link = wrapper.get('[data-testid="issue-ref"]')
     expect(link.text()).toBe('#11')
     expect(link.attributes('href')).toBe('/projects/p1/issues/issue-11')
-    expect(link.attributes('title')).toBe('断网记账 · 进行中')
+    expect(link.attributes('title')).toBe('断网记账 · 需求讨论 / 定稿中')
     wrapper.unmount()
   })
 

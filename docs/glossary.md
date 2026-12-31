@@ -1,6 +1,6 @@
 # 术语
 
-写给开发 Agent Groups 的人和 Agent。产品用户看[方法论](concepts.md)。
+写给开发 Agent Groups 的人和 Agent。
 
 术语分三类，区别在于**谁会看到**：
 
@@ -12,11 +12,11 @@
 
 **Hub 发给团队的内容按角色分层。** 产品里的 Leader 和 Niuma 的提示词只出现 CoS，不出现 Boss（团队只认得 CoS）；Boss 层语义只出现在 CoS 提示词与 Boss 侧界面/接口。这条分工管的是提示词、skill、成员列表、消息作者、工具返回和错误提示，不管本仓库的文档。
 
-> **实现状态（2026-12-26，后端 as-built）**：当前 PromptVersion = prompt-v10，固定层为共同提示词（六个词与协作约定）+ 角色提示词（CoS / Leader / Niuma）+ hardRules，人格只写风格；CoS Chat / site 行为、Track、Proposal、Request、裁决与 `work_overview` 等后端已实现；skill 已按 8-T2 更新为 9 个新内置（CoS 5 / Leader 3 / Niuma 1），旧内置退役、角色默认与 `defaultSelected` 语义见 [collaboration.md](collaboration.md) §4 与 [PRD](project/prd.md)。
+> **实现状态（2026-12-26，后端 as-built）**：当前 PromptVersion = prompt-v10，固定层为共同提示词（六个词与协作约定）+ 角色提示词（CoS / Leader / Niuma）+ hardRules，人格只写风格；CoS Chat / site 行为、Track、Proposal、Request、裁决与 `work_overview` 等后端已实现；skill 已按 8-T2 更新为 9 个新内置（CoS 5 / Leader 3 / Niuma 1），旧内置退役、角色默认与 `defaultSelected` 语义见 [collaboration.md](collaboration.md) §4。
 
 ## 团队术语
 
-流程和层级见[方法论](concepts.md)，这里只补定义。每个词的意思由 Hub 定，具体写什么由项目定；我们自己的写法见 [Playbook](project/playbook.md)。Hub 帮项目写清楚，不检查，也不因为没写就拦住工作。
+这里只补定义（原「方法论」文档已过期删除）。每个词的意思由 Hub 定，具体写什么由项目定；我们自己的写法见 [Playbook](project/playbook.md)。Hub 帮项目写清楚，不检查，也不因为没写就拦住工作。
 
 | 术语 | 含义 | 不是什么 |
 |---|---|---|

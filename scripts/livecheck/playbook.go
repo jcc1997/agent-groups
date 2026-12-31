@@ -3,29 +3,22 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"regexp"
 	"strings"
-	"time"
 )
 
-// provenancePrefix starts the HTML comment that the project-knowledge copy
-// carries on top of the canonical repo text. Comments are invisible when
-// rendered but parseable by this tool. Everything after the closing "-->" is
-// the canonical repo body (normalized only for line endings / outer whitespace).
+// provenancePrefix starts an optional HTML comment on the project-knowledge
+// Playbook copy. Since 2026-12-29 the Hub project Playbook is the single
+// authoritative source and the repo docs/project/playbook.md is only a short
+// pointer page (docs/information-architecture.md §3–§5.4), so provenance is no
+// longer required; if a live copy still carries one, its fields are
+// syntax-checked only (not compared against repo text).
 const provenancePrefix = "<!-- agent-groups:playbook-source"
 
 var (
-	playbookVersionRe   = regexp.MustCompile(`(?m)^#\s.*?（(v[0-9]+(?:\.[0-9]+)*)）\s*$`)
-	sourceCommitRe      = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
-	sourceSHA256Re      = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	validProvenanceKeys = map[string]bool{
-		"source_path":      true,
-		"source_commit":    true,
-		"source_sha256":    true,
-		"playbook_version": true,
-		"synced_at":        true,
-	}
+	playbookVersionRe = regexp.MustCompile(`(?m)^#\s.*?（(v[0-9]+(?:\.[0-9]+)*)）\s*$`)
+	sourceCommitRe    = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
+	sourceSHA256Re    = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
 func sha256Hex(b []byte) string {
@@ -41,7 +34,7 @@ func normalizePlain(s string) string {
 }
 
 // splitPlaybookProvenance splits the live knowledge text into the provenance
-// fields and the canonical body. ok is false when the provenance block is
+// fields and the Playbook body. ok is false when the provenance block is
 // missing or malformed; in that case body is the whole normalized text.
 func splitPlaybookProvenance(content string) (fields map[string]string, body string, ok bool) {
 	c := strings.ReplaceAll(content, "\r\n", "\n")
@@ -71,21 +64,31 @@ func splitPlaybookProvenance(content string) (fields map[string]string, body str
 }
 
 // playbookVersion extracts the version from the H1, e.g.
-// "# Agent Groups 项目运行手册（v3.0）" → "v3.0".
-func playbookVersion(repoContent []byte) string {
-	m := playbookVersionRe.FindSubmatch(repoContent)
+// "# Agent Groups 项目运行手册（v3.0）" → "v3.0". Returns "" when absent.
+func playbookVersion(content []byte) string {
+	m := playbookVersionRe.FindSubmatch(content)
 	if m == nil {
 		return ""
 	}
 	return string(m[1])
 }
 
-// buildPlaybookPayload builds exactly what the lead writes to project knowledge
-// (path playbook.md) via kb_write: a provenance comment + the canonical repo
-// text verbatim (line endings normalized).
-func buildPlaybookPayload(repoContent []byte, sourcePath, sourceCommit, version string, syncedAt time.Time) string {
-	body := normalizePlain(string(repoContent))
-	synced := syncedAt.UTC().Format(time.RFC3339)
-	return fmt.Sprintf("%s\nsource_path: %s\nsource_commit: %s\nsource_sha256: %s\nplaybook_version: %s\nsynced_at: %s\n-->\n\n%s\n",
-		provenancePrefix, sourcePath, sourceCommit, sha256Hex(repoContent), version, synced, body)
+// isPlaybookPointerPage reports whether the repo Playbook file is only a short
+// pointer page to the Hub project Playbook (the single authoritative source).
+// docs/information-architecture.md §3: repo docs/project/playbook.md must be a
+// pointer page and never carry the full Playbook body again.
+func isPlaybookPointerPage(content []byte) bool {
+	text := normalizePlain(string(content))
+	if !strings.Contains(text, "Hub 项目 Playbook") {
+		return false
+	}
+	if !strings.Contains(text, "唯一权威源") && !strings.Contains(text, "指针") {
+		return false
+	}
+	for _, bodyHeading := range []string{"\n## Track\n", "\n## Frame\n", "\n## Brief\n", "\n## Handback\n", "\n## Rollup\n", "\n## Proposal\n"} {
+		if strings.Contains(text, bodyHeading) {
+			return false
+		}
+	}
+	return true
 }

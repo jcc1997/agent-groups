@@ -11,7 +11,7 @@
 
 小周:
   # 第 1 段：Boss 在 Leader 房间说「开始派活」。派三个 task，@ 三位 Niuma，回 Leader 房间。
-  - - issue_list: { status: open }
+  - - issue_list: { status: in_progress }
       save: 议题
     - worker_spawn:
         name: 阿牛
