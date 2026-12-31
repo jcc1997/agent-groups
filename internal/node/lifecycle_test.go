@@ -442,10 +442,13 @@ func TestExecutorStatePersistenceAcrossRestart(t *testing.T) {
 	exec2 := newExecutor(stub2, root, dataDir, "test-version", testLogger())
 	t.Cleanup(func() { _ = exec2.Close() })
 
-	snaps := exec2.Snapshot()
-	if len(snaps) != 1 || snaps[0].AgentID != "persist-agent" ||
-		snaps[0].ProcessState != nodewire.ProcessStateStopped || snaps[0].SessionID != "sess-persist-agent" {
-		t.Fatalf("snapshot after Node restart = %+v", snaps)
+	// A detached state.json entry (never started in this Node run) is no longer
+	// reported in snapshots/digests until hub.agent.start revives it.
+	if snaps := exec2.Snapshot(); len(snaps) != 0 {
+		t.Fatalf("snapshot after Node restart = %+v, want no detached entries", snaps)
+	}
+	if digest := exec2.HealthDigest(); len(digest) != 0 {
+		t.Fatalf("health digest after Node restart = %+v, want no detached entries", digest)
 	}
 
 	// No cached spec after restart: deliver never wakes, it reports NOT_RUNNING.
@@ -472,6 +475,10 @@ func TestExecutorStatePersistenceAcrossRestart(t *testing.T) {
 	}
 	if resumedSession != "sess-persist-agent" {
 		t.Fatalf("Spawn after restart got SessionID %q, want sess-persist-agent", resumedSession)
+	}
+	if snap, ok := snapshotFor(exec2, "persist-agent"); !ok ||
+		snap.ProcessState != nodewire.ProcessStateActive || snap.SessionID != "sess-persist-agent" {
+		t.Fatalf("snapshot after restart start = %+v (ok=%v)", snap, ok)
 	}
 	dack2 := dispatchAck(t, exec2, deliverFrame("dlv_after_restart_2", "persist-agent", "hello again", "followup", 0))
 	if dack2.ErrorCode != "" || dack2.AppliedMode != "followup" || dack2.ProcessState != nodewire.ProcessStateActive {
@@ -649,12 +656,13 @@ func TestRunWSSnapshotFramesAndHello(t *testing.T) {
 	if hello.Protocol != nodewire.ProtocolVersion {
 		t.Fatalf("hello.Protocol = %d, want %d", hello.Protocol, nodewire.ProtocolVersion)
 	}
-	if len(hello.Agents) != 1 {
-		t.Fatalf("hello.Agents = %+v, want the persisted ghost-agent entry", hello.Agents)
+	// A state.json entry never started in this Node run is not reported (V2):
+	// the persisted ghost-agent must not appear in hello.
+	if len(hello.Agents) != 0 {
+		t.Fatalf("hello.Agents = %+v, want no detached ghost entry", hello.Agents)
 	}
-	ghost := hello.Agents[0]
-	if ghost.AgentID != "ghost-agent" || ghost.ProcessState != nodewire.ProcessStateStopped || ghost.SessionID != "ghost-session-1" {
-		t.Fatalf("hello persisted snapshot = %+v, want stopped + ghost-session-1", ghost)
+	if _, err := os.Stat(filepath.Join(dataDir, "agents", "ghost-agent", "state.json")); err != nil {
+		t.Fatalf("persisted ghost-agent state.json was removed: %v", err)
 	}
 
 	spec := nodewire.AgentSpec{
@@ -670,13 +678,12 @@ func TestRunWSSnapshotFramesAndHello(t *testing.T) {
 		t.Fatalf("start ack = %+v", ack)
 	}
 
-	// Full snapshot after start: ghost stays stopped, nap-agent becomes active.
+	// Full snapshot after start: only the locally started nap-agent appears.
 	snap := waitLatestSnapshot(t, hub, 8*time.Second, "snapshot active", func(s nodewire.Snapshot) bool {
-		return snapshotHas(s, "ghost-agent", nodewire.ProcessStateStopped) &&
-			snapshotHas(s, "nap-agent", nodewire.ProcessStateActive)
+		return snapshotHas(s, "nap-agent", nodewire.ProcessStateActive)
 	})
-	if len(snap.Agents) != 2 {
-		t.Fatalf("full snapshot agents = %+v, want ghost-agent + nap-agent", snap.Agents)
+	if len(snap.Agents) != 1 {
+		t.Fatalf("full snapshot agents = %+v, want only nap-agent", snap.Agents)
 	}
 
 	// Idle TTL expires -> sleeping snapshot (and state.json).
@@ -716,8 +723,7 @@ func TestRunWSSnapshotFramesAndHello(t *testing.T) {
 		t.Fatalf("stop ack = %+v", sack)
 	}
 	waitLatestSnapshot(t, hub, 8*time.Second, "snapshot stopped", func(s nodewire.Snapshot) bool {
-		return snapshotHas(s, "nap-agent", nodewire.ProcessStateStopped) &&
-			snapshotHas(s, "ghost-agent", nodewire.ProcessStateStopped)
+		return snapshotHas(s, "nap-agent", nodewire.ProcessStateStopped)
 	})
 
 	// Snapshots never carry the agent token.

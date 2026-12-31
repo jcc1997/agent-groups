@@ -420,6 +420,15 @@ func (a *Adapter) fatal(code, message string) {
 	a.finish(1, code+": "+message)
 }
 
+// fatalRetryable is fatal with the error marked retryable (manager may retry;
+// the supervisor still emits a terminal, non-recoverable error and never
+// auto-loops on it).
+func (a *Adapter) fatalRetryable(code, message string) {
+	message = adapterutil.Truncate(message, 4000)
+	a.emit.FatalRetryable(code, message)
+	a.finish(1, code+": "+message)
+}
+
 // ---------------------------------------------------------------------------
 // Run entry points
 // ---------------------------------------------------------------------------
@@ -844,6 +853,12 @@ func IsNotFound(err error) bool {
 	return errors.Is(err, exec.ErrNotFound) || strings.Contains(err.Error(), "not found in PATH") || errors.Is(err, os.ErrNotExist)
 }
 
+// CodeRuntimeInitTimeout is the dedicated code for a codex app-server that
+// started but did not answer the `initialize` handshake within initTimeout
+// (RPC_TIMEOUT) — usually host load / slow startup. It is retryable
+// (manager-driven) but the platform never auto-loops on it.
+const CodeRuntimeInitTimeout = "RUNTIME_INIT_TIMEOUT"
+
 func mapRuntimeErrorCode(message string) string {
 	lower := strings.ToLower(message)
 	switch {
@@ -860,6 +875,13 @@ func mapRuntimeErrorCode(message string) string {
 func (a *Adapter) onInitialized(cr callResult) {
 	if cr.failed() {
 		describe := cr.describe()
+		if cr.errCode == "RPC_TIMEOUT" {
+			// The process accepted initialize but never answered within
+			// initTimeout: give it a dedicated, retryable code instead of the
+			// generic RUNTIME_ERROR so managers see init_timeout + load hint.
+			a.fatalRetryable(CodeRuntimeInitTimeout, "codex app-server initialize failed: "+describe)
+			return
+		}
 		a.fatal(mapRuntimeErrorCode(describe), "codex app-server initialize failed: "+describe)
 		return
 	}

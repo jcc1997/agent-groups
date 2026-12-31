@@ -469,71 +469,57 @@ func (e *Executor) Snapshot() []nodewire.AgentSnapshot {
 	if e == nil {
 		return []nodewire.AgentSnapshot{}
 	}
+	ids := e.locallyPresentAgentIDs()
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	seen := make(map[string]bool, len(e.agents)+4)
-	out := make([]nodewire.AgentSnapshot, 0, len(e.agents)+4)
+	inBackend := make(map[string]bool, len(ids))
 	if e.backend != nil {
 		for _, agentID := range e.backend.Agents() {
-			seen[agentID] = true
-			snap := nodewire.AgentSnapshot{AgentID: agentID}
+			inBackend[agentID] = true
+		}
+	}
+	out := make([]nodewire.AgentSnapshot, 0, len(ids))
+	for _, agentID := range ids {
+		snap := nodewire.AgentSnapshot{
+			AgentID:  agentID,
+			EventSeq: e.eventSeqs[agentID],
+			BootID:   e.bootID,
+		}
+		hasState := false
+		turnActive := false
+		if st := e.agents[agentID]; st != nil {
+			hasState = true
+			snap.SessionID = st.sessionID
+			snap.ProcessState = st.processState
+			snap.LastAppliedSeq = st.lastAppliedSeq
+			snap.LastAppliedMode = st.lastAppliedMode
+			snap.LastAppliedDegraded = st.lastAppliedDegraded
+			snap.LastAppliedDegradeReason = st.lastAppliedDegradeReason
+			snap.TurnRev = st.turnRev
+			turnActive = st.turnActive
+			if st.turnActive {
+				snap.TurnToken = st.activeTurnToken
+			}
+		}
+		if inBackend[agentID] {
 			state, stateErr := e.backend.State(agentID)
 			if stateErr == nil {
 				snap.Status = string(state)
 			}
-			st := e.agents[agentID]
-			hasState := st != nil
-			turnActive := false
-			if st != nil {
-				snap.SessionID = st.sessionID
-				snap.ProcessState = st.processState
-				snap.LastAppliedSeq = st.lastAppliedSeq
-				snap.LastAppliedMode = st.lastAppliedMode
-				snap.LastAppliedDegraded = st.lastAppliedDegraded
-				snap.LastAppliedDegradeReason = st.lastAppliedDegradeReason
-				turnActive = st.turnActive
-			}
 			if active, known := resolveTurnActive(hasState, turnActive, state, stateErr); known {
 				snap.TurnActive = boolPtr(active)
 			}
-			snap.EventSeq = e.eventSeqs[agentID]
-			snap.BootID = e.bootID
-			if st != nil {
-				snap.TurnRev = st.turnRev
-				if st.turnActive {
-					snap.TurnToken = st.activeTurnToken
-				}
+		} else {
+			snap.Status = "stopped"
+			if hasState {
+				snap.TurnActive = boolPtr(turnActive)
 			}
-			if snap.SessionID == "" {
-				snap.SessionID = e.backend.SessionID(agentID)
-			}
-			out = append(out, snap)
 		}
-	}
-	for agentID, st := range e.agents {
-		if seen[agentID] {
-			continue
+		if snap.SessionID == "" && e.backend != nil {
+			snap.SessionID = e.backend.SessionID(agentID)
 		}
-		turnToken := ""
-		if st.turnActive {
-			turnToken = st.activeTurnToken
-		}
-		out = append(out, nodewire.AgentSnapshot{
-			AgentID:                  agentID,
-			Status:                   "stopped",
-			ProcessState:             st.processState,
-			SessionID:                st.sessionID,
-			LastAppliedSeq:           st.lastAppliedSeq,
-			LastAppliedMode:          st.lastAppliedMode,
-			LastAppliedDegraded:      st.lastAppliedDegraded,
-			LastAppliedDegradeReason: st.lastAppliedDegradeReason,
-			TurnActive:               boolPtr(st.turnActive),
-			EventSeq:                 e.eventSeqs[agentID],
-			TurnToken:                turnToken,
-			BootID:                   e.bootID,
-			TurnRev:                  st.turnRev,
-		})
+		out = append(out, snap)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].AgentID < out[j].AgentID })
 	return out
@@ -594,6 +580,47 @@ func (e *Executor) knownAgentIDs() []string {
 			seen[id] = true
 			ids = append(ids, id)
 		}
+	}
+	e.mu.Unlock()
+	sort.Strings(ids)
+	return ids
+}
+
+// locallyPresentAgentIDs returns the sorted ids of agents this Node still owns
+// locally: agents managed by the runtime backend, agents started or woken in
+// this Node process run (hasSpec), and agents with local activity (events or a
+// per-agent queue). Entries restored only from state.json (never started this
+// run, absent from the backend, no activity) are deliberately excluded so
+// leftover disk rows do not flood the Hub's snapshot/digest with stale agents.
+func (e *Executor) locallyPresentAgentIDs() []string {
+	seen := make(map[string]bool, 8)
+	var ids []string
+	add := func(id string) {
+		if id == "" || seen[id] {
+			return
+		}
+		seen[id] = true
+		ids = append(ids, id)
+	}
+	if e.backend != nil {
+		for _, id := range e.backend.Agents() {
+			add(id)
+		}
+	}
+	e.mu.Lock()
+	for id, st := range e.agents {
+		if st != nil && st.hasSpec {
+			add(id)
+		}
+	}
+	for id := range e.eventSeqs {
+		add(id)
+	}
+	for id := range e.lastEventAt {
+		add(id)
+	}
+	for id := range e.queues {
+		add(id)
 	}
 	e.mu.Unlock()
 	sort.Strings(ids)
@@ -1890,19 +1917,9 @@ func (e *Executor) HealthDigest() []nodewire.AgentDigest {
 	if e == nil {
 		return []nodewire.AgentDigest{}
 	}
-	ids := e.knownAgentIDs()
+	ids := e.locallyPresentAgentIDs()
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	seen := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		seen[id] = true
-	}
-	for id := range e.eventSeqs {
-		if !seen[id] {
-			ids = append(ids, id)
-		}
-	}
-	sort.Strings(ids)
 
 	out := make([]nodewire.AgentDigest, 0, len(ids))
 	for _, agentID := range ids {

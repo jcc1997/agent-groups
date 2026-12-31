@@ -233,6 +233,15 @@ func (e *Emitter) Fatal(code, message string) {
 	e.Encode(FatalFrame{Type: "fatal", Error: &ResultError{Code: code, Message: Truncate(message, 4000)}})
 }
 
+// FatalRetryable emits a fatal frame whose error is marked retryable so a
+// manager may decide to retry it. The supervisor still classifies any
+// non-TURN_TIMEOUT/non-crash code as a terminal error (ErrorRecoverable=false),
+// so the platform never auto-loops on it.
+func (e *Emitter) FatalRetryable(code, message string) {
+	code, _ = NormalizeError(code, message, false)
+	e.Encode(FatalFrame{Type: "fatal", Error: &ResultError{Code: code, Message: Truncate(message, 4000), Retryable: true}})
+}
+
 // CodeModelUnavailable is the unified error code emitted when the selected
 // model cannot be used (unknown, inaccessible or disabled model).
 const CodeModelUnavailable = "MODEL_UNAVAILABLE"
