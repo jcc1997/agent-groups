@@ -1,8 +1,11 @@
-import { flushPromises } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { BoardReadResult } from '../../src/api/types'
+import type { LeaderMessage } from '../../src/lib/leaderView'
+import type { CoS } from '../../src/types'
+import BossConversation from '../../src/components/BossConversation.vue'
 import { createProjectHub, mountProjectPage, project } from './projectTestUtils'
 
 function board(projectId: string, text: string): BoardReadResult {
@@ -107,5 +110,135 @@ describe('CoS Chat has no document-page dock layout (128)', () => {
     expect(chat).not.toContain('isDocsRoute')
     expect(chat).not.toContain('is-docked')
     expect(chat).not.toContain('data-cos-chat-docked')
+  })
+})
+
+// Feedback 220: the "当时在看 …" capsule lives directly in the flex-column
+// timeline. It must be compact, centered (align-self instead of stretch) and
+// keep long labels from overflowing the message column.
+describe('CoS Chat message context capsule is compact and centered (220)', () => {
+  function bossConversationSource(): string {
+    return readFileSync(resolve(process.cwd(), 'src/components/BossConversation.vue'), 'utf8')
+  }
+
+  function cssRule(source: string, selector: string): string {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    return source.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`))?.[1] ?? ''
+  }
+
+  it('keeps .cos-chat-msg-context compact, centered and bounded inside the timeline', () => {
+    const source = bossConversationSource()
+    const rule = cssRule(source, '.cos-chat-msg-context')
+    expect(rule).toMatch(/display:\s*inline-flex/)
+    expect(rule).toMatch(/align-self:\s*center/)
+    expect(rule).toMatch(/gap:\s*var\(--space-1\)/)
+    expect(rule).toMatch(/padding:\s*1px var\(--space-1-5\)/)
+    expect(rule).toMatch(/font-size:\s*9\.5px/)
+    expect(rule).toMatch(/line-height:\s*1\.5/)
+    expect(rule).toMatch(/max-width:\s*100%/)
+
+    const label = cssRule(source, '.cos-chat-msg-context > span')
+    expect(label).toMatch(/min-width:\s*0/)
+    expect(label).toMatch(/overflow:\s*hidden/)
+    expect(label).toMatch(/text-overflow:\s*ellipsis/)
+    expect(label).toMatch(/white-space:\s*nowrap/)
+  })
+
+  it('keeps the context button a direct timeline child and leaves the new-message divider and bubble untouched', () => {
+    const source = bossConversationSource()
+    // The capsule is a direct child of the timeline flex column, so align-self
+    // centers it without changing the message bubble / divider flow.
+    const timelineStart = source.indexOf('class="timeline cos-chat-timeline"')
+    expect(timelineStart).toBeGreaterThanOrEqual(0)
+    const timeline = source.slice(timelineStart)
+    expect(timeline).toContain('data-testid="new-messages-divider"')
+    expect(timeline).toContain('<MessageBubble')
+    expect(timeline).toMatch(/<button\s+v-if="entry\.message\.viewUrl && contextMessageIds\.has\(entry\.message\.id\)"[\s\S]*?class="cos-chat-msg-context"[\s\S]*?data-testid="cos-chat-message-context"/)
+    expect(timeline).toContain('当时在看 {{ messageContextLabel(entry.message.viewUrl) }}')
+    // The capsule is not wrapped in a nudged/stretched container.
+    expect(source).toMatch(/\/>\s*<button\s+v-if="entry\.message\.viewUrl/)
+  })
+})
+
+// Feedback 222/223/224/238: the CoS floating chat's unread divider, bubble
+// measure, grid alignment and collapsed-message fade.
+describe('CoS Chat divider, bubble measure and long-message fade (222/223/224/238)', () => {
+  const source = () => readFileSync(resolve(process.cwd(), 'src/components/BossConversation.vue'), 'utf8')
+  const widthCss = () => readFileSync(resolve(process.cwd(), 'src/styles/message-width.css'), 'utf8')
+  const tokensCss = () => readFileSync(resolve(process.cwd(), 'src/styles/tokens.css'), 'utf8')
+  const appCss = () => readFileSync(resolve(process.cwd(), 'src/styles/app.css'), 'utf8')
+
+  function ruleBody(css: string, selector: string): string {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    return css.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`))?.[1] ?? ''
+  }
+
+  it('styles the unread marker as left/right lines around a centered label', () => {
+    const sfc = source()
+    expect(sfc).toMatch(/class="new-messages-divider"[\s\S]*?><span>新消息<\/span><\/div>/)
+
+    const row = ruleBody(sfc, '.new-messages-divider')
+    expect(row).toMatch(/display:\s*flex/)
+    expect(row).toMatch(/align-items:\s*center/)
+    expect(row).toMatch(/justify-content:\s*center/)
+
+    const lines =
+      sfc.match(/\.new-messages-divider::before,\s*\.new-messages-divider::after\s*\{([^}]*)\}/)?.[1] ?? ''
+    expect(lines).toMatch(/content:\s*''/)
+    expect(lines).toMatch(/flex:\s*1/)
+    expect(lines).toMatch(/height:\s*1px/)
+    expect(lines).toMatch(/background:\s*var\(--copper\)/)
+  })
+
+  it('lets CoS bubbles use the full chat column while other rooms keep the 76% measure', () => {
+    const css = widthCss()
+    // The 76% default is declared once in tokens.css; message-width.css only overrides it for CoS.
+    expect(tokensCss().match(/:root\s*\{[^}]*--message-max:\s*76%/)).not.toBeNull()
+    expect(ruleBody(css, '.cos-chat-timeline')).toMatch(/--message-max:\s*100%/)
+    // Shared rules still consume the capped measure for other rooms.
+    expect(css).toMatch(
+      /\.msg > \.ui-message__body > \.msg-text,[\s\S]*?max-width:\s*var\(--message-max\)/,
+    )
+  })
+
+  it('resets the CoS timeline grid column so new messages are not pushed right/narrowed', () => {
+    const sfc = source()
+    expect(sfc).toMatch(
+      /\.cos-chat-timeline :deep\(\.msg > \.ui-message__body\)\s*\{[^}]*grid-column:\s*1/,
+    )
+  })
+
+  it('drops the collapsed long-message bottom mask in CoS Chat only', () => {
+    const css = appCss()
+    const base = ruleBody(css, '.msg-collapse.is-collapsed')
+    expect(base).toMatch(/mask-image:\s*linear-gradient/)
+    const cos = ruleBody(css, '.cos-chat-timeline .msg-collapse.is-collapsed')
+    expect(cos).toMatch(/-webkit-mask-image:\s*none/)
+    expect(cos).toMatch(/mask-image:\s*none/)
+  })
+
+  it('mounts the divider directly above the first unread message in the timeline', async () => {
+    const cos: CoS = { id: 'sec_1', name: 'CoS', runtime: 'dsh', skills: [], status: 'idle', messages: [] }
+    const messages: LeaderMessage[] = Array.from({ length: 4 }, (_, index) => ({
+      id: `m-${index + 1}`,
+      from: 'cos',
+      name: 'CoS',
+      text: `message ${index + 1}`,
+      seq: index + 1,
+    }))
+    const wrapper = mount(BossConversation, {
+      attachTo: document.body,
+      props: { cos, messages, unreadFromSeq: 3, onSend: () => null },
+    })
+    await flushPromises()
+    const timeline = wrapper.get('.cos-chat-timeline')
+    const divider = timeline.get('[data-testid="new-messages-divider"]')
+    expect(divider.text()).toBe('新消息')
+    expect(divider.attributes('role')).toBe('separator')
+    expect(divider.element.parentElement).toBe(timeline.element)
+    const html = timeline.html()
+    expect(html.indexOf('data-message-id="m-2"')).toBeLessThan(html.indexOf('new-messages-divider'))
+    expect(html.indexOf('new-messages-divider')).toBeLessThan(html.indexOf('data-message-id="m-3"'))
+    wrapper.unmount()
   })
 })

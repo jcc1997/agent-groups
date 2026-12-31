@@ -779,7 +779,9 @@ func (r *conformanceRun) stageTimeoutAndRecovery(t *testing.T) {
 	rt := r.row.Runtime
 
 	// A separate short-timeout agent: TurnTimeoutMs is fixed when the agent is
-	// spawned, so the normal-lifecycle agent keeps the 170s/10m default budget.
+	// spawned, so the normal-lifecycle agent keeps its default (claude/codex/pi
+	// have no turn timeout unless explicitly configured; OpenCode keeps its 10m
+	// idle budget). This stage explicitly opts in to a short timeout.
 	writeConformanceHold(t, r.ev.holdFile, conformanceTimeoutHoldMs)
 	if rt == "dsh" {
 		// The Manager has no DSH turn timer; let the fake DSH Host report a

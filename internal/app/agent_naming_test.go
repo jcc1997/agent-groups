@@ -101,11 +101,93 @@ func TestCreateNiumaGeneratesSlugIDAndDisplayName(t *testing.T) {
 		t.Fatalf("explicit niuma = %v", explicitAgent)
 	}
 
+	// Blank name behaves like omitted: generator derives slug + display name.
+	blank, toolErr := env.callTool(leaderID, "worker_spawn", map[string]any{"name": "   ", "runtime": "fake"})
+	if toolErr != nil {
+		t.Fatalf("worker_spawn with blank name: %v", toolErr)
+	}
+	blankAgent := blank.(map[string]any)["agent"].(map[string]any)
+	blankID := blankAgent["id"].(string)
+	if !names.ValidSlug(blankID) || blankAgent["name"] != names.DisplayName(blankID) {
+		t.Fatalf("blank-name niuma = id:%q name:%v, want slug + %q", blankID, blankAgent["name"], names.DisplayName(blankID))
+	}
+
 	// Oversized explicit name is rejected before creating an agent.
 	if _, toolErr := env.callTool(leaderID, "worker_spawn", map[string]any{
 		"name": strings.Repeat("x", 121), "runtime": "fake",
 	}); toolErr == nil || toolErr.Code != shared.CodeBadArg {
 		t.Fatalf("oversized niuma name: want BAD_ARG, got %v", toolErr)
+	}
+}
+
+// TestAgentNamingAgentCreateMCPWithoutNameUsesInternalNames covers #20 T1: CoS
+// agent_create (role=leader and role=niuma) without name generates a valid slug
+// id and derives the display name by the same rule as SuggestAgentName
+// (/api/v1/agents/name-suggestion); an explicit name is still preserved.
+func TestAgentNamingAgentCreateMCPWithoutNameUsesInternalNames(t *testing.T) {
+	e := newM7Env(t)
+	secID, _ := e.seedCoS()
+
+	// /api/v1/agents/name-suggestion rule: valid slug + DisplayName(slug).
+	suggestion, err := e.app.SuggestAgentName(e.ctx)
+	if err != nil {
+		t.Fatalf("SuggestAgentName: %v", err)
+	}
+	if !names.ValidSlug(suggestion.Slug) || suggestion.Name != names.DisplayName(suggestion.Slug) {
+		t.Fatalf("SuggestAgentName = %+v, want valid slug with name == DisplayName(slug)", suggestion)
+	}
+
+	agentFrom := func(tag string, out map[string]any) (id, name string) {
+		t.Helper()
+		view, _ := out["agent"].(map[string]any)
+		id, _ = view["id"].(string)
+		name, _ = view["name"].(string)
+		if !names.ValidSlug(id) {
+			t.Fatalf("%s: agent id %q is not a valid slug", tag, id)
+		}
+		return id, name
+	}
+
+	// role=leader without name.
+	leaderOut, serr := adminToolCall(t, e, secID, "agent_create", map[string]any{
+		"role": "leader", "runtime": shared.RuntimeDSH, "model": "m", "provider": "p",
+	})
+	if serr != nil {
+		t.Fatalf("agent_create leader without name: %v", serr)
+	}
+	leaderID, leaderName := agentFrom("agent_create leader without name", leaderOut)
+	if leaderName != names.DisplayName(leaderID) {
+		t.Fatalf("agent_create leader without name = %q, want names.DisplayName(%q) = %q", leaderName, leaderID, names.DisplayName(leaderID))
+	}
+
+	// role=niuma without name under an existing leader.
+	niumaOut, serr := adminToolCall(t, e, secID, "agent_create", map[string]any{
+		"role": "niuma", "leaderId": leaderID, "prompt": "do the work",
+	})
+	if serr != nil {
+		t.Fatalf("agent_create niuma without name: %v", serr)
+	}
+	niumaID, niumaName := agentFrom("agent_create niuma without name", niumaOut)
+	if niumaName != names.DisplayName(niumaID) {
+		t.Fatalf("agent_create niuma without name = %q, want names.DisplayName(%q) = %q", niumaName, niumaID, names.DisplayName(niumaID))
+	}
+	if niumaID == leaderID {
+		t.Fatalf("agent_create niuma reused leader id %q", leaderID)
+	}
+
+	// Explicit name is preserved; the id is still a generated slug.
+	explicitOut, serr := adminToolCall(t, e, secID, "agent_create", map[string]any{
+		"role": "leader", "name": "周", "runtime": shared.RuntimeDSH, "model": "m", "provider": "p",
+	})
+	if serr != nil {
+		t.Fatalf("agent_create leader with explicit name: %v", serr)
+	}
+	explicitID, explicitName := agentFrom("agent_create leader explicit name", explicitOut)
+	if explicitName != "周" {
+		t.Fatalf("agent_create explicit name = %q, want 周", explicitName)
+	}
+	if explicitID == leaderID {
+		t.Fatalf("agent_create explicit duplicate id %q", explicitID)
 	}
 }
 

@@ -308,34 +308,33 @@ describe('ui/Composer adaptive single-line / multiline layout (110/111/133)', ()
   })
 })
 
-describe('composer # person reference trigger (072)', () => {
-  it('parses # at the start or after whitespace and ignores URL anchors / mid-word #', () => {
-    expect(parseComposerTrigger('#小')).toMatchObject({ kind: 'person-ref', query: '小', raw: '#小' })
-    expect(parseComposerTrigger('发给 #小周')).toMatchObject({
-      kind: 'person-ref',
-      query: '小周',
-      raw: '#小周',
+describe('composer # issue search and @ person reference triggers (108)', () => {
+  it('parses # as an issue query at the start or after whitespace and ignores URL anchors / mid-word #', () => {
+    expect(parseComposerTrigger('#123')).toMatchObject({ kind: 'issue-ref', query: '123', raw: '#123' })
+    expect(parseComposerTrigger('发给 #dashboard')).toMatchObject({
+      kind: 'issue-ref',
+      query: 'dashboard',
+      raw: '#dashboard',
     })
     expect(parseComposerTrigger('发给#小周')).toBeNull()
     expect(parseComposerTrigger('https://example.com/page#section')).toBeNull()
-    // @ mentions and / skills keep their existing behavior.
+    // @ (mentions / person references) and / skills keep their existing behavior.
     expect(parseComposerTrigger('@小')).toMatchObject({ kind: 'mention', query: '小', raw: '@小' })
     expect(parseComposerTrigger('/skill')).toMatchObject({ kind: 'skill' })
   })
 
-  it('serializes person references as #label (never @label) and keeps type off mention', () => {
+  it('serializes person references as @label and keeps type off mention', () => {
     const token = { type: 'person-ref', id: 'leader-1', label: '小周' }
-    expect(tokenText(token)).toBe('#小周')
+    expect(tokenText(token)).toBe('@小周')
     const element = createTokenElement(token)
-    expect(element.textContent?.trim()).toBe('#小周')
-    expect(element.textContent).not.toContain('@')
+    expect(element.textContent?.trim()).toBe('@小周')
     expect(element.dataset.tokenType).toBe('person-ref')
     const host = document.createElement('div')
     host.appendChild(element)
     expect(readTokens(host)).toEqual([token])
   })
 
-  it('# candidates come from # sources only, filter by name, insert #小周 and send without mentions', async () => {
+  it('@ person-ref candidates come from @ sources, filter by name, insert @小周 and send without mentions', async () => {
     let wrapper: ReturnType<typeof mount>
     const onUpdate = vi.fn((value: string) => {
       void wrapper.setProps({ modelValue: value })
@@ -344,13 +343,8 @@ describe('composer # person reference trigger (072)', () => {
     const onDraftChange = vi.fn()
     const sources = [
       {
-        type: 'mention',
-        label: '成员',
-        items: [{ type: 'mention', id: 'leader-1', label: '小周', description: 'Leader' }],
-      },
-      {
         type: 'person-ref',
-        trigger: '#',
+        trigger: '@',
         label: '成员',
         items: [
           { type: 'person-ref', id: 'leader-1', label: '小周', description: 'Leader' },
@@ -363,7 +357,7 @@ describe('composer # person reference trigger (072)', () => {
       attachTo: document.body,
     })
     const editor = wrapper.get('[data-testid="chat-composer"]').element as HTMLElement
-    editor.innerHTML = '#小'
+    editor.innerHTML = '@小'
     Object.defineProperty(editor, 'innerText', {
       configurable: true,
       get: () => editor.textContent ?? '',
@@ -374,7 +368,7 @@ describe('composer # person reference trigger (072)', () => {
 
     const listbox = document.body.querySelector('[data-testid="composer-candidates"]') as HTMLElement | null
     expect(listbox).toBeTruthy()
-    expect(listbox!.getAttribute('aria-label')).toBe('引用成员候选')
+    expect(listbox!.getAttribute('aria-label')).toBe('成员候选')
     const options = [...listbox!.querySelectorAll<HTMLElement>('[data-testid="composer-candidate"]')]
     expect(options).toHaveLength(1)
     expect(options[0]!.textContent).toContain('小周')
@@ -382,7 +376,7 @@ describe('composer # person reference trigger (072)', () => {
     expect(options[0]!.getAttribute('data-candidate-token')).toBe('leader-1')
 
     // jsdom does not implement execCommand('delete'): emulate deleting the typed
-    // "#小" before the caret like a real contenteditable does.
+    // "@小" before the caret like a real contenteditable does.
     const originalDescriptor = Object.getOwnPropertyDescriptor(document, 'execCommand')
     Object.defineProperty(document, 'execCommand', {
       configurable: true,
@@ -406,13 +400,12 @@ describe('composer # person reference trigger (072)', () => {
 
     const token = editor.querySelector('[data-testid="composer-candidate-token"]') as HTMLElement | null
     expect(token).toBeTruthy()
-    expect(token!.textContent?.trim()).toBe('#小周')
+    expect(token!.textContent?.trim()).toBe('@小周')
     expect(token!.dataset.tokenType).toBe('person-ref')
     expect(token!.dataset.tokenId).toBe('leader-1')
-    expect(editor.textContent).toBe('#小周 ')
-    expect(editor.textContent).not.toContain('@')
+    expect(editor.textContent).toBe('@小周 ')
 
-    // The saved draft keeps the # token html and records no mention id.
+    // The saved draft keeps the @ token html and records no mention id.
     const drafts = onDraftChange.mock.calls.map(([draft]) => draft)
     const withToken = drafts.find((draft) => String(draft.html).includes('data-token-type="person-ref"'))
     expect(withToken).toBeTruthy()
@@ -426,7 +419,7 @@ describe('composer # person reference trigger (072)', () => {
       mentions: [],
       tokens: [{ type: 'person-ref', id: 'leader-1', label: '小周' }],
     })
-    expect(onSend.mock.calls[0]?.[0].text.trim()).toBe('#小周')
+    expect(onSend.mock.calls[0]?.[0].text.trim()).toBe('@小周')
 
     // A restored draft (tokens live in the html) still parses and sends non-mention.
     const onSendRestored = vi.fn()
@@ -440,10 +433,10 @@ describe('composer # person reference trigger (072)', () => {
     await restored.get('[data-testid="chat-send"]').trigger('click')
     await flushPromises()
     expect(onSendRestored.mock.calls[0]?.[0]).toMatchObject({ mentions: [] })
-    expect(onSendRestored.mock.calls[0]?.[0].text.trim()).toBe('#小周')
+    expect(onSendRestored.mock.calls[0]?.[0].text.trim()).toBe('@小周')
   })
 
-  it('keeps @ mentions on @ sources and never opens # sources for @', async () => {
+  it('opens mention sources for @ and never mixes them with # issue sources', async () => {
     const onSend = vi.fn()
     const sources = [
       {
@@ -452,10 +445,10 @@ describe('composer # person reference trigger (072)', () => {
         items: [{ type: 'mention', id: 'leader-1', label: '小周', description: 'Leader' }],
       },
       {
-        type: 'person-ref',
+        type: 'issue',
         trigger: '#',
-        label: '成员',
-        items: [{ type: 'person-ref', id: 'leader-1', label: '小周', description: 'Leader' }],
+        label: 'Issue',
+        items: [{ type: 'issue', id: 'p1|i1', label: '#11 断网记账', description: '记账本 · 进行中' }],
       },
     ]
     const wrapper = mount(UiComposer, {

@@ -17,6 +17,7 @@ import type { ChatMessage as ApiChatMessage } from './api/types'
 export type RoomKind = 'direct'
 
 export type Route =
+  | { name: 'dashboard' }
   | { name: 'leaders' }
   | { name: 'leader'; leaderId: string; room: RoomKind; thread?: string; hash?: string }
   | { name: 'leader-config'; leaderId: string }
@@ -89,6 +90,15 @@ export interface ComposerToken {
   description?: string
 }
 
+/** Explicit issue refs chosen via `#` search, stored on message data for cross-project links. */
+export interface ComposerIssueRef {
+  number: number
+  projectId: string
+  issueId: string
+  title?: string
+  status?: string
+}
+
 export interface ComposerPayload {
   html: string
   text: string
@@ -99,6 +109,8 @@ export interface ComposerPayload {
   tokens?: ComposerToken[]
   /** Derived from mention tokens: agent ids for `POST /rooms/{id}/messages`. */
   mentions?: string[]
+  /** Explicit issue refs chosen from `#` search (kept in message `data.issueRefs`). */
+  issueRefs?: ComposerIssueRef[]
   /** Quoted-reference card sent as message `data.ref`. */
   reference?: ReferenceCard
 }

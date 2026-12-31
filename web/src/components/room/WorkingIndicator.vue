@@ -58,7 +58,7 @@ const agents = computed(() => working.agentsInRoom(props.roomId))
   margin: var(--space-1) 0 var(--space-3);
   padding: var(--space-1-25) var(--space-2-5);
   border: 1px dashed var(--hair);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--sheet-2);
   color: var(--muted);
 }
@@ -79,7 +79,7 @@ const agents = computed(() => working.agentsInRoom(props.roomId))
   bottom: -1px;
   width: 8px;
   height: 8px;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   background: var(--copper);
   box-shadow: 0 0 0 2px var(--sheet-2);
   animation: working-pulse 1.2s ease-in-out infinite;
@@ -89,7 +89,7 @@ const agents = computed(() => working.agentsInRoom(props.roomId))
   align-items: baseline;
   gap: var(--space-1-5);
   min-width: 0;
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   line-height: 1.45;
 }
 .working-name {
@@ -98,7 +98,7 @@ const agents = computed(() => working.agentsInRoom(props.roomId))
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--ink-2);
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
 }
 .working-text {
   white-space: nowrap;
@@ -106,7 +106,7 @@ const agents = computed(() => working.agentsInRoom(props.roomId))
 }
 .working-dots {
   display: inline-block;
-  margin-left: 1px;
+  margin-left: var(--space-0-25);
   animation: working-fade 1.2s ease-in-out infinite;
 }
 @keyframes working-pulse {

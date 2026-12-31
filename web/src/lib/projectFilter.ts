@@ -4,9 +4,9 @@ import type { Issue } from '../api/types'
  * Project page issue view filter (Boss seq219).
  *
  * Pure view-only filtering: never mutates issue status or calls a write
- * API. The default `active` view keeps `open` and `accepting` (including
- * ownerless accepting issues awaiting Boss acceptance) and hides
- * `accepted` / `cancelled` history until the Boss asks for it.
+ * API. The default `active` view keeps the #71 live lifecycle states
+ * (draft / discussing / ready / in_progress) and hides `accepted` /
+ * `cancelled` history until the Boss asks for it.
  */
 export type IssueFilter = 'active' | 'accepted' | 'cancelled' | 'all'
 
@@ -25,7 +25,7 @@ export const ISSUE_FILTER_OPTIONS: readonly IssueFilterOption[] = [
 ]
 
 export function isActiveIssueStatus(status: string): boolean {
-  return status === 'open' || status === 'accepting'
+  return status === 'draft' || status === 'discussing' || status === 'ready' || status === 'in_progress'
 }
 
 export function matchesIssueFilter(status: string, filter: IssueFilter): boolean {

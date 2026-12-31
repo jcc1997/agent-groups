@@ -115,13 +115,37 @@ func TestObsSpanNamesAndTraceIDs(t *testing.T) {
 		t.Fatalf("boss text: %v", err)
 	}
 	env.waitSends(leaderID, 1)
+	// waitSends returns as soon as the fake runtime records the wire send —
+	// before the hub settles the delivery, which is where the agent.turn span
+	// is opened and its handle recorded on the turn state. turn.finished ends
+	// that span; when it is consumed first (slow settle under load) the
+	// handle lands on an already-finished turn and is never ended, so
+	// SimpleSpanProcessor never exports it and the wait below times out.
+	// Wait for the span handle to be recorded before driving the turn events.
+	waitUntil(t, "agent.turn span opened", func() bool {
+		env.app.turnsMu.Lock()
+		defer env.app.turnsMu.Unlock()
+		st := env.app.turns[leaderID]
+		return st != nil && st.span.Valid()
+	})
 	if _, toolErr := env.callTool(leaderID, "whoami", map[string]any{}); toolErr != nil {
 		t.Fatalf("whoami: %v", toolErr)
 	}
 	env.rt.events <- runtime.Event{Type: runtime.EventTurnStarted, AgentID: leaderID}
 	env.rt.events <- runtime.Event{Type: runtime.EventTurnFinished, AgentID: leaderID}
-	time.Sleep(150 * time.Millisecond)
-	raw, err := os.ReadFile(filepath.Join(env.dir, "obs", "traces.jsonl"))
+	// Trace spans are written asynchronously by the event loop; wait for the
+	// expected spans instead of a fixed 150ms sleep (load 20-40 flakes).
+	tracesPath := filepath.Join(env.dir, "obs", "traces.jsonl")
+	waitUntil(t, "obs spans written", func() bool {
+		data, err := os.ReadFile(tracesPath)
+		if err != nil {
+			return false
+		}
+		return strings.Contains(string(data), `"name":"agent.turn"`) &&
+			strings.Contains(string(data), `"name":"tool.call"`) &&
+			strings.Contains(string(data), `"name":"delivery.flush"`)
+	})
+	raw, err := os.ReadFile(tracesPath)
 	if err != nil {
 		t.Fatalf("traces: %v", err)
 	}

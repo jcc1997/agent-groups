@@ -40,8 +40,9 @@ const (
 
 	defaultModel = "haiku"
 
-	defaultTurnTimeout = 175 * time.Second
-	maxTurnTimeout     = 180 * time.Second
+	// maxTurnTimeout is the ceiling for an explicit opt-in turn timeout; the
+	// default is disabled (no whole-turn wall-clock timer).
+	maxTurnTimeout = 30 * time.Minute
 
 	startupGrace       = 250 * time.Millisecond
 	resumeStartupGrace = 1200 * time.Millisecond
@@ -234,12 +235,12 @@ func New(cfg Config) (*Adapter, error) {
 			return nil, fmt.Errorf("generate session id: %w", err)
 		}
 	}
-	turnTimeout := defaultTurnTimeout
+	var turnTimeout time.Duration
 	if cfg.TurnTimeoutMs > 0 {
 		turnTimeout = time.Duration(cfg.TurnTimeoutMs) * time.Millisecond
-	}
-	if turnTimeout <= 0 || turnTimeout > maxTurnTimeout {
-		turnTimeout = defaultTurnTimeout
+		if turnTimeout > maxTurnTimeout {
+			turnTimeout = maxTurnTimeout
+		}
 	}
 	a := &Adapter{
 		cfg:         cfg,
@@ -267,13 +268,11 @@ func newTurnEngine(a *Adapter) *adapterutil.TurnEngine {
 	if a.cfg.Limits.FollowupQueueMax > 0 {
 		limit = a.cfg.Limits.FollowupQueueMax
 	}
-	timeout := a.turnTimeout
-	if timeout <= 0 {
-		timeout = defaultTurnTimeout
-	}
+	// a.turnTimeout <= 0 means no timer: TurnEngine's newTimer returns nil and
+	// the adapter never arms a whole-turn wall-clock deadline.
 	engine := adapterutil.NewTurnEngine(adapterutil.TurnEngineConfig{
 		QueueLimit:      limit,
-		TurnTimeout:     timeout,
+		TurnTimeout:     a.turnTimeout,
 		MaxOrphanSteers: maxQueuedSends,
 	})
 	engine.SetHost(turnHost{a: a})
@@ -330,7 +329,11 @@ func (a *Adapter) Run(ctx context.Context, stdin io.Reader, stdout, stderr io.Wr
 	if stdin == nil {
 		stdin = os.Stdin
 	}
-	a.logf("start claude-adapter model=%s session=%s cwd=%s timeout=%s", a.cfg.Model, a.sessionID, a.cwd, a.turnTimeout)
+	timeoutLabel := "disabled"
+	if a.turnTimeout > 0 {
+		timeoutLabel = a.turnTimeout.String()
+	}
+	a.logf("start claude-adapter model=%s session=%s cwd=%s timeout=%s", a.cfg.Model, a.sessionID, a.cwd, timeoutLabel)
 	bin, err := resolveClaudeBin(a.cfg.ClaudeBin)
 	if err != nil {
 		a.fatalExit(ctx, "RUNTIME_NOT_FOUND", err.Error())
@@ -465,18 +468,24 @@ var fallbackPlatformTools = []string{
 	"board_edit", "board_read",
 	"delivery_requeue",
 	"hub_search",
+	"image_upload",
+	"issue_docs_add", "issue_docs_list", "issue_docs_remove",
 	"issue_create", "issue_list", "issue_owner", "issue_read", "issue_update",
 	"kb_context", "kb_delete", "kb_index", "kb_read", "kb_search", "kb_write",
 	"knowledge_append", "knowledge_delete", "knowledge_list",
 	"knowledge_read", "knowledge_search", "knowledge_write",
-	"no_reply", "node_list", "notice_list", "page_router",
+	"metrics_query", "no_reply", "node_list", "notice_list", "page_router",
 	"platform_skills_resync", "playbook_read", "playbook_update",
 	"project_create", "project_list", "project_read", "project_update",
+	"request_withdraw",
+	"attention",
+	"pending_requests",
 	"room_enter", "room_members", "room_read", "room_say",
 	"settings_get", "settings_update",
-	"skill_create", "skill_delete", "skill_get", "skill_list", "skill_update",
+	"skill_create", "skill_delete", "skill_get", "skill_list", "skill_reset", "skill_update",
 	"task_assign", "task_create", "task_list", "task_note", "task_read",
-	"task_status", "task_update", "token_usage",
+	"task_search", "task_status", "task_update", "token_usage",
+	"watchdog_cancel", "watchdog_create", "watchdog_list", "watchdog_update",
 	"whoami", "work_overview",
 	"worker_archive", "worker_config", "worker_continue", "worker_list",
 	"worker_reset_session", "worker_restart", "worker_spawn", "worker_start", "worker_stop",

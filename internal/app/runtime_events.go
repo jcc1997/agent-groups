@@ -47,16 +47,33 @@ func (a *App) handleRuntimeEvent(ctx context.Context, ev runtime.Event) {
 			a.noteTurnUsage(ev.AgentID, usage)
 			if counts, ok := tokenUsageFromMap(usage); ok {
 				dbCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-				if err := a.store.AddAgentTokenUsage(dbCtx, ev.AgentID, counts, nowString()); err != nil {
+				at := nowString()
+				if err := a.store.AddAgentTokenUsage(dbCtx, ev.AgentID, counts, at); err != nil {
 					a.log.Warn("record agent token usage failed", "agentId", ev.AgentID, "error", err)
+				}
+				// Append one time-series event per write (issue 99) so the
+				// dashboard token chart can bucket consumption over time.
+				if err := a.store.AddAgentTokenUsageEvent(dbCtx, shared.AgentTokenUsageEvent{
+					AgentID: ev.AgentID, At: at,
+					Input: counts.Input, Output: counts.Output, Reasoning: counts.Reasoning,
+					CacheRead: counts.CacheRead, CacheWrite: counts.CacheWrite,
+				}); err != nil {
+					a.log.Warn("record agent token usage event failed", "agentId", ev.AgentID, "error", err)
 				}
 				cancel()
 			}
 		}
+		// Consume the reply-contract state synchronously with this event,
+		// before the slower status/DB projections below: otherwise a tool call
+		// from the next turn (MCP HTTP) can land while this turn is still being
+		// processed, get folded into this turn's marks and then be wiped by the
+		// next turn.started (misclassified as deliveredNoReply + bogus
+		// reminder; see turns.go). Side effects run after the projections.
+		outcome := a.consumeTurnFinished(ev.AgentID)
 		// A finished turn frees runtime queue capacity: after recording the
 		// turn, retry any deliveries left pending by QUEUE_FULL/backpressure.
 		defer func() {
-			a.turnFinished(ctx, ev.AgentID)
+			a.turnFinishedSideEffects(ctx, ev.AgentID, outcome)
 			a.kickPendingDrain(ev.AgentID)
 		}()
 	case runtime.EventReady:
@@ -84,6 +101,12 @@ func (a *App) applyRuntimeStatus(ctx context.Context, ev runtime.Event) {
 	status := agents.StatusFromRuntimeEvent(string(ev.Type), ev.Status)
 	if status == "" {
 		return
+	}
+	// A retryable-timeout turn.finished (S1 of #42 carries the explicit
+	// classification) must not look like a healthy idle: keep the agent
+	// stalled and let the recovery path (next clean turn) clear it.
+	if isTimeoutTurnEnd(ev) {
+		status = shared.AgentStalled
 	}
 	dbCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -126,6 +149,9 @@ func (a *App) applyRuntimeStatus(ctx context.Context, ev runtime.Event) {
 	if fresh, ok, gerr := a.store.GetAgent(dbCtx, ev.AgentID); gerr == nil && ok {
 		agent = fresh
 	}
+	// InterruptedTurnID is an in-memory projection (not persisted); attach it
+	// before publishing the agent.status snapshot.
+	agent.InterruptedTurnID = a.interruptedTurnIDFor(agent.ID)
 	a.publish("agent.status", map[string]any{"agent": agent, "reason": string(ev.Type)})
 	if status == shared.AgentIdle {
 		a.scheduleNoticeCheck(ctx, ev.AgentID)
@@ -162,8 +188,25 @@ func (a *App) updateLastErrorForStatus(ctx context.Context, agentID, status stri
 		// error detail: keep it visible as lastError (kind=timeout) without
 		// opening a terminal error episode/notice, until the next successful
 		// running/idle transition clears it.
-		if msg := strings.TrimSpace(ev.Error); msg != "" {
+		msg := strings.TrimSpace(ev.Error)
+		if msg == "" {
+			// A timeout-interrupted turn.finished arrives after the
+			// status=stalled event and carries no Error text. Keep the
+			// existing diagnostic if it landed; otherwise synthesize a
+			// readable reason from the explicit classification code so the
+			// stall is never left unexplained.
+			if _, has := a.lastErrorInfoFor(agentID); !has {
+				msg = stalledReasonForCode(ev.ErrorCode)
+			}
+		}
+		if msg != "" {
 			a.setLastErrorWithCode(agentID, msg, ev.ErrorCode)
+		}
+		if isTimeoutTurnEnd(ev) {
+			a.setInterruptedTurnID(agentID, ev.TurnID)
+			// S3 of #42: alert the management chain once per interrupted turn.
+			// Recovery is left to the recipient (no auto restart/retry).
+			a.maybeSendStalledNotice(ctx, agentID, ev)
 		}
 	case shared.AgentIdle, shared.AgentRunning, shared.AgentStarting:
 		a.clearLastError(agentID)

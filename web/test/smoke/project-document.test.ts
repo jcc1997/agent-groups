@@ -593,4 +593,51 @@ describe('useProjectDocument board ops, self echo and conflicts', () => {
     ).rejects.toThrow('bad op')
     expect(boardGets(hub)).toBe(4)
   })
+
+  it('exposes board save state idle → saving → saved, error on failure, and resets on path switch (feedback 218)', async () => {
+    const { hub, session, path } = await createSession({ path: BOARD_PATH })
+    expect(session.boardSaveState.value).toBe('idle')
+    expect(session.boardSaveError.value).toBe('')
+
+    // Hold the POST open so the in-flight "saving" state is observable.
+    const base = hub.fetchMock.getMockImplementation()!
+    let release: () => void = () => {}
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    hub.fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if ((init?.method ?? 'GET') === 'POST' && String(input).includes('/board/ops')) {
+        await held
+      }
+      return base(input, init)
+    })
+    const pending = session.runBoardOps([
+      { op: 'update', id: 'n1a0', rev: 1, type: 'markdown', text: '# 已保存' },
+    ])
+    await Promise.resolve()
+    expect(session.boardSaveState.value).toBe('saving')
+    release()
+    await pending
+    expect(session.boardSaveState.value).toBe('saved')
+    expect(session.boardSaveError.value).toBe('')
+
+    // Failure surfaces the error state and the message.
+    hub.fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if ((init?.method ?? 'GET') === 'POST' && String(input).includes('/board/ops')) {
+        return jsonResponse(500, { ok: false, error: { code: 'INTERNAL', message: '模拟保存失败' } })
+      }
+      return base(input, init)
+    })
+    await expect(
+      session.runBoardOps([{ op: 'update', id: 'n1a0', rev: 2, type: 'markdown', text: '# 失败' }]),
+    ).rejects.toThrow('模拟保存失败')
+    expect(session.boardSaveState.value).toBe('error')
+    expect(session.boardSaveError.value).toContain('模拟保存失败')
+
+    // Switching documents clears the status (no stray "已保存" on another board).
+    path.value = GUIDE_PATH
+    await flushSse()
+    expect(session.boardSaveState.value).toBe('idle')
+    expect(session.boardSaveError.value).toBe('')
+  })
 })

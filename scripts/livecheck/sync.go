@@ -5,8 +5,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -156,103 +154,15 @@ func runSyncSkills(args []string) int {
 	return 0
 }
 
-func gitOutput(repoRoot string, args ...string) (string, error) {
-	cmd := exec.Command("git", append([]string{"-C", repoRoot}, args...)...)
-	out, err := cmd.Output()
-	return strings.TrimSpace(string(out)), err
-}
-
-// runPlaybookPayload prints/writes the exact project-knowledge payload for the
-// lead's kb_write: provenance comment (source_commit/sha256/version/synced_at)
-// followed by the canonical repo text.
+// runPlaybookPayload is retired: the Hub project Playbook is the single
+// authoritative source (docs/information-architecture.md), so there is no
+// canonical repo text to build a kb_write payload from.
 func runPlaybookPayload(args []string) int {
 	fs := flag.NewFlagSet("playbook-payload", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	repoRootFlag := fs.String("repo-root", ".", "repository root")
-	sourceCommit := fs.String("source-commit", "", "git commit the repo Playbook comes from (default: git rev-parse HEAD)")
-	output := fs.String("output", "", "write payload to this file (default: stdout)")
-	syncedAt := fs.String("synced-at", "", "RFC3339 sync timestamp (default: now UTC)")
-	allowDirty := fs.Bool("allow-dirty", false, "allow an uncommitted repo Playbook (source_commit then does not contain the text)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if fs.NArg() > 0 {
-		fmt.Fprintf(os.Stderr, "livecheck playbook-payload: unexpected argument %q\n", fs.Arg(0))
-		return 2
-	}
-	root, err := resolveRepoRoot(*repoRootFlag)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "livecheck playbook-payload:", err)
-		return 2
-	}
-	raw, err := os.ReadFile(filepath.Join(root, repoPlaybookPath))
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "livecheck playbook-payload: read repo playbook:", err)
-		return 2
-	}
-	commit := strings.TrimSpace(*sourceCommit)
-	if commit == "" {
-		head, gerr := gitOutput(root, "rev-parse", "HEAD")
-		if gerr != nil {
-			fmt.Fprintln(os.Stderr, "livecheck playbook-payload: git rev-parse HEAD:", gerr)
-			return 2
-		}
-		commit = head
-	}
-	if !sourceCommitRe.MatchString(commit) {
-		fmt.Fprintf(os.Stderr, "livecheck playbook-payload: source commit %q is not a hex git commit\n", commit)
-		return 2
-	}
-	if _, gerr := gitOutput(root, "rev-parse", "--git-dir"); gerr != nil {
-		fmt.Fprintln(os.Stderr, "livecheck playbook-payload: repo root is not a git repository:", gerr)
-		return 2
-	}
-	if _, gerr := gitOutput(root, "cat-file", "-e", commit+"^{commit}"); gerr != nil {
-		fmt.Fprintf(os.Stderr, "livecheck playbook-payload: source commit %s does not exist in this git repo\n", commit)
-		return 2
-	}
-	if _, gerr := gitOutput(root, "merge-base", "--is-ancestor", commit, "HEAD"); gerr != nil {
-		fmt.Fprintf(os.Stderr, "livecheck playbook-payload: source commit %s is not an ancestor of HEAD\n", commit)
-		return 2
-	}
-	if !*allowDirty {
-		if dirty, gerr := gitOutput(root, "status", "--porcelain", "--", repoPlaybookPath); gerr == nil && dirty != "" {
-			fmt.Fprintf(os.Stderr, "livecheck playbook-payload: %s has uncommitted changes; commit first (or use --allow-dirty)\n", repoPlaybookPath)
-			return 2
-		}
-		if diff, derr := gitOutput(root, "diff", "--name-only", commit, "--", repoPlaybookPath); derr != nil {
-			fmt.Fprintln(os.Stderr, "livecheck playbook-payload: git diff against source commit:", derr)
-			return 2
-		} else if strings.TrimSpace(diff) != "" {
-			fmt.Fprintf(os.Stderr, "livecheck playbook-payload: source commit %s does not contain the current %s; commit it or pass the right --source-commit\n", commit, repoPlaybookPath)
-			return 2
-		}
-	}
-	ts := time.Now().UTC()
-	if v := strings.TrimSpace(*syncedAt); v != "" {
-		parsed, perr := time.Parse(time.RFC3339, v)
-		if perr != nil {
-			fmt.Fprintf(os.Stderr, "livecheck playbook-payload: --synced-at %q is not RFC3339: %v\n", v, perr)
-			return 2
-		}
-		ts = parsed.UTC()
-	}
-	version := playbookVersion(raw)
-	if version == "" {
-		fmt.Fprintf(os.Stderr, "livecheck playbook-payload: cannot parse (vX.Y) from %s first H1\n", repoPlaybookPath)
-		return 2
-	}
-	payload := buildPlaybookPayload(raw, repoPlaybookPath, commit, version, ts)
-	fmt.Fprintf(os.Stderr, "playbook payload: version=%s source_commit=%s repo_sha256=%s bytes=%d synced_at=%s\n",
-		version, commit, sha256Hex(raw), len(raw), ts.Format(time.RFC3339))
-	if *output != "" {
-		if err := os.WriteFile(*output, []byte(payload), 0o600); err != nil {
-			fmt.Fprintln(os.Stderr, "livecheck playbook-payload: write output:", err)
-			return 2
-		}
-		fmt.Fprintf(os.Stderr, "wrote %s (%d bytes)\n", *output, len(payload))
-	} else {
-		fmt.Print(payload)
-	}
-	return 0
+	fmt.Fprintln(os.Stderr, "livecheck playbook-payload: retired — the Hub project Playbook is the single authoritative source. Update the Hub Playbook in Hub (playbook_update), not from repo text.")
+	return 2
 }

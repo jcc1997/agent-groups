@@ -18,7 +18,11 @@ import Button from '../ui/Button.vue'
 import EmptyState from '../ui/EmptyState.vue'
 import ErrorBanner from '../ui/ErrorBanner.vue'
 import Icon from '../ui/Icon.vue'
-import SelectInput from '../ui/SelectInput.vue'
+import ListFilterBar, { type ListFilterItem } from '../ui/ListFilterBar.vue'
+import ListSurface from '../ui/ListSurface.vue'
+import ListToolbar from '../ui/ListToolbar.vue'
+import Skeleton from '../ui/Skeleton.vue'
+import StatusPill from '../ui/StatusPill.vue'
 import TextInput from '../ui/TextInput.vue'
 import KnowledgeTree from './KnowledgeTree.vue'
 import DocsPanel from '../docs/DocsPanel.vue'
@@ -91,6 +95,10 @@ const {
   issueChanges,
   issueChangesLoading,
   issueChangesError,
+  issueRelatedDocs,
+  addSelectedIssueDoc,
+  removeSelectedIssueDoc,
+  openRelatedDoc,
   pendingTaskId,
   agents,
   createOpen,
@@ -165,6 +173,24 @@ function retryKnowledge(): Promise<void> {
 /** `/projects` filter: `active` hides archived projects (default), `all` shows them too. */
 const archivedFilter = ref<'active' | 'all'>('active')
 const showArchived = computed(() => archivedFilter.value === 'all')
+const projectFilterItems = computed<ListFilterItem[]>(() => [
+  {
+    key: 'archived',
+    label: '状态',
+    value: archivedFilter.value,
+    options: [
+      { value: 'active', label: '未归档' },
+      { value: 'all', label: '全部（含已归档）' },
+    ],
+    testId: 'project-show-archived',
+    ariaLabel: '项目状态',
+    maxWidth: '180px',
+  },
+])
+
+function updateProjectFilter(_key: string, value: string): void {
+  archivedFilter.value = value === 'all' ? 'all' : 'active'
+}
 const menuOpen = ref(false)
 const menuWrapRef = ref<HTMLElement | null>(null)
 /** Docs file tree is persistent on the left (172) and only folds via the toggle. */
@@ -355,13 +381,6 @@ function selectKnowledgeFile(path: string): void {
       :archived="!isProjectsRoot && Boolean(project) && isArchivedProject(project)"
       :description="isOverviewRoute && project ? headerDescription : undefined"
     >
-      <Button
-        v-if="isProjectsRoot"
-        size="sm"
-        variant="solid"
-        data-testid="projects-create"
-        :on-click="openCreate"
-      >＋ 新建项目</Button>
       <div v-if="!isProjectsRoot && project" ref="menuWrapRef" class="project-menu-wrap">
         <button
           type="button"
@@ -418,13 +437,10 @@ function selectKnowledgeFile(path: string): void {
         :on-retry="retryProjects"
         test-id="projects-error"
       />
-      <div v-else-if="showListSkeleton" class="project-skeleton" aria-hidden="true" data-testid="projects-loading">
-        <div class="project-skeleton-line title"></div>
-        <div class="project-skeleton-row"></div>
-        <div class="project-skeleton-row"></div>
-      </div>
+      <Skeleton v-else-if="showListSkeleton" variant="row" :count="2" test-id="projects-loading" />
       <EmptyState
         v-else-if="!projects.length"
+        class="ui-list-empty"
         title="还没有项目"
         description="项目用来组织一个目标的 issue、Playbook 与知识库。点「＋ 新建项目」开始，或跟 CoS 说说你想做什么。"
         data-testid="projects-empty"
@@ -432,58 +448,77 @@ function selectKnowledgeFile(path: string): void {
         <Button size="sm" variant="solid" data-testid="projects-create-empty" :on-click="openCreate">＋ 新建项目</Button>
       </EmptyState>
 
-      <nav v-else class="project-list project-list-page" aria-label="项目列表" data-testid="project-rail">
-        <div class="project-rail-head">
-          <span class="project-rail-label">项目</span>
-          <label class="project-rail-filter">
-            <span class="project-rail-filter-label">状态</span>
-            <SelectInput
-              v-model="archivedFilter"
-              class="project-rail-filter-select"
-              data-testid="project-show-archived"
-              aria-label="项目状态"
-            >
-              <option value="active">未归档</option>
-              <option value="all">全部（含已归档）</option>
-            </SelectInput>
-          </label>
+      <template v-else>
+        <ListToolbar title="列表" :count="projects.length">
+          <Button
+            size="sm"
+            variant="solid"
+            data-testid="projects-create"
+            :on-click="openCreate"
+          >＋ 新建项目</Button>
+        </ListToolbar>
+        <div class="project-list-filter">
+          <ListFilterBar
+            :items="projectFilterItems"
+            test-id="project-filter"
+            aria-label="筛选项目"
+            @change="updateProjectFilter"
+          />
         </div>
 
-        <p
-          v-if="!visibleProjects.length"
-          class="project-rail-empty"
-          data-testid="project-rail-empty"
-        >没有显示的项目；「状态」选择「全部（含已归档）」可查看已归档项目。</p>
-
-        <div
-          v-for="item in visibleProjects"
-          :key="item.id"
-          class="project-group"
-          :data-project-id="item.id"
+        <ListSurface
+          v-if="visibleProjects.length"
+          tag="nav"
+          class="project-list project-list-page"
+          :scroll="false"
+          aria-label="项目列表"
+          test-id="project-rail"
         >
-          <button
-            type="button"
-            class="project-row-item"
-            :class="{ active: item.id === activeProjectId }"
-            data-testid="project-row"
+          <div class="ui-list-head project-list-head" aria-hidden="true" data-testid="project-list-head">
+            <span>项目</span>
+          </div>
+
+          <div
+            v-for="item in visibleProjects"
+            :key="item.id"
+            class="project-group"
             :data-project-id="item.id"
-            :data-archived="isArchivedProject(item) ? 'true' : undefined"
-            :aria-current="item.id === activeProjectId ? 'page' : undefined"
-            :title="item.name"
-            @click="openProject(item.id)"
           >
-            <span class="project-row-main">
-              <span class="project-row-name" :title="item.name">{{ item.name }}</span>
-              <span class="project-row-counts" data-testid="project-row-counts">{{ countsLabel(item) }}</span>
-            </span>
-            <span
-              v-if="isArchivedProject(item)"
-              class="project-archived-tag"
-              data-testid="project-row-archived-tag"
-            >已归档</span>
-          </button>
-        </div>
-      </nav>
+            <button
+              type="button"
+              class="project-row-item"
+              :class="{ active: item.id === activeProjectId }"
+              data-testid="project-row"
+              :data-project-id="item.id"
+              :data-archived="isArchivedProject(item) ? 'true' : undefined"
+              :aria-current="item.id === activeProjectId ? 'page' : undefined"
+              :title="item.name"
+              @click="openProject(item.id)"
+            >
+              <span class="project-row-main">
+                <span class="project-row-title">
+                  <span class="project-row-name" :title="item.name">{{ item.name }}</span>
+                  <StatusPill
+                    v-if="isArchivedProject(item)"
+                    tone="archived"
+                    shape="badge"
+                    data-testid="project-row-archived-tag"
+                  >已归档</StatusPill>
+                </span>
+                <span class="project-row-counts" data-testid="project-row-counts">{{ countsLabel(item) }}</span>
+              </span>
+            </button>
+          </div>
+        </ListSurface>
+
+        <EmptyState
+          v-else
+          class="ui-list-empty project-rail-empty"
+          title="没有显示的项目"
+          description="「状态」选择「全部（含已归档）」可查看已归档项目。"
+          data-testid="project-rail-empty"
+        />
+      </template>
     </template>
 
     <div v-else class="project-pane">
@@ -496,17 +531,12 @@ function selectKnowledgeFile(path: string): void {
           test-id="project-error"
         />
 
-        <div
+        <Skeleton
           v-if="projectLoading && !project && !projectError"
-          class="project-skeleton"
-          aria-hidden="true"
-          data-testid="project-loading"
-        >
-          <div class="project-skeleton-line title"></div>
-          <div class="project-skeleton-line"></div>
-          <div class="project-skeleton-row"></div>
-          <div class="project-skeleton-row"></div>
-        </div>
+          variant="row"
+          :count="2"
+          test-id="project-loading"
+        />
 
         <EmptyState
           v-else-if="!project && !projectError"
@@ -670,6 +700,10 @@ function selectKnowledgeFile(path: string): void {
               :on-retry-action="retryIssueAction"
               :on-update-issue="updateSelectedIssue"
               :on-open-pending-request="openPendingRequest"
+              :related-docs="issueRelatedDocs"
+              :on-add-related-doc="addSelectedIssueDoc"
+              :on-remove-related-doc="removeSelectedIssueDoc"
+              :on-open-related-doc="openRelatedDoc"
             />
 
             <template v-else>
@@ -682,11 +716,12 @@ function selectKnowledgeFile(path: string): void {
                 :on-retry="refreshIssue"
                 test-id="issue-page-error"
               />
-              <div v-else-if="projectLoading || issueLoading" class="project-skeleton" aria-hidden="true" data-testid="issue-loading">
-                <div class="project-skeleton-line title"></div>
-                <div class="project-skeleton-line"></div>
-                <div class="project-skeleton-row"></div>
-              </div>
+              <Skeleton
+                v-else-if="projectLoading || issueLoading"
+                variant="text"
+                :lines="3"
+                test-id="issue-loading"
+              />
               <EmptyState
                 v-else
                 title="issue 不存在"
@@ -703,18 +738,14 @@ function selectKnowledgeFile(path: string): void {
               data-testid="project-issue-list"
               aria-label="列表"
             >
-              <div class="issue-list-toolbar">
-                <div class="issue-list-toolbar-copy">
-                  <h3 class="issue-list-heading">列表</h3>
-                  <span class="issue-list-count">{{ issues.length }} 个</span>
-                </div>
+              <ListToolbar title="列表" :count="issues.length">
                 <Button
                   size="sm"
                   variant="solid"
                   data-testid="issue-create"
                   :on-click="openCreateIssue"
                 >＋ 新建 issue</Button>
-              </div>
+              </ListToolbar>
 
               <div class="project-issue-filter-row" data-testid="project-filter-row">
                 <IssueFilterBar
@@ -735,7 +766,7 @@ function selectKnowledgeFile(path: string): void {
 
               <EmptyState
                 v-else-if="!issues.length"
-                class="doc-section issue-list-empty"
+                class="ui-list-empty issue-list-empty"
                 title="还没有 issue"
                 :description="issueEmptyCopy"
                 data-testid="issues-empty"
@@ -750,7 +781,7 @@ function selectKnowledgeFile(path: string): void {
 
               <EmptyState
                 v-else
-                class="doc-section issue-filter-empty"
+                class="ui-list-empty issue-filter-empty"
                 title="当前筛选下没有 issue"
                 :description="issueFilteredEmptyCopy"
                 data-testid="issues-filter-empty"
@@ -830,117 +861,84 @@ function selectKnowledgeFile(path: string): void {
 .project-pane {
   min-width: 0;
 }
+/* The project rail is a ListSurface. app.css still carries legacy `.project-list`
+   rules (flex chip rail under 720px, 18px right padding on desktop). Only the
+   layout is cancelled here; the surface keeps its own four borders. */
 .project-list {
   min-width: 0;
 }
-.project-list-page {
-  border-right: 0;
-  padding-right: 0;
+.project-list.project-list-page {
+  display: block;
+  padding: 0;
 }
-.project-rail-head {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: var(--space-2);
-  margin-bottom: var(--space-2);
-  padding-bottom: var(--space-1-5);
-  border-bottom: 1px solid var(--hair);
+.project-list-filter {
+  margin-bottom: var(--space-3);
 }
-.project-rail-label {
-  font-family: var(--mono);
-  font-size: 9px;
-  letter-spacing: .08em;
-  color: var(--muted);
-}
-/* Same label + Select control treatment as IssueFilterBar (feedback 149). */
-.project-rail-filter {
-  display: grid;
-  gap: 3px;
+.project-list-head {
+  display: block;
   min-width: 0;
 }
-.project-rail-filter-label {
-  font-family: var(--mono);
-  font-size: 8.5px;
-  letter-spacing: .05em;
-  color: var(--muted);
-  white-space: nowrap;
-}
-.project-rail-filter-select {
-  width: auto;
-  min-width: 112px;
-  max-width: 180px;
-  height: 28px;
-  padding-top: 0;
-  padding-bottom: 0;
-  font-size: 11px;
-}
-.project-rail-filter-select:focus-visible {
-  outline: 2px solid var(--copper);
-  outline-offset: 1px;
-}
-.project-rail-empty {
-  margin: var(--space-2) 0;
-  padding: 0 var(--space-1);
-  font-size: 10.5px;
-  line-height: 1.55;
-  color: var(--muted);
+.project-row-item {
+  display: block;
+  min-width: 0;
 }
 .project-group {
   border-bottom: 1px solid var(--hair);
   min-width: 0;
 }
+.project-group:last-child {
+  border-bottom: 0;
+}
 .project-row-item {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
   width: 100%;
   min-width: 0;
+  min-height: var(--list-row-min-height);
   border: 0;
   background: none;
-  padding: var(--space-2-25) var(--space-1-5);
+  padding: var(--list-row-py) var(--list-row-px);
   text-align: left;
   color: var(--ink-2);
   cursor: pointer;
+  transition: background .12s var(--ease);
 }
 .project-row-item:hover {
-  background: var(--sheet-2);
+  background: var(--list-row-hover);
 }
 .project-row-item.active {
-  background: var(--sheet-2);
+  background: var(--list-row-hover);
   color: var(--ink);
+}
+.project-row-item:focus-visible {
+  outline: 2px solid var(--copper);
+  outline-offset: -2px;
 }
 .project-row-main {
   display: grid;
   gap: 2px;
-  flex: 1 1 auto;
   min-width: 0;
+}
+.project-row-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.project-row-title > .ui-status-pill {
+  flex: 0 0 auto;
 }
 .project-row-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12.5px;
-  font-weight: 500;
+  font-size: var(--list-title-size);
+  font-weight: var(--list-title-weight);
   color: var(--ink);
 }
 .project-row-counts {
   font-family: var(--mono);
-  font-size: 8.5px;
+  font-size: var(--list-badge-size);
   line-height: 1.4;
-  color: var(--muted);
-  white-space: nowrap;
-}
-.project-archived-tag {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  padding: 0 4px;
-  border: 1px solid var(--hair-strong);
-  border-radius: 3px;
-  font-family: var(--mono);
-  font-size: 8px;
-  line-height: 1.5;
   color: var(--muted);
   white-space: nowrap;
 }
@@ -1061,39 +1059,8 @@ function selectKnowledgeFile(path: string): void {
 .project-entry-card:hover .project-entry-arrow {
   color: var(--ink);
 }
-.issue-list-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  margin-bottom: var(--space-3);
-}
-.issue-list-toolbar-copy {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  min-width: 0;
-}
-.issue-list-heading {
-  margin: 0;
-  font-family: var(--serif);
-  font-size: 16px;
-  font-weight: 500;
-  color: var(--ink);
-}
-.issue-list-count {
-  font-family: var(--mono);
-  font-size: 9px;
-  color: var(--muted);
-}
 .project-issue-filter-row {
   margin-bottom: var(--space-3);
-}
-.project-issue-filter-empty {
-  font-size: 10.5px;
-}
-.issue-list-empty {
-  padding-top: var(--space-5);
 }
 .issue-tree-hint {
   padding: var(--space-1-5) 0;
@@ -1195,6 +1162,12 @@ function selectKnowledgeFile(path: string): void {
     background 0.15s var(--ease),
     color 0.15s var(--ease);
 }
+/* 240: the collapse button beside the search box matches the sm input height
+   (28px); the icon stays 15px. The collapsed restore button keeps 40px. */
+.knowledge-index-head .knowledge-tree-toggle {
+  width: 28px;
+  height: 28px;
+}
 .knowledge-tree-toggle:hover {
   background: var(--sheet-2);
   color: var(--ink);
@@ -1234,43 +1207,6 @@ function selectKnowledgeFile(path: string): void {
   position: absolute;
   top: 0;
   left: 0;
-}
-.project-skeleton {
-  display: grid;
-  gap: var(--space-2-5);
-}
-.project-skeleton-line,
-.project-skeleton-row {
-  border-radius: 6px;
-  background: var(--sheet-2);
-  animation: project-pulse 1.3s ease-in-out infinite;
-}
-.project-skeleton-line {
-  height: 13px;
-  width: 56%;
-}
-.project-skeleton-line.title {
-  height: 24px;
-  width: 38%;
-  margin-bottom: var(--space-2);
-}
-.project-skeleton-row {
-  height: 42px;
-}
-@keyframes project-pulse {
-  0%,
-  100% {
-    opacity: 0.55;
-  }
-  50% {
-    opacity: 1;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .project-skeleton-line,
-  .project-skeleton-row {
-    animation: none;
-  }
 }
 @media (prefers-reduced-motion: reduce) {
   .knowledge-browser,

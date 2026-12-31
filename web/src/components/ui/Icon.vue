@@ -17,6 +17,7 @@ const props = defineProps<{ name: string; size?: number }>()
   >
     <template v-if="props.name === 'leader'"><circle cx="9" cy="8" r="3" /><path d="M3.8 19c.5-3.1 2.6-4.8 5.2-4.8s4.7 1.7 5.2 4.8" /><path d="M15.5 6.6a2.6 2.6 0 0 1 0 5" /><path d="M17.2 14.7c1.7.5 2.7 2 3 4.3" /></template>
     <template v-else-if="props.name === 'projects'"><path d="M3.5 7.5A1.5 1.5 0 0 1 5 6h4l1.8 2H19a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 19 18H5a1.5 1.5 0 0 1-1.5-1.5v-9Z" /></template>
+    <template v-else-if="props.name === 'dashboard'"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5" /><rect x="13.5" y="3.5" width="7" height="7" rx="1.5" /><rect x="3.5" y="13.5" width="7" height="7" rx="1.5" /><rect x="13.5" y="13.5" width="7" height="7" rx="1.5" /></template>
     <template v-else-if="props.name === 'folder'"><path d="M3.5 7.5A1.5 1.5 0 0 1 5 6h4l1.8 2H19a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 19 18H5a1.5 1.5 0 0 1-1.5-1.5v-9Z" /></template>
     <template v-else-if="props.name === 'folder-open'"><path d="M3.5 17.5V7.5A1.5 1.5 0 0 1 5 6h4l1.8 2H18a1.5 1.5 0 0 1 1.5 1.5V11" /><path d="M3.5 11h17.2l-2.2 6.1a1.5 1.5 0 0 1-1.4.9H5.5a1.5 1.5 0 0 1-1.4-1.05L3.5 11Z" /></template>
     <template v-else-if="props.name === 'settings'"><path d="M4 7h8M17.5 7H20M4 17h4.5M14 17h6" /><circle cx="14.75" cy="7" r="2.25" /><circle cx="11.25" cy="17" r="2.25" /></template>

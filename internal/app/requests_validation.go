@@ -200,9 +200,14 @@ func (r *Requests) resolveDecisionRequest(ctx context.Context, q ports.Queries, 
 			fmt.Sprintf("messages[%d].content[%d]: request message %s not found", msgIndex, partIndex, reqID))
 	}
 	if reqMsg.RoomID != roomID {
-		return shared.Message{}, shared.RequestContent{}, shared.RequestActor{}, decisionPartError(
+		e := decisionPartError(
 			shared.CodeBadArg, msgIndex, partIndex, reqID, "request_not_in_room",
 			fmt.Sprintf("messages[%d].content[%d]: request message %s is not in this room", msgIndex, partIndex, reqID))
+		hint := fmt.Sprintf("该请求在房间 %s；请到那个房间回复该请求（request message %s）", reqMsg.RoomID, reqID)
+		if rootID := strings.TrimSpace(reqMsg.ThreadRootID); rootID != "" {
+			hint += fmt.Sprintf("；它所在的 thread root 是 %s", rootID)
+		}
+		return shared.Message{}, shared.RequestContent{}, shared.RequestActor{}, e.WithHint(hint)
 	}
 	requestParts := requestPartsWithIndex(reqMsg.Content)
 	if len(requestParts) == 0 {
@@ -320,10 +325,13 @@ func (r *Requests) validateRequestDecider(ctx context.Context, q ports.Queries, 
 func (r *Requests) ValidateSayBatchRequestTargets(ctx context.Context, q ports.Queries, room shared.Room, actor actorInfo, batch rooms.SayBatch) error {
 	for i, in := range batch.Messages {
 		hasRequest := false
+		hasHandback := false
 		for _, part := range in.Content {
 			if part.Type == shared.ContentTypeRequest && part.Request != nil {
 				hasRequest = true
-				break
+				if part.Request.Kind == shared.RequestKindHandback {
+					hasHandback = true
+				}
 			}
 		}
 		if !hasRequest {
@@ -335,6 +343,152 @@ func (r *Requests) ValidateSayBatchRequestTargets(ctx context.Context, q ports.Q
 		if _, verr := r.validateRequestPartsForDecision(ctx, q, reqMsg); verr != nil {
 			return requestMessagePartError(verr, i)
 		}
+		if hasHandback {
+			if terr := r.validateHandbackThreadAnchor(ctx, q, room.ID, batch, i, in); terr != nil {
+				return terr
+			}
+		}
+	}
+	return nil
+}
+
+// decisionThreadRoot returns the thread root a decision about reqMsg belongs
+// to: the request's own thread root, or the request message itself when the
+// request is a main-level message (replying to it starts that thread).
+func decisionThreadRoot(reqMsg shared.Message) string {
+	if root := strings.TrimSpace(reqMsg.ThreadRootID); root != "" {
+		return root
+	}
+	return reqMsg.ID
+}
+
+func taskAnchorIDSet(tasks []shared.Task) map[string]bool {
+	set := make(map[string]bool, len(tasks))
+	for _, task := range tasks {
+		if task.ID != "" {
+			set[task.ID] = true
+		}
+	}
+	return set
+}
+
+func taskAnchorsOverlap(a, b []shared.Task) bool {
+	if len(a) == 0 || len(b) == 0 {
+		return false
+	}
+	set := taskAnchorIDSet(a)
+	for _, task := range b {
+		if set[task.ID] {
+			return true
+		}
+	}
+	return false
+}
+
+// validateDecisionThreadOwnership rejects a decision posted into a thread that
+// contradicts the referenced request: the request must live in the same thread
+// (same thread root, or the request message itself when main-level), or the
+// target thread's T1 task anchors must overlap the request's task anchors.
+// An explicit reply_to into an unanchored thread stays allowed only when the
+// request also carries no task anchor (non-task discussions).
+func (r *Requests) validateDecisionThreadOwnership(ctx context.Context, q ports.Queries, roomID string, batch rooms.SayBatch, msgIndex int, in rooms.SayInput, dp sayDecisionPlan) error {
+	expected := decisionThreadRoot(dp.reqMsg)
+	explicit := firstNonEmpty(in.ReplyTo, batch.ReplyTo, in.ThreadRootID, batch.ThreadRootID)
+	if strings.TrimSpace(explicit) == "" {
+		return nil // the auto-thread target is the request's own thread
+	}
+	target, rerr := r.app.resolveThreadRoot(ctx, q, roomID, explicit)
+	if rerr != nil {
+		if e, ok := shared.AsError(rerr); ok {
+			return e
+		}
+		return internal(rerr)
+	}
+	if target.ID == expected {
+		return nil
+	}
+	targetAnchors, aerr := r.app.threadAnchorTasks(ctx, q, target)
+	if aerr != nil {
+		return internal(aerr)
+	}
+	reqAnchors, berr := r.app.threadAnchorTasks(ctx, q, dp.reqMsg)
+	if berr != nil {
+		return internal(berr)
+	}
+	// Explicit cross-thread replies stay allowed when neither side carries task
+	// anchors (single chat / non-task topics). Otherwise the request's task
+	// anchors must overlap the target thread's anchors.
+	if len(targetAnchors) == 0 && len(reqAnchors) == 0 {
+		return nil
+	}
+	if taskAnchorsOverlap(targetAnchors, reqAnchors) {
+		return nil
+	}
+	anchorText := "无 task 锚点"
+	if len(targetAnchors) > 0 {
+		anchorText = taskHintLabelList(targetAnchors)
+	}
+	e := decisionPartError(shared.CodeBadArg, msgIndex, dp.partIndex, dp.requestID, "decision_thread_mismatch",
+		fmt.Sprintf("messages[%d].content[%d]: decision for request %s does not belong in thread %s (target thread anchors: %s)",
+			msgIndex, dp.partIndex, dp.requestID, threadRootHintLabel(target), anchorText))
+	return e.WithHint(r.decisionThreadMismatchHint(ctx, q, dp, target, targetAnchors))
+}
+
+func (r *Requests) decisionThreadMismatchHint(ctx context.Context, q ports.Queries, dp sayDecisionPlan, target shared.Message, targetAnchors []shared.Task) string {
+	targetDesc := "当前 thread " + threadRootHintLabel(target)
+	if len(targetAnchors) > 0 {
+		targetDesc += " 锚定 " + taskHintLabelList(targetAnchors)
+	}
+	if rootID := strings.TrimSpace(dp.reqMsg.ThreadRootID); rootID != "" {
+		if root, found, err := q.GetMessage(ctx, rootID); err == nil && found {
+			return fmt.Sprintf("该请求在 thread %s（thread root %s）；请在该 thread 里回复它（reply_to 请求消息 %q 或 thread root %q）；%s。",
+				threadRootHintLabel(root), rootID, dp.requestID, rootID, targetDesc)
+		}
+	}
+	return fmt.Sprintf("该请求是主对话消息 %s；请直接 reply_to 该请求消息（会自动进入它的 thread）；%s。",
+		dp.requestID, targetDesc)
+}
+
+// validateHandbackThreadAnchor rejects a handback card sent into a thread that
+// is clearly anchored to another task. Main-level handbacks and unanchored
+// threads (no anchor task) are unaffected.
+func (r *Requests) validateHandbackThreadAnchor(ctx context.Context, q ports.Queries, roomID string, batch rooms.SayBatch, msgIndex int, in rooms.SayInput) error {
+	explicit := firstNonEmpty(in.ReplyTo, batch.ReplyTo, in.ThreadRootID, batch.ThreadRootID)
+	if strings.TrimSpace(explicit) == "" {
+		return nil
+	}
+	root, rerr := r.app.resolveThreadRoot(ctx, q, roomID, explicit)
+	if rerr != nil {
+		if e, ok := shared.AsError(rerr); ok {
+			return e
+		}
+		return internal(rerr)
+	}
+	anchors, aerr := r.app.threadAnchorTasks(ctx, q, root)
+	if aerr != nil {
+		return internal(aerr)
+	}
+	if len(anchors) == 0 {
+		return nil
+	}
+	anchorSet := taskAnchorIDSet(anchors)
+	for idx, part := range in.Content {
+		if part.Type != shared.ContentTypeRequest || part.Request == nil || part.Request.Kind != shared.RequestKindHandback {
+			continue
+		}
+		taskID := strings.TrimSpace(part.Request.TaskID)
+		if taskID == "" || anchorSet[taskID] {
+			continue
+		}
+		e := shared.BadArg(fmt.Sprintf("messages[%d].content[%d]: handback task %s does not belong to thread %s (anchored to %s)",
+			msgIndex, idx, taskID, threadRootHintLabel(root), taskHintLabelList(anchors)))
+		hint := fmt.Sprintf("当前 thread %s 锚定 %s；请到锚定 task %s 的 thread 里发 handback，或改为主对话直接发。",
+			threadRootHintLabel(root), taskHintLabelList(anchors), taskID)
+		if correct, ok, ferr := r.app.findTaskThreadRoot(ctx, q, roomID, taskID); ferr == nil && ok {
+			hint = fmt.Sprintf("正确 thread 是 %s（thread root %s）；当前 thread %s 锚定 %s。",
+				threadRootHintLabel(correct), correct.ID, threadRootHintLabel(root), taskHintLabelList(anchors))
+		}
+		return requestMessagePartError(requestPartError(e.WithHint(hint), idx, shared.RequestKindHandback), msgIndex)
 	}
 	return nil
 }
@@ -415,16 +569,19 @@ func (r *Requests) PrepareSayBatchDecisions(ctx context.Context, q ports.Queries
 				partIndex: j, requestID: reqID, dec: dec, reqMsg: reqMsg, reqPart: reqPart, recipient: recipient,
 			})
 		}
-		plans[i].decisions = decs
-		if len(decs) == 1 {
-			explicit := firstNonEmpty(in.ReplyTo, batch.ReplyTo, in.ThreadRootID, batch.ThreadRootID)
-			if strings.TrimSpace(explicit) == "" {
-				rootID := decs[0].reqMsg.ThreadRootID
-				if rootID == "" {
-					rootID = decs[0].reqMsg.ID
-				}
-				plans[i].autoThreadRootID = rootID
+		explicit := firstNonEmpty(in.ReplyTo, batch.ReplyTo, in.ThreadRootID, batch.ThreadRootID)
+		for _, dp := range decs {
+			if terr := r.validateDecisionThreadOwnership(ctx, q, room.ID, batch, i, in, dp); terr != nil {
+				return nil, terr
 			}
+		}
+		plans[i].decisions = decs
+		if len(decs) == 1 && strings.TrimSpace(explicit) == "" {
+			rootID := decs[0].reqMsg.ThreadRootID
+			if rootID == "" {
+				rootID = decs[0].reqMsg.ID
+			}
+			plans[i].autoThreadRootID = rootID
 		}
 	}
 	return plans, nil

@@ -4,15 +4,27 @@ import type { ComposerPayload, CoS } from '../types'
 import type { LeaderMessage } from '../lib/leaderView'
 import type { ReferenceCard } from '../lib/referenceCards'
 import type { PageFlipEntry } from '../stores/pageRouter'
-import { buildPersonRefSource } from '../lib/composerTokens'
+import { listIssues } from '../api/projects'
+import type { Issue } from '../api/types'
+import {
+  buildIssueRefSource,
+  buildPersonRefSource,
+  issueRefsFromTokens,
+} from '../lib/composerTokens'
 import { appendQuoteHtml, quoteReferenceCard } from '../lib/chatQuoteDraft'
-import { projectIdFromUrl } from '../lib/issueRefs'
+import {
+  issueRefTargetsFromData,
+  projectIdFromUrl,
+  type IssueRefTarget,
+} from '../lib/issueRefs'
+import { issueStatusLabel } from '../lib/status'
 import { buildMessageStream } from '../lib/messageStream'
 import { useChatScroll } from '../composables/useChatScroll'
 import { useRoomDraft } from '../composables/useRoomDraft'
 import { useAgentsStore } from '../stores/agents'
 import { useChatQuoteStore } from '../stores/chatQuotes'
 import { useCosChatStore } from '../stores/cosChat'
+import { useProjectsStore } from '../stores/projects'
 import Composer from './ui/Composer.vue'
 import ErrorBanner from './ui/ErrorBanner.vue'
 import Icon from './ui/Icon.vue'
@@ -65,6 +77,7 @@ const props = defineProps<{
 const agentsStore = useAgentsStore()
 const chatStore = useCosChatStore()
 const quoteStore = useChatQuoteStore()
+const projectsStore = useProjectsStore()
 
 const stopped = computed(() => props.cos.status === 'stopped')
 const draftKey = computed(() => props.roomId || `boss-room:${props.cos.id || 'cos'}`)
@@ -157,6 +170,13 @@ function messageIssueProjectId(message: LeaderMessage): string {
   return projectIdFromUrl(message.viewUrl) || props.fallbackProjectId || ''
 }
 
+/** Explicit issue refs chosen from `#` search (cross-project links). */
+function messageIssueRefs(message: LeaderMessage): IssueRefTarget[] {
+  const data = message.data
+  if (!data || typeof data !== 'object') return []
+  return issueRefTargetsFromData((data as Record<string, unknown>).issueRefs)
+}
+
 type TimelineItem =
   | { kind: 'message'; key: string; message: LeaderMessage }
   | { kind: 'flip'; key: string; flip: PageFlipEntry }
@@ -212,10 +232,86 @@ const bossSkillIds = computed(() => {
   return skills.length ? skills : ['__none__']
 })
 
-// CoS Chat has no @ mention: `#` references a team member (Leader/Niuma) as
-// plain-text name so CoS reads who is meant without notifying anyone.
+/* -------------------------------------------------------------------------- */
+/* # issue search + @ person references                                       */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * All accessible projects' issues, loaded once when the `#` picker first
+ * opens (BossIssues rejects an empty projectId, so we merge per project).
+ * A failed project only drops that project's candidates.
+ */
+const issueOptions = ref<Issue[]>([])
+const issueOptionsLoading = ref(false)
+const issueOptionsLoaded = ref(false)
+const issueQuery = ref<string | null>(null)
+let issueLoadPromise: Promise<void> | null = null
+
+async function loadIssueOptions(): Promise<void> {
+  if (issueOptionsLoaded.value) return
+  if (issueLoadPromise) return issueLoadPromise
+  issueOptionsLoading.value = true
+  issueLoadPromise = (async () => {
+    try {
+      const projectList = projectsStore.loaded
+        ? projectsStore.projects
+        : await projectsStore.loadProjects()
+      const results = await Promise.allSettled(
+        projectList.map((project) => listIssues(project.id)),
+      )
+      const merged: Issue[] = []
+      let anyFulfilled = false
+      for (const result of results) {
+        if (result.status === 'fulfilled') {
+          anyFulfilled = true
+          merged.push(...result.value)
+        }
+      }
+      issueOptions.value = merged
+      // Cache only when at least one project answered; otherwise retry next open.
+      issueOptionsLoaded.value = anyFulfilled
+    } catch {
+      // Leave the list empty: the picker shows its no-result state.
+    } finally {
+      issueOptionsLoading.value = false
+      issueLoadPromise = null
+    }
+  })()
+  return issueLoadPromise
+}
+
+function ensureIssueOptions(): void {
+  if (issueOptionsLoaded.value || issueOptionsLoading.value) return
+  void loadIssueOptions()
+}
+
+function onIssueQuery(query: string | null): void {
+  issueQuery.value = query
+}
+
+watch(
+  () => projectsStore.issueActivity,
+  (activity) => {
+    if (!activity) return
+    issueOptionsLoaded.value = false
+    if (issueQuery.value !== null) void loadIssueOptions()
+  },
+)
+
+const issueSource = computed(() =>
+  buildIssueRefSource(issueOptions.value, {
+    projectId: props.fallbackProjectId,
+    query: issueQuery.value ?? '',
+    projectName: (id) => projectsStore.projects.find((project) => project.id === id)?.name,
+    statusLabel: issueStatusLabel,
+  }),
+)
+
+// `#` searches issues; `@` references a team member (Leader/Niuma) as plain
+// text so CoS reads who is meant without any notification.
 const composerTokenSources = computed(() => [
   buildPersonRefSource(agentsStore.agents, { excludeIds: [props.cos.id, 'boss'] }),
+  issueSource.value,
 ])
 
 function quoteReference(card: ReferenceCard): void {
@@ -328,7 +424,9 @@ async function send(payload: ComposerPayload): Promise<string | null> {
     return '消息不能为空。'
   }
   sendError.value = ''
-  const result = await Promise.resolve(props.onSend(payload))
+  const issueRefs = issueRefsFromTokens(payload.tokens, issueOptions.value)
+  const outgoing: ComposerPayload = issueRefs.length ? { ...payload, issueRefs } : payload
+  const result = await Promise.resolve(props.onSend(outgoing))
   if (result) {
     // Pre-send failure (validation/upload): keep the composer content and draft
     // so the user can retry. A failure after the message entered the room is
@@ -425,7 +523,7 @@ defineExpose({ draftHasContent })
               class="new-messages-divider"
               data-testid="new-messages-divider"
               role="separator"
-            >新消息</div>
+            ><span>新消息</span></div>
             <MessageBubble
               :id="'msg-' + entry.message.id"
               :message-id="entry.message.id"
@@ -442,6 +540,7 @@ defineExpose({ draftHasContent })
               :images="entry.message.images"
               :mentions="entry.message.mentions"
               :issue-project-id="messageIssueProjectId(entry.message)"
+              :issue-refs="messageIssueRefs(entry.message)"
               :reference="entry.message.reference"
               :on-ref-quote="quoteReference"
               :tone="entry.message.from === 'boss' ? 'boss' : entry.message.from === 'cos' ? 'cos' : 'leader'"
@@ -531,7 +630,7 @@ defineExpose({ draftHasContent })
           v-if="!stopped"
           ref="composerRef"
           input-label="给 CoS 发消息"
-          placeholder="对 CoS 说点什么…"
+          placeholder="对 CoS 说点什么…（# 搜索 issue，@ 引用成员）"
           allow-images
           borderless
           :model-value="draft.html"
@@ -542,6 +641,9 @@ defineExpose({ draftHasContent })
           :on-draft-change="updateDraftState"
           :on-send="send"
           :token-sources="composerTokenSources"
+          :issue-candidates-loading="issueOptionsLoading"
+          :on-issue-ref-open="ensureIssueOptions"
+          :on-issue-query="onIssueQuery"
           :skill-ids="bossSkillIds"
           :skill-options="props.skillOptions"
         />
@@ -594,12 +696,46 @@ defineExpose({ draftHasContent })
   margin-left: 0;
   margin-bottom: var(--space-1-5);
 }
+/* The floating chat drops the avatar gutter and uses one grid column. The
+   shared `.msg:not(.boss) > .ui-message__body { grid-column: 2 }` rule for
+   avatar-gutter rooms would otherwise place CoS bodies in an implicit second
+   column, pushing them right and narrowing them. */
+.cos-chat-timeline :deep(.msg > .ui-message__body) {
+  grid-column: 1;
+}
 /* Feedback 130: tighter message rhythm (18px -> 12px between messages plus a
    6px margin, ~1/3 less than before) while staying readable. */
 .cos-chat-timeline { gap: var(--space-3); }
 /* CoS and Boss messages carry no avatars in the floating chat. */
 .cos-chat-timeline :deep(.msg-avatar-wrap) { display: none; }
 .cos-chat-timeline :deep(.msg-time) { font-size: 12px; }
+/* Feedback 223/238: the unread marker is a proper divider (two lines around a
+   centered label), not bare text. */
+.new-messages-divider {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
+  color: var(--copper-ink);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: .02em;
+}
+.new-messages-divider::before,
+.new-messages-divider::after {
+  content: '';
+  flex: 1 1 auto;
+  min-width: var(--space-3);
+  height: 1px;
+  background: var(--copper);
+  opacity: .45;
+}
+.new-messages-divider > span {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
 .cos-typing {
   display: flex;
   align-items: center;
@@ -610,18 +746,25 @@ defineExpose({ draftHasContent })
 .cos-chat-msg-context {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  align-self: center;
+  gap: var(--space-1);
   margin: -4px 0 var(--space-2) 0;
-  padding: 2px var(--space-2);
+  padding: 1px var(--space-1-5);
   max-width: 100%;
   border: 1px solid var(--hair);
   border-radius: 999px;
   background: var(--sheet-2);
   color: var(--muted);
-  font-size: 10px;
-  line-height: 1.55;
+  font-size: 9.5px;
+  line-height: 1.5;
   cursor: pointer;
   text-align: left;
+}
+.cos-chat-msg-context > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .cos-chat-msg-context:hover { border-color: var(--copper); color: var(--copper-ink); }
 /* CoS page_router flip record: a small clickable line returning to beforeUrl. */

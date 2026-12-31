@@ -35,10 +35,10 @@ func registerAgentAdminTools() {
 		"type":"object","properties":{"agentId":{"type":"string","description":"agent id"}},
 		"required":["agentId"],"additionalProperties":false}`, toolAgentGet)
 
-	registerTool("agent_create", "创建 leader 或 niuma（role=leader|niuma，默认 leader；禁止创建 cos）。仅 cos 可调用。返回 agent 与一次性 token；niuma 会立即启动并返回 roomId，leader 创建后需 agent_start。", `{
+	registerTool("agent_create", "创建 leader 或 niuma（role=leader|niuma，默认 leader；禁止创建 cos）。仅 cos 可调用。返回 agent 与一次性 token；niuma 会立即启动并返回 roomId，leader 创建后需 agent_start。省略 name 时由内部 names 生成器生成 slug 与展示名（如 Brave Alice）；除非明确指定显示名，否则不要传 name，也不要自己编名字。", `{
 		"type":"object","properties":{
 			"role":{"type":"string","enum":["leader","niuma"],"description":"leader（默认）或 niuma"},
-			"name":{"type":"string","description":"显示名（可选；缺省按生成的 slug 展示）"},
+			"name":{"type":"string","description":"可选；除非明确指定显示名，否则省略 name，由内部 names 生成器按 slug 生成展示名（如 Brave Alice），不要自己编名字"},
 			"slug":{"type":"string","description":"可选：指定 agent id（仅 leader；^[a-z0-9]+(-[a-z0-9]+)*$）"},
 			"runtime":{"type":"string","description":"dsh|codex|claude|pi|opencode|fake（leader 必填；niuma 缺省继承 leader）"},
 			"model":{"type":"string","description":"照 node_list 返回的 models 原样填（OpenCode 为 provider/model，如 opencode-go/deepseek-v4.1-flash；Claude 为 sonnet/opus/haiku）"},
@@ -50,7 +50,7 @@ func registerAgentAdminTools() {
 			"defaultProjectId":{"type":"string","description":"projectId 的别名"},
 			"roleTemplate":{"type":"string","enum":["general","dev","qa"]},
 			"language":{"type":"string","enum":["zh","en"],"description":"可选，zh|en，默认 zh；仅写入环境变量 AG_AGENT_LANGUAGE 作为提示，不翻译内置提示词、skill、工具描述或错误提示（均为中文）"},
-			"nodeId":{"type":"string","description":"执行节点 id（缺省 local/leader 所在节点）"},
+			"nodeId":{"type":"string","description":"执行节点 id（可选；先用 node_list 看在线节点及其 runtime/模型。缺省：leader 用 local/CoS 所在节点，niuma 跟随 leader 的节点。可指定别的在线节点把 agent 建在那台机器上；节点须在线、兼容并上报该 runtime/模型）"},
 			"maxNiuma":{"type":"integer","minimum":1,"maximum":20,"description":"leader 权限：最多 niuma 数"},
 			"allowCreateNiuma":{"type":"boolean","description":"leader 权限：是否允许创建 niuma"},
 			"inherit":{"type":"boolean","description":"niuma 是否继承 leader 配置（默认 true）"},
@@ -69,7 +69,7 @@ func registerAgentAdminTools() {
 			"inherit":{"type":"boolean","description":"是否继承 leader 配置；写入 config.inheritLeaderConfig"},
 			"defaultProjectId":{"type":"string","description":"projectId 的兼容别名"},
 			"inheritLeaderConfig":{"type":"boolean","description":"inherit 的兼容别名"},
-			"permissions":`+permissionsSchemaJSON+`,"nodeId":{"type":"string"},
+			"permissions":`+permissionsSchemaJSON+`,"nodeId":{"type":"string","description":"执行节点 id（仅创建后、启动前可改；启动后可改的只有 runtime/model/provider 等，改 nodeId 返回 NODE_IMMUTABLE，需停掉后在目标节点新建）"},
 			"patch":{"type":"object","description":"可选：显式包裹的 config merge-patch（也可直接把字段平铺在参数里；允许键：defaultProjectId、inheritLeaderConfig、language、model、permissionMode、permissions、personaTemplateId、prompt、provider、roleTemplate、runtime、skills）"},
 			"config":{"type":"object","description":"可选：显式包裹的 config merge-patch（同 patch；允许键同 patch）"}
 		},"required":["agentId"],"additionalProperties":false}`, toolAgentUpdate)
@@ -83,14 +83,18 @@ func registerAgentAdminTools() {
 	registerTool("agent_delete", "软归档一个 agent（停止运行时 + 吊销 token + status=archived，保留历史）。不能删除 cos。仅 cos 可调用。", `{
 		"type":"object","properties":{"agentId":{"type":"string"}},"required":["agentId"],"additionalProperties":false}`, toolAgentDelete)
 
-	registerTool("agent_restart", "重启一个 agent（停止后用最新配置/模型重新启动；runtime 不变时保留同一 session，runtime 改变后用新 session；改 model/runtime/provider 后或 error 恢复时用）。仅 cos 可调用；不能操作 cos；正常管理 Leader 的 runtime，对 Niuma 仅作全局兜底。", `{
-		"type":"object","properties":{"agentId":{"type":"string"}},"required":["agentId"],"additionalProperties":false}`, toolAgentRestart)
-
-	registerTool("agent_continue", "让一个 agent 继续被打断/未完成的工作（error/stopped/created 先按最新配置恢复运行，idle 直接发系统继续提示；可带 note 说明管理者修了什么；每次调用都会发送一条新的继续提示；running/starting/stalled 需等待或先 stop/restart；不重放旧消息）。仅 cos 可调用；不能操作 cos；正常优先让 Leader 用 worker_continue 处理 Niuma。", `{
+	registerTool("agent_restart", "重启一个 agent（停止后用最新配置/模型重新启动；runtime 不变时保留同一 session，runtime 改变后用新 session；改 model/runtime/provider 后或 error 恢复时用）。支持 agentIds 批量（与 agentId 二选一；逐个执行，部分失败不中断；显式操作，不自动、不重放）。仅 cos 可调用；不能操作 cos；正常管理 Leader 的 runtime，对 Niuma 仅作全局兜底。", `{
 		"type":"object","properties":{
-			"agentId":{"type":"string"},
+			"agentId":{"type":"string","description":"单个 agentId（与 agentIds 二选一）"},
+			"agentIds":{"type":"array","items":{"type":"string"},"description":"批量：agentId 列表（与 agentId 二选一；去重后最多 20 个；逐个执行，部分失败不中断）"}
+		},"anyOf":[{"required":["agentId"]},{"required":["agentIds"]}],"additionalProperties":false}`, toolAgentRestart)
+
+	registerTool("agent_continue", "让一个 agent 继续被打断/未完成的工作（error/stopped/created 先按最新配置恢复运行，idle 直接发系统继续提示；可带 note 说明管理者修了什么；每次调用都会发送一条新的继续提示；running/starting/stalled 需等待或先 stop/restart；不重放旧消息）。支持 agentIds 批量（与 agentId 二选一；逐个执行，部分失败不中断；显式操作，不自动、不重放）；返回附 pendingNiuma/hint 提示仍在 error 且其 Leader 已恢复的 Niuma。仅 cos 可调用；不能操作 cos；正常优先让 Leader 用 worker_continue 处理 Niuma。", `{
+		"type":"object","properties":{
+			"agentId":{"type":"string","description":"单个 agentId（与 agentIds 二选一）"},
+			"agentIds":{"type":"array","items":{"type":"string"},"description":"批量：agentId 列表（与 agentId 二选一；去重后最多 20 个；逐个执行，部分失败不中断）"},
 			"note":{"type":"string","description":"可选：给 Agent 的说明（如已修改的 model/配置；最多 1000 字）"}
-		},"required":["agentId"],"additionalProperties":false}`, toolAgentContinue)
+		},"anyOf":[{"required":["agentId"]},{"required":["agentIds"]}],"additionalProperties":false}`, toolAgentContinue)
 
 	registerTool("agent_reset_session", "清空一个 agent 的持久会话（运行中则 stop→清 session→start；未运行只清 session）；不删知识/历史。仅 cos 可调用；不能操作 cos。", `{
 		"type":"object","properties":{"agentId":{"type":"string"}},"required":["agentId"],"additionalProperties":false}`, toolAgentResetSession)
@@ -208,7 +212,12 @@ func toolAgentList(ctx context.Context, a *App, agentID string, raw json.RawMess
 		if statusFilter != "" && agent.Status != statusFilter {
 			continue
 		}
-		items = append(items, adminAgentView(agent))
+		view := adminAgentView(agent)
+		// #98 T2: for currently errored agents, add the read-only recovery
+		// context (provider, error age, Leader status, who must act, shared
+		// cause) so the CoS sees the affected-agent list in one call.
+		a.addAgentErrorRecoveryContext(ctx, agent, view)
+		items = append(items, view)
 	}
 	return map[string]any{"agents": items}, nil
 }

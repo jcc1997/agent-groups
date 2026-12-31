@@ -14,13 +14,35 @@ test('PWA: manifest/icons served, worker controls the page, offline navigation f
     await openShell(page, { hub });
 
     await expect(page.locator('link[rel="manifest"]')).toHaveAttribute('href', '/manifest.webmanifest');
-    const manifest = await page.evaluate(async () => (await fetch('/manifest.webmanifest')).json());
+    const manifestResponse = await page.request.get(`${hub.baseURL}/manifest.webmanifest`);
+    expect(manifestResponse.status()).toBe(200);
+    expect(manifestResponse.headers()['content-type']).toContain('application/manifest+json');
+    const manifest = await manifestResponse.json();
+    expect(manifest.name).toBe('Agent Groups');
+    expect(manifest.short_name).toBe('Agent Groups');
     expect(manifest.display).toBe('standalone');
     expect(manifest.start_url).toBe('/');
     expect(manifest.icons.map((icon) => icon.sizes)).toEqual(expect.arrayContaining(['192x192', '512x512']));
     for (const icon of manifest.icons) {
-      const status = await page.evaluate(async (src) => (await fetch(src)).status, icon.src);
-      expect(status, icon.src).toBe(200);
+      const response = await page.request.get(`${hub.baseURL}${icon.src}`);
+      expect(response.status(), icon.src).toBe(200);
+      expect(response.headers()['content-type'], icon.src).toContain('image/png');
+    }
+
+    // Chrome's manifest parser credentials: this is what decides the installed
+    // app name. A wrong Content-Type makes Chrome reject the manifest and fall
+    // back to the origin (domain) as the app name.
+    const cdp = await context.newCDPSession(page);
+    try {
+      const appManifest = await cdp.send('Page.getAppManifest');
+      expect(appManifest.url).toContain('/manifest.webmanifest');
+      expect(appManifest.errors).toEqual([]);
+      expect(appManifest.data, `CDP data=${JSON.stringify(appManifest.data)}`).toBeTruthy();
+      const parsed = JSON.parse(appManifest.data);
+      expect(parsed.name).toBe('Agent Groups');
+      expect(parsed.short_name).toBe('Agent Groups');
+    } finally {
+      await cdp.detach();
     }
 
     // Registration happens only in the built app; wait for the active worker

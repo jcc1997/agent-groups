@@ -124,27 +124,11 @@ func validateIssueText(title, goal, frame string) *shared.Error {
 }
 
 func validateIssueCreateStatus(status string) *shared.Error {
-	switch status {
-	case "", shared.IssueDraft, shared.IssueOpen, shared.IssueCancelled:
-		return nil
-	case shared.IssueAccepted, shared.IssueClosed:
-		return shared.Conflict("issue cannot be created as accepted; accepted only comes from an approved Final Rollup request").
-			WithHint("create it as draft/open/cancelled; to complete an issue the Leader sends a final_rollup request card via room_say and the CoS approves it with a decision")
-	default:
-		return shared.BadArg("status must be draft, open, or cancelled")
-	}
+	return work.ValidateIssueCreateStatus(status)
 }
 
 func validateIssueUpdateStatus(status string) *shared.Error {
-	switch status {
-	case shared.IssueDraft, shared.IssueOpen, shared.IssueCancelled:
-		return nil
-	case shared.IssueAccepted, shared.IssueClosed:
-		return shared.Conflict("issue cannot be completed directly; accepted only comes from an approved Final Rollup request").
-			WithHint("to complete an issue the Leader sends a final_rollup request card via room_say and the CoS approves it with a decision; or use status open/draft/cancelled")
-	default:
-		return shared.BadArg("status must be draft, open, or cancelled")
-	}
+	return work.ValidateIssueStatusTransition("", status)
 }
 
 func issueProjectAndPlaybook(ctx context.Context, q ports.Queries, projectID string) (shared.Project, string, *shared.Error) {
@@ -501,7 +485,7 @@ func (a *App) updateIssueBy(ctx context.Context, actorID, issueID string, in Iss
 		oldStatus = r.Status
 		if in.Status != nil {
 			status := strings.TrimSpace(*in.Status)
-			if verr := validateIssueUpdateStatus(status); verr != nil {
+			if verr := work.ValidateIssueStatusTransition(r.Status, status); verr != nil {
 				return verr
 			}
 			if status != r.Status {
@@ -520,7 +504,7 @@ func (a *App) updateIssueBy(ctx context.Context, actorID, issueID string, in Iss
 			if r.ClosedAt != "" {
 				r.ClosedAt = ""
 			}
-			if r.Status == shared.IssueOpen && (oldStatus == shared.IssueAccepted || oldStatus == shared.IssueClosed) {
+			if issueStatusIsLive(r.Status) && (oldStatus == shared.IssueAccepted || oldStatus == shared.IssueClosed) {
 				r.AcceptanceRound++
 			}
 		}
@@ -615,7 +599,7 @@ func (a *App) updateIssueBy(ctx context.Context, actorID, issueID string, in Iss
 			name = p.Name
 		}
 		notifyOpt := opt
-		if opt.auditAction == "issue.update" && r.Status != oldStatus && r.Status == shared.IssueOpen &&
+		if opt.auditAction == "issue.update" && r.Status != oldStatus && issueStatusIsLive(r.Status) &&
 			(oldStatus == shared.IssueAccepted || oldStatus == shared.IssueClosed || oldStatus == shared.IssueCancelled) {
 			notifyOpt.auditAction = "issue.reopen"
 		}
@@ -635,9 +619,10 @@ func (a *App) ListIssues(ctx context.Context, f IssueListFilter) ([]shared.Issue
 	statusFilter := strings.TrimSpace(f.Status)
 	if statusFilter != "" {
 		switch statusFilter {
-		case shared.IssueDraft, shared.IssueOpen, shared.IssueAccepted, shared.IssueCancelled:
+		case shared.IssueDraft, shared.IssueDiscussing, shared.IssueReady, shared.IssueInProgress,
+			shared.IssueAccepted, shared.IssueCancelled:
 		default:
-			return nil, shared.BadArg("status filter must be draft, open, accepted, or cancelled")
+			return nil, shared.BadArg("status filter must be draft, discussing, ready, in_progress, accepted, or cancelled")
 		}
 	}
 	priorityFilter := strings.TrimSpace(f.Priority)
@@ -787,18 +772,18 @@ func priorityLabel(priority string) string {
 }
 
 func issueStatusLabel(status string) string {
+	return work.IssueStatusLabel(status)
+}
+
+// issueStatusIsLive reports whether status is a non-terminal #71 lifecycle
+// state (draft/discussing/ready/in_progress). Moving into a live state from
+// accepted/closed/cancelled is a reopen.
+func issueStatusIsLive(status string) bool {
 	switch status {
-	case shared.IssueDraft:
-		return "待处理"
-	case shared.IssueOpen, shared.IssueAccepting, shared.IssueRejected:
-		return "进行中"
-	case shared.IssueAccepted, shared.IssueClosed:
-		return "完成"
-	case shared.IssueCancelled:
-		return "取消"
-	default:
-		return status
+	case shared.IssueDraft, shared.IssueDiscussing, shared.IssueReady, shared.IssueInProgress:
+		return true
 	}
+	return false
 }
 
 func taskStatusLabel(status string) string {

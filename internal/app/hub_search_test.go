@@ -173,8 +173,8 @@ func hubWaitDeliveriesSettled(t *testing.T, e *m7Env, agentIDs ...string) {
 
 func TestHubSearchToolRegistryAndArgs(t *testing.T) {
 	e := newM7Env(t)
-	if wantToolCount != 72 {
-		t.Fatalf("wantToolCount = %d, want 72", wantToolCount)
+	if wantToolCount != 86 {
+		t.Fatalf("wantToolCount = %d, want 86", wantToolCount)
 	}
 	specs := e.app.ToolSpecs()
 	if len(specs) != wantToolCount {

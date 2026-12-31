@@ -5,7 +5,6 @@ import type { ComposerTokenSource } from '../../lib/composerTokens'
 import type { RoomDraft } from '../../lib/drafts'
 import { orderThreadReplies } from '../../lib/threadSummary'
 import Icon from './Icon.vue'
-import WorkingIndicator from '../room/WorkingIndicator.vue'
 import Avatar from './Avatar.vue'
 import Composer from './Composer.vue'
 import MessageContent from './MessageContent.vue'
@@ -166,7 +165,6 @@ const rootAt = computed(() => props.root?.at || '')
           :on-delete="props.onDeleteReply"
         />
         <p v-else class="thread-panel-empty" data-testid="thread-empty">还没有回复。</p>
-        <WorkingIndicator v-if="props.roomId" :room-id="props.roomId" />
       </template>
     </div>
 

@@ -29,7 +29,6 @@ const (
 	defaultProjectEnv = "AG_PROJECT_ID"
 
 	repoSkillDir     = "internal/domain/agents/skills"
-	repoPlaybookPath = "docs/project/playbook.md"
 	promptLayersFile = "internal/domain/agents/prompt_layers.go"
 	knowledgePath    = "playbook.md"
 )
@@ -38,14 +37,14 @@ const usageText = `livecheck — repo ↔ live Agent Groups guidance drift check
 
 Commands:
   check                   Read-only: compare repo skill bodies ↔ live Hub skills,
-                          repo Playbook ↔ live project-knowledge Playbook (after
-                          stripping its provenance block), and docs version anchors.
+                          verify the live Hub project Playbook is present (the Hub
+                          Playbook is the single authoritative source), and check
+                          docs version anchors.
                           Exits 0 when everything matches, 1 on drift, 2 on error.
   sync-skills             Plan (dry-run) or --apply PATCH platform skill bodies
                           from the repo. Prints each change; verifies afterwards.
-  playbook-payload        Print the project-knowledge Playbook payload (repo text
-                          + provenance block: source_commit/sha256/version/time)
-                          for the lead's one-time kb_write.
+  playbook-payload        Retired: the Hub project Playbook is the single
+                          authoritative source.
 
 Common flags:
   --hub-url URL           Hub base URL (default $AG_HUB_URL).
@@ -55,7 +54,7 @@ Common flags:
                           $AG_PROJECT_ID, else auto-detect the single active project).
 
 Examples:
-  export AG_HUB_URL="https://43-153-79-19.sslip.io"
+  export AG_HUB_URL="https://hub.example.com"
   # AG_BOSS_TOKEN is provided by the environment — never paste tokens into files or logs.
   go run ./scripts/livecheck check
   go run ./scripts/livecheck sync-skills                 # dry-run
@@ -106,9 +105,6 @@ func resolveRepoRoot(dir string) (string, error) {
 	}
 	if _, err := os.Stat(filepath.Join(abs, repoSkillDir)); err != nil {
 		return "", fmt.Errorf("repo root %q has no %s: %w", abs, repoSkillDir, err)
-	}
-	if _, err := os.Stat(filepath.Join(abs, repoPlaybookPath)); err != nil {
-		return "", fmt.Errorf("repo root %q has no %s: %w", abs, repoPlaybookPath, err)
 	}
 	return abs, nil
 }

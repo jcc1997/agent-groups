@@ -5,16 +5,10 @@
    bubble stays proportional to the current room/column width instead of
    filling it. This file is unlayered (app.css sits in `@layer base`) and is
    imported last, so it beats the legacy `.msg.boss .msg-text { max-width:
-   100% }` rule without touching app.css. */
-:root {
-  --message-max: 76%;
-  /* One readable measure for every conversation column. It is centered in the
-     room, so the left and right margins stay balanced however wide the window
-     (expanded room pane included) instead of hugging one edge. */
-  --chat-measure: 760px;
-  /* Smallest gutter between a conversation and the room edge (phones). */
-  --chat-gutter: var(--space-4);
-}
+   100% }` rule without touching app.css.
+   The measure tokens (--message-max, --chat-measure, --chat-gutter) are
+   declared once in tokens.css; this file only overrides --message-max inside
+   .cos-chat-timeline below. */
 
 /* Every room timeline shares the same centered measure. This also replaces the
    per-surface `max-width: none` overrides (acceptance, boss room, meeting
@@ -23,6 +17,12 @@
   width: 100%;
   max-width: var(--chat-measure);
   margin-inline: auto;
+}
+/* Feedback 224: the CoS floating chat has a single-column, avatar-free
+   timeline, so the shared 76% conversation cap left bubbles noticeably narrow.
+   Let them use the full chat column; every other room keeps 76%. */
+.cos-chat-timeline {
+  --message-max: 100%;
 }
 
 /* Meeting discussion bodies have no horizontal padding of their own; give them

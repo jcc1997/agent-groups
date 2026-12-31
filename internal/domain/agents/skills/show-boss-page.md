@@ -1,3 +1,11 @@
+---
+id: show-boss-page
+title: 带 Boss 看页面
+description: 在 Boss 正聊这件事时，用 page_router 把页面带到对应位置；页面上下文不随消息送达，需要时先 action=current 确认 Boss 当前页。
+defaultRoles: [cos]
+order: 5
+---
+
 # 带 Boss 看页面
 
 **什么时候用：** 说到的东西在某一页上，看着更清楚。

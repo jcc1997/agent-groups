@@ -4,13 +4,9 @@
    Every selector is scoped under .settings-page because app.css is imported
    after the component graph and carries older, conflicting settings rules. */
 
-/* Theme colors (--copper-ink, --sheet-3, …) come from the global tokens in
-   app.css so the dark theme reaches the settings page; only radii are local. */
-.settings-page {
-  --r-xs: 3px;
-  --r-sm: 6px;
-}
-
+/* Theme colors, radii and type scales come from the global tokens in
+   tokens.css so the dark theme reaches the settings page; this stylesheet
+   declares no token of its own. */
 /* ---------------- page head ---------------- */
 .settings-page .page-head {
   flex: 0 0 auto;
@@ -222,7 +218,7 @@
   width: 100%;
   padding: var(--space-2) var(--space-2-5);
   border: 1px solid var(--hair);
-  border-radius: var(--r-sm);
+  border-radius: var(--radius-md);
   background: var(--sheet-2);
 }
 .settings-page .token-value {
@@ -263,7 +259,7 @@
   height: 32px;
   padding: 0 var(--space-2-75);
   border: 1px solid var(--hair-strong);
-  border-radius: var(--r-sm);
+  border-radius: var(--radius-md);
   background: var(--sheet);
   color: var(--ink);
   font-size: 12.5px;
@@ -317,7 +313,7 @@
   display: grid;
   place-items: center;
   border: 1px solid var(--hair-strong);
-  border-radius: var(--r-sm);
+  border-radius: var(--radius-md);
   background: var(--sheet-2);
   color: var(--ink-2);
   font-family: var(--serif);
@@ -420,7 +416,7 @@
 
 /* ---------------- focus ---------------- */
 .settings-page :focus-visible {
-  outline: 2px solid var(--copper);
+  outline: var(--focus-outline);
   outline-offset: 2px;
   border-radius: 3px;
 }
@@ -460,7 +456,7 @@
     display: block;
     position: sticky;
     top: 0;
-    z-index: 2;
+    z-index: var(--z-raised);
     background: var(--paper);
     padding: var(--space-1) 0 0;
   }
@@ -703,7 +699,7 @@
   gap: var(--space-2);
   min-width: 0;
   border: 1px solid var(--hair);
-  border-radius: var(--r-sm);
+  border-radius: var(--radius-md);
   background: var(--sheet-2);
   padding: var(--space-1-75) var(--space-2) var(--space-1-75) var(--space-2-5);
 }
@@ -734,7 +730,7 @@
   align-items: flex-start;
   gap: var(--space-2);
   border: 1px solid var(--hair);
-  border-radius: var(--r-sm);
+  border-radius: var(--radius-md);
   background: var(--sheet-2);
   padding: var(--space-2) var(--space-2-5);
   font-size: 11px;
@@ -787,18 +783,12 @@
      compact by default (summary + chevron) and expand to the body text.
    ========================================================================== */
 
-.settings-shell {
-  --settings-index: 176px;
-  --settings-gap: 48px;
-  --settings-content: 720px;
-  --settings-label-col: 88px;
-  --settings-head-num: 18px;
-  --settings-head-gap: 6px;
-  --settings-radius: 10px;
-  --settings-control-radius: 8px;
-}
+/* Settings geometry lives in tokens.css (--settings-*); no local overrides. */
 
-.settings-shell.settings-page { max-width: 1000px; }
+/* Feedback 233: the settings page mirrors the shared page measure
+   (--layout-content-max, same as Projects/Rooms) so its title and directory
+   start on the same far-left line instead of being re-centred by a 1000px cap. */
+.settings-shell.settings-page { max-width: var(--layout-content-max); }
 
 /* --- shell layout --- */
 .settings-shell .ui-split,
@@ -1006,7 +996,7 @@
   cursor: pointer;
 }
 .settings-shell .settings-text-btn:hover:not(:disabled) { text-decoration: underline; }
-.settings-shell .settings-text-btn:disabled { opacity: .5; cursor: not-allowed; }
+.settings-shell .settings-text-btn:disabled { opacity: var(--disabled-opacity); cursor: not-allowed; }
 
 /* --- buttons + icon buttons --- */
 .settings-shell .btn {
@@ -1032,9 +1022,9 @@
 .settings-shell .btn:focus-visible {
   outline: none;
   border-color: var(--copper);
-  box-shadow: 0 0 0 3px rgba(160, 78, 44, .16);
+  box-shadow: var(--focus-ring);
 }
-.settings-shell .btn:disabled { opacity: .5; cursor: not-allowed; }
+.settings-shell .btn:disabled { opacity: var(--disabled-opacity); cursor: not-allowed; }
 .settings-shell .btn-solid { background: var(--copper); border-color: var(--copper); color: var(--sheet); }
 .settings-shell .btn-solid:hover:not(:disabled) { background: var(--copper-ink); border-color: var(--copper-ink); }
 .settings-shell .btn-quiet { border-color: transparent; background: transparent; color: var(--ink-2); padding: 0 var(--space-2); }
@@ -1054,8 +1044,8 @@
   cursor: pointer;
 }
 .settings-shell .icon-btn:hover { color: var(--ink); border-color: var(--hair); background: var(--sheet-2); }
-.settings-shell .icon-btn:focus-visible { outline: none; border-color: var(--copper); box-shadow: 0 0 0 3px rgba(160, 78, 44, .16); }
-.settings-shell .icon-btn:disabled { opacity: .5; cursor: not-allowed; }
+.settings-shell .icon-btn:focus-visible { outline: none; border-color: var(--copper); box-shadow: var(--focus-ring); }
+.settings-shell .icon-btn:disabled { opacity: var(--disabled-opacity); cursor: not-allowed; }
 
 /* --- switch --- */
 .settings-shell .switch {
@@ -1095,9 +1085,9 @@
 .settings-shell .switch:focus-visible {
   outline: none;
   border-color: var(--copper);
-  box-shadow: 0 0 0 3px rgba(160, 78, 44, .16);
+  box-shadow: var(--focus-ring);
 }
-.settings-shell .switch:disabled { opacity: .5; cursor: not-allowed; }
+.settings-shell .switch:disabled { opacity: var(--disabled-opacity); cursor: not-allowed; }
 
 /* --- hints / explanatory copy --- */
 .settings-shell .ui-hint,
@@ -1298,7 +1288,7 @@
     display: block;
     position: sticky;
     top: 0;
-    z-index: 2;
+    z-index: var(--z-raised);
     max-height: none;
     overflow: visible;
     margin: 0 0 var(--space-4);

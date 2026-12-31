@@ -2,6 +2,7 @@ package codex_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -139,6 +140,87 @@ func TestCodexFollowupSteerCancelStop(t *testing.T) {
 	harness.Send(t, adapterproto.Inbound{Type: "stop"})
 	if err := harness.WaitExit(t, 10*time.Second); err != nil {
 		t.Fatalf("adapter exit: %v", err)
+	}
+}
+
+// TestCodexHomeIsolationIgnoresAmbientCODEXHOME guards the #57 regression: an
+// ambient CODEX_HOME exported in the parent process (developer shell, another
+// agent, CI) must not redirect the adapter's per-agent home or make it write
+// into a shared host CODEX_HOME. An explicit Config.CodexHome still wins.
+func TestCodexHomeIsolationIgnoresAmbientCODEXHOME(t *testing.T) {
+	fake := testutil.Build(t, "internal/runtime/adapters/codex/testdata/fakecodex")
+	testutil.InstallFakeCLI(t, fake, "codex")
+
+	const mcpURL = "http://127.0.0.1:9099/mcp"
+	cases := []struct {
+		name     string
+		explicit bool
+	}{
+		{name: "ambient CODEX_HOME ignored when agent dir is known"},
+		{name: "explicit Config.CodexHome still wins"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			agentDir := t.TempDir()
+			ambient := t.TempDir()
+			t.Setenv("CODEX_HOME", ambient)
+
+			explicitHome := filepath.Join(t.TempDir(), "explicit-codex-home")
+			wantHome := filepath.Join(agentDir, "codex-home")
+			cfg := codex.Config{
+				Config: adapterproto.Config{
+					AgentSpec: protocol.AgentSpec{
+						AgentID:        "ag-codex-home",
+						Runtime:        "codex",
+						Model:          "gpt-5.6-luna",
+						Provider:       "custom",
+						PermissionMode: "workspace-write",
+					},
+					Cwd: agentDir,
+					MCP: adapterproto.MCP{URL: mcpURL, TokenEnv: "AG_AGENT_TOKEN"},
+					Env: map[string]string{"AG_AGENT_DIR": agentDir},
+				},
+			}
+			if tc.explicit {
+				cfg.CodexHome = explicitHome
+				wantHome = explicitHome
+			}
+
+			adapter, err := codex.New(cfg)
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			harness := testutil.StartAdapter(t, adapter.Run)
+			waitReady(t, harness, "thread-1")
+
+			cfgPath := filepath.Join(wantHome, "config.toml")
+			info, err := os.Stat(cfgPath)
+			if err != nil {
+				t.Fatalf("config.toml not written to per-agent home %s: %v", wantHome, err)
+			}
+			if info.Mode().Perm() != 0o600 {
+				t.Fatalf("%s mode = %v, want 0600", cfgPath, info.Mode().Perm())
+			}
+			data, err := os.ReadFile(cfgPath)
+			if err != nil {
+				t.Fatalf("read %s: %v", cfgPath, err)
+			}
+			if !strings.Contains(string(data), fmt.Sprintf("url = %q", mcpURL)) ||
+				!strings.Contains(string(data), `bearer_token_env_var = "AG_AGENT_TOKEN"`) {
+				t.Fatalf("%s missing managed platform MCP entry:\n%s", cfgPath, data)
+			}
+			// The ambient CODEX_HOME must stay untouched (no host config pollution).
+			for _, name := range []string{"config.toml", "auth.json"} {
+				if _, err := os.Stat(filepath.Join(ambient, name)); !os.IsNotExist(err) {
+					t.Fatalf("ambient CODEX_HOME %s was written (%s stat err=%v); per-agent isolation leaked", ambient, name, err)
+				}
+			}
+
+			harness.Send(t, adapterproto.Inbound{Type: "stop"})
+			if err := harness.WaitExit(t, 10*time.Second); err != nil {
+				t.Fatalf("adapter exit: %v", err)
+			}
+		})
 	}
 }
 

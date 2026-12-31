@@ -34,10 +34,13 @@ const (
 	adapterVersion     = "1.0.0"
 	initTimeout        = 90 * time.Second
 	sendAckTimeout     = 30 * time.Second
-	defaultTurnTimeout = 170 * time.Second
 	childShutdowngrace = 6 * time.Second
 	maxQueuedSends     = 8
 )
+
+// maxTurnTimeout is the ceiling for an explicit opt-in turn timeout; the
+// default TurnTimeoutMs=0 disables the whole-turn wall-clock timer.
+const maxTurnTimeout = 30 * time.Minute
 
 // Config is the adapter config document: the D2 §4 base fields plus Pi
 // specific optional extensions.
@@ -381,17 +384,19 @@ func (a *Adapter) logf(format string, args ...any) {
 }
 
 func (a *Adapter) turnTimeout() time.Duration {
-	if a.cfg.TurnTimeoutMs > 0 {
-		limit := time.Duration(a.cfg.TurnTimeoutMs) * time.Millisecond
-		if limit < minTurnTimeout {
-			limit = minTurnTimeout
-		}
-		if limit > 175*time.Second {
-			limit = 175 * time.Second
-		}
-		return limit
+	if a.cfg.TurnTimeoutMs <= 0 {
+		// No default whole-turn wall-clock timeout; TurnEngine sees
+		// TurnTimeout<=0 and leaves the turn timer nil.
+		return 0
 	}
-	return defaultTurnTimeout
+	limit := time.Duration(a.cfg.TurnTimeoutMs) * time.Millisecond
+	if limit < minTurnTimeout {
+		limit = minTurnTimeout
+	}
+	if limit > maxTurnTimeout {
+		limit = maxTurnTimeout
+	}
+	return limit
 }
 
 // minTurnTimeout is the adapter-enforced minimum explicit turn timeout (30s).

@@ -33,7 +33,7 @@ const label = computed(() => props.runtime || 'runtime 未知')
   letter-spacing: .02em;
   color: var(--muted);
   border: 1px solid var(--hair);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   padding: 0 var(--space-1);
   white-space: nowrap;
   overflow: hidden;

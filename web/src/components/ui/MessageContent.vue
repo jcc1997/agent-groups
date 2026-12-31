@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import type { DecisionState, MessageContent, RequestState } from '../../api/types'
 import type { ChatImage } from '../../lib/chatImages'
+import type { IssueRefTarget } from '../../lib/issueRefs'
 import { buildMessageParts } from '../../lib/messageParts'
 import DecisionCard from '../room/DecisionCard.vue'
 import RequestCard from '../room/RequestCard.vue'
@@ -28,6 +29,8 @@ const props = withDefaults(
     mentions?: readonly string[] | null
     /** Explicit project context for `#11` issue references (omitted = plain text). */
     issueProjectId?: string
+    /** Explicit issue refs chosen from `#` search (cross-project links). */
+    issueRefs?: readonly IssueRefTarget[]
     /** Message id + room id let request cards submit decisions and find siblings. */
     messageId?: string
     roomId?: string
@@ -65,6 +68,7 @@ const decisionStates = computed(() => props.decisions ?? [])
       :source="part.text"
       :mentions="props.mentions"
       :issue-project-id="props.issueProjectId"
+      :issue-refs="props.issueRefs"
     />
     <MessageImages v-else-if="part.kind === 'images'" :images="part.images" />
     <div v-else-if="part.kind === 'links'" class="msg-link-group" data-testid="link-group">

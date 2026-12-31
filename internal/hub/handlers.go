@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"agent-groups/internal/app"
+	"agent-groups/internal/domain/agents"
 	"agent-groups/internal/domain/shared"
 )
 
@@ -521,6 +522,13 @@ func (s *Server) handleListSkills(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeOK(w, map[string]any{"skills": skills})
+}
+
+// handleSkillManifest returns the built-in skill metadata straight from the
+// embedded skills/*.md frontmatter (the single source shared with the seed and
+// role defaults), sorted by order.
+func (s *Server) handleSkillManifest(w http.ResponseWriter, r *http.Request) {
+	writeOK(w, map[string]any{"skills": agents.BuiltinSkillManifest()})
 }
 
 func (s *Server) handleCreateSkill(w http.ResponseWriter, r *http.Request) {

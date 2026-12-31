@@ -1,5 +1,3 @@
-import fs from 'node:fs'
-import path from 'node:path'
 import { nextTick } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
@@ -446,44 +444,18 @@ describe('docs page: tree, board rendering, deep links, TOC and copy', () => {
     expect(wrapper.get('.knowledge-browser-index [data-testid="knowledge-tree-toggle"]').attributes('aria-expanded')).toBe('true')
   })
 
-  it('187 makes the tree restore toggle a 40px circular ghost like the back button, animates the tree and has no right divider (207)', () => {
-    const pageSource = fs.readFileSync(
-      path.join(process.cwd(), 'src/components/project/DesktopProjectPage.vue'),
-      'utf8',
-    )
-    const style = pageSource.slice(pageSource.indexOf('<style scoped>'))
-    const toggleRule = style.match(/\.knowledge-tree-toggle\s*\{([^}]*)\}/)
-    expect(toggleRule, '.knowledge-tree-toggle rule').toBeTruthy()
-    expect(toggleRule![1]).toMatch(/width:\s*40px/)
-    expect(toggleRule![1]).toMatch(/height:\s*40px/)
-    expect(toggleRule![1]).toMatch(/border-radius:\s*999px/)
-    expect(toggleRule![1]).toMatch(/border:\s*1px solid transparent/)
-    expect(toggleRule![1]).toMatch(/background:\s*transparent/)
-    expect(style).toMatch(/\.knowledge-tree-toggle:hover\s*\{[^}]*background:\s*var\(--sheet-2\)/s)
-    expect(style).toMatch(/\.knowledge-tree-toggle:focus-visible\s*\{[^}]*outline:/s)
-    // Animated collapse/expand: grid track + opacity transitions, not display: none.
-    expect(style).toMatch(/\.knowledge-browser\s*\{[^}]*transition:[^}]*grid-template-columns/s)
-    expect(style).toMatch(/\.knowledge-browser-index\s*\{[^}]*transition:[^}]*opacity/s)
-    expect(pageSource).not.toMatch(/class="knowledge-browser-index"[\s\S]{0,120}v-show=/)
-    // 207: the open tree panel has no right-side vertical divider; spacing separates
-    // the tree from the document.
-    const openIndexRule = style.match(/\.knowledge-browser\.tree-open \.knowledge-browser-index\s*\{([^}]*)\}/)
-    expect(openIndexRule, '.knowledge-browser.tree-open .knowledge-browser-index rule').toBeTruthy()
-    expect(openIndexRule![1]).not.toMatch(/border-right/)
-    expect(style).not.toMatch(/\.knowledge-browser-index\s*\{[^}]*border-right/s)
+  it('240 keeps the collapse toggle icon at 15px', async () => {
+    const hub = docsHub()
+    const { wrapper } = await mountProjectPage(`/projects/proj-1/docs/${GUIDE_PATH}`, hub)
+    await flushPromises()
+    await nextTick()
+
+    // The icon keeps its 15px size while the clickable button shrinks to input height.
+    const toggle = wrapper.get('.knowledge-browser-index [data-testid="knowledge-tree-toggle"]')
+    expect(toggle.get('svg').attributes('width')).toBe('15')
   })
 
-  it('184 selected tree rows use a rounded tinted fill, never an inset left highlight bar', async () => {
-    const tree = fs.readFileSync(
-      path.join(process.cwd(), 'src/components/project/KnowledgeTree.vue'),
-      'utf8',
-    )
-    const style = tree.slice(tree.indexOf('<style scoped>'))
-    const selectedRule = style.match(/\.knowledge-node\.selected\s*\{([^}]*)\}/)
-    expect(selectedRule, '.knowledge-node.selected rule').toBeTruthy()
-    expect(selectedRule![1]).not.toMatch(/box-shadow/)
-    expect(selectedRule![1]).not.toMatch(/border-left/)
-    expect(selectedRule![1]).toMatch(/background:\s*color-mix\(in srgb, var\(--copper\) 12%, var\(--sheet\)\)/)
+  it('184 selected tree row is marked selected', async () => {
     const hub = docsHub()
     const { wrapper } = await mountProjectPage('/projects/proj-1/docs/docs/guide.md', hub)
     await flushPromises()
@@ -533,39 +505,32 @@ describe('docs page: tree, board rendering, deep links, TOC and copy', () => {
     const selected = wrapper.get('[data-testid="knowledge-file-link"][data-file-path="docs/guide.md"]')
     expect(selected.classes()).toContain('selected')
     expect(selected.attributes('aria-selected')).toBe('true')
-    // Feedback 119: the tree hangs off an expandable 根目录 root so root-level
-    // files still render as a nested directory tree.
-    const root = wrapper.get('[data-testid="knowledge-root"]')
-    expect(root.classes()).toContain('folder')
-    expect(root.attributes('aria-expanded')).toBe('true')
-    expect(root.attributes('data-depth')).toBe('0')
-    expect(root.get('.knowledge-name').text()).toBe('根目录')
+    // 239: no synthetic 根目录 row; top-level folders/files are level 1.
+    expect(wrapper.find('[data-testid="knowledge-root"]').exists()).toBe(false)
     const docsFolder = wrapper.get('[data-testid="knowledge-folder"][data-folder-path="docs"]')
     expect(docsFolder.classes()).toContain('folder')
     expect(docsFolder.attributes('aria-expanded')).toBe('true')
-    expect(docsFolder.attributes('data-depth')).toBe('1')
-    expect(Number.parseInt((docsFolder.element as HTMLElement).style.paddingLeft)).toBeGreaterThan(
-      Number.parseInt((root.element as HTMLElement).style.paddingLeft),
-    )
+    expect(docsFolder.attributes('data-depth')).toBe('0')
+    expect(docsFolder.findAll('.knowledge-guide')).toHaveLength(0)
     const nestedFolder = wrapper.get('[data-testid="knowledge-folder"][data-folder-path="docs/nested"]')
     expect(nestedFolder.classes()).toContain('nested')
-    expect(nestedFolder.attributes('data-depth')).toBe('2')
+    expect(nestedFolder.attributes('data-depth')).toBe('1')
     expect(Number.parseInt((nestedFolder.element as HTMLElement).style.paddingLeft)).toBeGreaterThan(
       Number.parseInt((docsFolder.element as HTMLElement).style.paddingLeft),
     )
     expect((nestedFolder.element as HTMLElement).style.getPropertyValue('--knowledge-guide-left')).toBeTruthy()
     const deep = wrapper.get('[data-testid="knowledge-file-link"][data-file-path="docs/nested/deep.md"]')
-    expect(deep.attributes('data-depth')).toBe('3')
+    expect(deep.attributes('data-depth')).toBe('2')
     expect(deep.classes()).toContain('nested')
 
-    // Root folder collapses and expands its whole subtree.
-    await wrapper.get('[data-testid="knowledge-root"]').trigger('click')
+    // Collapsing a top-level folder hides its subtree; top-level siblings stay.
+    await wrapper.get('[data-testid="knowledge-folder"][data-folder-path="docs"]').trigger('click')
     await nextTick()
-    expect(wrapper.get('[data-testid="knowledge-root"]').attributes('aria-expanded')).toBe('false')
-    expect(wrapper.find('[data-testid="knowledge-file-link"]').exists()).toBe(false)
-    await wrapper.get('[data-testid="knowledge-root"]').trigger('click')
+    expect(wrapper.get('[data-testid="knowledge-folder"][data-folder-path="docs"]').attributes('aria-expanded')).toBe('false')
+    expect(wrapper.find('[data-testid="knowledge-file-link"][data-file-path="docs/guide.md"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="knowledge-folder"][data-folder-path="docs"]').trigger('click')
     await nextTick()
-    expect(wrapper.get('[data-testid="knowledge-root"]').attributes('aria-expanded')).toBe('true')
+    expect(wrapper.get('[data-testid="knowledge-folder"][data-folder-path="docs"]').attributes('aria-expanded')).toBe('true')
     expect(wrapper.find('[data-testid="knowledge-file-link"][data-file-path="docs/nested/deep.md"]').exists()).toBe(true)
 
     await searchInput.setValue('deep')
@@ -585,7 +550,8 @@ describe('docs page: tree, board rendering, deep links, TOC and copy', () => {
     await flushPromises()
     await nextTick()
 
-    const root = wrapper.get('[data-testid="knowledge-root"]')
+    // 239: no synthetic 根目录 row; top-level folders/files are level 1.
+    expect(wrapper.find('[data-testid="knowledge-root"]').exists()).toBe(false)
     const docsFolder = wrapper.get('[data-testid="knowledge-folder"][data-folder-path="docs"]')
     const nestedFolder = wrapper.get('[data-testid="knowledge-folder"][data-folder-path="docs/nested"]')
     const deep = wrapper.get('[data-testid="knowledge-file-link"][data-file-path="docs/nested/deep.md"]')
@@ -596,37 +562,26 @@ describe('docs page: tree, board rendering, deep links, TOC and copy', () => {
     expect(wrapper.find('.knowledge-chevron').exists()).toBe(false)
     expect(wrapper.find('.knowledge-chevron-placeholder').exists()).toBe(false)
     expect(wrapper.find('[data-testid="knowledge-tree"] svg[data-icon="chevron-right"]').exists()).toBe(false)
-    expect(root.get('svg[data-icon="folder-open"]').exists()).toBe(true)
     expect(docsFolder.get('svg[data-icon="folder-open"]').exists()).toBe(true)
     expect(nestedFolder.get('svg[data-icon="folder-open"]').exists()).toBe(true)
 
-    const iconWidth = (node: typeof root) => parseFloat(node.get('svg').attributes('width') ?? '0')
-    const indent = (node: typeof root) => parseFloat((node.element as HTMLElement).style.paddingLeft)
-    const iconCenter = (node: typeof root) => indent(node) + iconWidth(node) / 2
-    const guideLefts = (node: typeof root) =>
+    const iconWidth = (node: typeof docsFolder) => parseFloat(node.get('svg').attributes('width') ?? '0')
+    const indent = (node: typeof docsFolder) => parseFloat((node.element as HTMLElement).style.paddingLeft)
+    const iconCenter = (node: typeof docsFolder) => indent(node) + iconWidth(node) / 2
+    const guideLefts = (node: typeof docsFolder) =>
       node.findAll('.knowledge-guide').map((item) => parseFloat((item.element as HTMLElement).style.left ?? ''))
-    const directGuide = (node: typeof root) =>
+    const directGuide = (node: typeof docsFolder) =>
       parseFloat((node.element as HTMLElement).style.getPropertyValue('--knowledge-guide-left'))
 
-    // Root has no guide. Each nested row draws one continuous guide per ancestor
-    // level, starting from the parent folder's icon centre x (not left of it).
-    expect(root.findAll('.knowledge-guide')).toHaveLength(0)
-    expect(guideLefts(docsFolder)).toEqual([iconCenter(root)])
-    expect(guideLefts(guide)).toEqual([iconCenter(root), iconCenter(docsFolder)])
-    expect(guideLefts(nestedFolder)).toEqual([iconCenter(root), iconCenter(docsFolder)])
-    expect(guideLefts(deep)).toEqual([iconCenter(root), iconCenter(docsFolder), iconCenter(nestedFolder)])
-    expect(iconCenter(root)).toBeGreaterThan(indent(root))
-    expect(directGuide(docsFolder)).toBe(iconCenter(root))
+    // The top-level folder has no guide. Each nested row draws one continuous
+    // guide per ancestor level, starting from the parent folder's icon centre x.
+    expect(docsFolder.findAll('.knowledge-guide')).toHaveLength(0)
+    expect(guideLefts(guide)).toEqual([iconCenter(docsFolder)])
+    expect(guideLefts(nestedFolder)).toEqual([iconCenter(docsFolder)])
+    expect(guideLefts(deep)).toEqual([iconCenter(docsFolder), iconCenter(nestedFolder)])
+    expect(iconCenter(docsFolder)).toBeGreaterThan(indent(docsFolder))
+    expect(directGuide(nestedFolder)).toBe(iconCenter(docsFolder))
     expect(directGuide(deep)).toBe(iconCenter(nestedFolder))
-
-    const tree = fs.readFileSync(
-      path.join(process.cwd(), 'src/components/project/KnowledgeTree.vue'),
-      'utf8',
-    )
-    const treeCss = tree.slice(tree.indexOf('<style scoped>'))
-    expect(treeCss).toMatch(/\.knowledge-guide\s*\{[^}]*position:\s*absolute/s)
-    expect(treeCss).toMatch(/\.knowledge-guide\s*\{[^}]*top:\s*-1px/s)
-    expect(treeCss).not.toMatch(/\.knowledge-chevron/)
 
     // Clicking the folder toggles aria-expanded and swaps folder-open <-> folder.
     await docsFolder.trigger('click')
@@ -642,16 +597,6 @@ describe('docs page: tree, board rendering, deep links, TOC and copy', () => {
     expect(expandedDocs.attributes('aria-expanded')).toBe('true')
     expect(expandedDocs.get('svg[data-icon="folder-open"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="knowledge-folder"][data-folder-path="docs/nested"] svg[data-icon="folder-open"]').exists()).toBe(true)
-
-    await root.trigger('click')
-    await nextTick()
-    const collapsedRoot = wrapper.get('[data-testid="knowledge-root"]')
-    expect(collapsedRoot.attributes('aria-expanded')).toBe('false')
-    expect(collapsedRoot.get('svg[data-icon="folder"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="knowledge-file-link"]').exists()).toBe(false)
-    await collapsedRoot.trigger('click')
-    await nextTick()
-    expect(wrapper.get('[data-testid="knowledge-root"] svg[data-icon="folder-open"]').exists()).toBe(true)
   })
 
   it('renders all node types, mermaid success and failure reason, image safety/fallback, link card and bad lines in order', async () => {

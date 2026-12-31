@@ -426,12 +426,12 @@ onBeforeUnmount(() => {
 .playbook-title {
   font-family: var(--serif);
   font-size: 22px;
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
   line-height: 1.2;
 }
 .playbook-updated {
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: var(--font-size-2xs);
   color: var(--muted);
 }
 .playbook-actions {
@@ -444,7 +444,7 @@ onBeforeUnmount(() => {
   margin: 0;
   padding: var(--space-1-5) var(--space-2-5);
   border: 1px solid var(--red);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--red-soft);
   color: var(--red);
   font-size: 11.5px;
@@ -461,19 +461,19 @@ onBeforeUnmount(() => {
   position: sticky;
   top: var(--space-2);
   display: grid;
-  gap: 2px;
+  gap: var(--space-0-5);
   align-content: start;
   min-width: 0;
 }
 .playbook-toc-item {
   width: 100%;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: none;
   padding: var(--space-1-5) var(--space-2);
   text-align: left;
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   color: var(--muted);
   cursor: pointer;
 }
@@ -485,14 +485,14 @@ onBeforeUnmount(() => {
 .playbook-toc-item.active {
   color: var(--ink);
   background: color-mix(in srgb, var(--copper) 12%, var(--sheet));
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
 }
 .playbook-main {
   min-width: 0;
 }
 .playbook-body {
   min-width: 0;
-  font-size: 13px;
+  font-size: var(--font-size-lg);
   line-height: 1.75;
   color: var(--ink-2);
 }
@@ -508,7 +508,7 @@ onBeforeUnmount(() => {
 .playbook-section-title {
   font-family: var(--serif);
   font-size: 19px;
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
   line-height: 1.3;
   color: var(--ink);
   margin: 0 0 var(--space-2);
@@ -517,7 +517,7 @@ onBeforeUnmount(() => {
 }
 .playbook-section-empty {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--font-size-md);
   color: var(--muted);
 }
 .playbook-md {
@@ -526,7 +526,7 @@ onBeforeUnmount(() => {
 .playbook-md :deep(h1) {
   font-family: var(--serif);
   font-size: 22px;
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
   line-height: 1.25;
   color: var(--ink);
   margin: 0 0 var(--space-3);
@@ -534,7 +534,7 @@ onBeforeUnmount(() => {
 .playbook-md :deep(h2) {
   font-family: var(--serif);
   font-size: 17px;
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
   line-height: 1.3;
   color: var(--ink);
   margin: var(--space-4) 0 var(--space-2);
@@ -544,7 +544,7 @@ onBeforeUnmount(() => {
 .playbook-md :deep(h5),
 .playbook-md :deep(h6) {
   font-size: 13.5px;
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
   color: var(--ink);
   margin: var(--space-4) 0 var(--space-1-5);
 }
@@ -567,28 +567,28 @@ onBeforeUnmount(() => {
 .playbook-md :deep(code) {
   font-family: var(--mono);
   font-size: 11.5px;
-  padding: 1px 4px;
+  padding: var(--space-0-25) var(--space-1);
   border-radius: 4px;
   background: var(--sheet-2);
 }
 .playbook-md :deep(pre) {
   padding: var(--space-3);
   border: 1px solid var(--hair);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--sheet);
   overflow: auto;
 }
 .playbook-md :deep(blockquote) {
   margin: 0 0 var(--space-3);
   padding: var(--space-2) var(--space-3);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--sheet-2);
   color: var(--muted);
 }
 .playbook-md :deep(table) {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: var(--font-size-md);
   margin: 0 0 var(--space-3);
 }
 .playbook-md :deep(th),
@@ -614,12 +614,12 @@ onBeforeUnmount(() => {
   align-items: center;
   padding: 1px var(--space-2);
   border: 1px solid var(--hair-strong);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--sheet);
   color: var(--copper-ink);
   font-family: var(--mono);
-  font-size: 10px;
-  line-height: 1.6;
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-relaxed);
   text-decoration: none;
   white-space: nowrap;
 }
@@ -642,7 +642,7 @@ onBeforeUnmount(() => {
 .playbook-edit-label {
   font-family: var(--serif);
   font-size: 17px;
-  font-weight: 500;
+  font-weight: var(--font-weight-medium);
   line-height: 1.3;
   color: var(--ink);
   scroll-margin-top: var(--space-3);
@@ -651,8 +651,8 @@ onBeforeUnmount(() => {
   width: 100%;
   min-height: 120px;
   font-family: var(--mono);
-  font-size: 12px;
-  line-height: 1.7;
+  font-size: var(--font-size-md);
+  line-height: var(--line-height-loose);
   resize: vertical;
   tab-size: 2;
 }
@@ -667,7 +667,7 @@ onBeforeUnmount(() => {
 }
 .playbook-skeleton-line {
   height: 13px;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: var(--sheet-2);
   animation: playbook-pulse 1.3s ease-in-out infinite;
 }

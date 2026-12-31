@@ -8,12 +8,57 @@ import (
 	"agent-groups/internal/platform/id"
 )
 
-// deliveryFailureHint is the sender-facing recovery hint on delivery.failed
-// notices. Recovery follows the management chain: the recipient's manager
-// restores/wakes it, or the operator starts it and the sender resends. Only
-// tools that actually exist are named; the platform never auto-restarts,
-// auto-reassigns, or replays old messages.
-const deliveryFailureHint = "消息未丢弃，仍在房间记录中；接收方未送达时由它的管理者恢复/唤醒（Leader 对名下 Niuma 用 worker_start/worker_continue，CoS 对 Leader 用 agent_start/agent_continue），或由操作者在界面启动接收方后由发送方重发（也可把工作改派给其他可运行的 niuma）；接收方恢复后 CoS 可用 delivery_requeue 手动重投；平台不会自动重启或自动改派，也不会自动重放旧消息。"
+// deliveryFailureHint is the sender-facing hint on delivery.failed notices.
+// It keeps only the event facts (the message was not dropped; the platform
+// does not auto-restart, auto-reassign or replay old messages) plus a short
+// skill reference; the recovery steps (tools, permissions, no skipping
+// levels) live in the role prompts and skills, not here.
+const deliveryFailureHint = "消息未丢弃，仍在房间记录中；平台不会自动重启、改派或重放旧消息。按管理链和你的 skill 处理（Leader 见 lead-niuma，CoS 见 talk-to-leaders；Niuma 找自己的 Leader）。"
+
+// deliveryFailureFields is the additive, sender-facing description of one
+// terminal delivery failure (#93 T1), shared by the durable notice, the SSE
+// delivery.failed event and the audit row so every surface can link the failed
+// message(s) to the failure:
+//   - messageId / messageIds: which message(s) did not arrive;
+//   - roomId (+ threadRootId when the failed message was a thread reply);
+//   - agentId / agentName / agentStatus / role: who did not receive and their
+//     current state (stopped/error/archived/missing...);
+//   - error / reason + failureClass + hint: why it failed and the actionable
+//     next step. autoRestart/autoReassign stay false: the platform never
+//     restarts, reassigns or replays on its own.
+func deliveryFailureFields(row shared.Delivery, messageIDs []string, targetName, targetStatus, role, reason string) map[string]any {
+	if messageIDs == nil {
+		messageIDs = []string{}
+	}
+	first := ""
+	if len(messageIDs) > 0 {
+		first = messageIDs[0]
+	}
+	out := map[string]any{
+		"deliveryId":   row.ID,
+		"messageId":    first,
+		"messageIds":   messageIDs,
+		"roomId":       row.RoomID,
+		"agentId":      row.AgentID,
+		"agentName":    targetName,
+		"agentStatus":  targetStatus,
+		"error":        reason,
+		"reason":       reason,
+		"hint":         deliveryFailureHint,
+		"autoRestart":  false,
+		"autoReassign": false,
+	}
+	if row.ThreadRootID != "" {
+		out["threadRootId"] = row.ThreadRootID
+	}
+	if row.FailureClass != "" {
+		out["failureClass"] = row.FailureClass
+	}
+	if role != "" {
+		out["role"] = role
+	}
+	return out
+}
 
 // Delivery failure visibility (H2 req_20261219T103151_eb8491ec).
 //
@@ -38,21 +83,27 @@ const deliveryFailureHint = "消息未丢弃，仍在房间记录中；接收方
 // authored -> SSE delivery.failed toast + audit; system) get no inbox notice.
 // If the sender itself is stopped, the notice stays durable pending and is
 // delivered on its next start/replay.
-func (a *App) notifyDeliveryFailure(ctx context.Context, row shared.Delivery, reason string) {
+//
+// It returns the shared failure fields (deliveryFailureFields) so the caller
+// can publish the same additive payload on the delivery.failed SSE event
+// (#93 T1); the returned map is never nil.
+func (a *App) notifyDeliveryFailure(ctx context.Context, row shared.Delivery, reason string) map[string]any {
 	ids := parseDeliveryMessageIDs(row.MessageIDs)
-	if len(ids) == 0 {
-		return
-	}
-	msgs, missing := a.loadDeliveryMessages(ctx, ids)
-	if len(msgs) == 0 {
-		return
-	}
-
 	targetName := row.AgentID
 	targetStatus := "missing"
+	targetRole := ""
 	if target, found, err := a.store.GetAgent(ctx, row.AgentID); err == nil && found {
 		targetName = target.Name
 		targetStatus = target.Status
+		targetRole = target.Role
+	}
+	fields := deliveryFailureFields(row, ids, targetName, targetStatus, targetRole, reason)
+	if len(ids) == 0 {
+		return fields
+	}
+	msgs, missing := a.loadDeliveryMessages(ctx, ids)
+	if len(msgs) == 0 {
+		return fields
 	}
 
 	// Attribute the failure to the agent author(s) of the undelivered
@@ -79,24 +130,17 @@ func (a *App) notifyDeliveryFailure(ctx context.Context, row shared.Delivery, re
 	for _, m := range msgs {
 		messageIDs = append(messageIDs, m.ID)
 	}
+	fields = deliveryFailureFields(row, messageIDs, targetName, targetStatus, targetRole, reason)
 	senderIDs := make([]string, 0, len(senders))
 	notifiedIDs := make([]string, 0, len(senders))
 	noticeIDs := make([]string, 0, len(senders))
 	for _, sender := range senders {
 		senderIDs = append(senderIDs, sender.ID)
-		payload := map[string]any{
-			"deliveryId":   row.ID,
-			"roomId":       row.RoomID,
-			"agentId":      row.AgentID,
-			"agentName":    targetName,
-			"agentStatus":  targetStatus,
-			"error":        reason,
-			"messageIds":   messageIDs,
-			"message":      targetName + " (" + row.AgentID + ") 未收到消息：" + reason,
-			"hint":         deliveryFailureHint,
-			"autoRestart":  false,
-			"autoReassign": false,
+		payload := make(map[string]any, len(fields)+1)
+		for k, v := range fields {
+			payload[k] = v
 		}
+		payload["message"] = targetName + " (" + row.AgentID + ") 未收到消息：" + reason
 		raw, _ := json.Marshal(payload)
 		notice := shared.Notice{
 			ID:        id.New("not"),
@@ -123,21 +167,14 @@ func (a *App) notifyDeliveryFailure(ctx context.Context, row shared.Delivery, re
 	if len(senders) > 0 {
 		actorID = senders[0].ID
 	}
-	detail := map[string]any{
-		"deliveryId":        row.ID,
-		"roomId":            row.RoomID,
-		"agentId":           row.AgentID,
-		"agentName":         targetName,
-		"agentStatus":       targetStatus,
-		"error":             reason,
-		"messageIds":        messageIDs,
-		"senderIds":         senderIDs,
-		"notifiedSenderIds": notifiedIDs,
-		"noticeIds":         noticeIDs,
-		"messagesMissing":   missing,
-		"autoRestart":       false,
-		"autoReassign":      false,
+	detail := make(map[string]any, len(fields)+4)
+	for k, v := range fields {
+		detail[k] = v
 	}
+	detail["senderIds"] = senderIDs
+	detail["notifiedSenderIds"] = notifiedIDs
+	detail["noticeIds"] = noticeIDs
+	detail["messagesMissing"] = missing
 	if err := a.auditWith(ctx, a.store, actorID, "delivery.failed", row.AgentID, row.RoomID, msgs[0].ID, detail); err != nil {
 		a.log.Warn("delivery failure audit write failed", "deliveryId", row.ID, "agentId", row.AgentID, "error", err)
 	}
@@ -145,4 +182,5 @@ func (a *App) notifyDeliveryFailure(ctx context.Context, row shared.Delivery, re
 		"deliveryId", row.ID, "roomId", row.RoomID, "agentId", row.AgentID, "agentName", targetName,
 		"agentStatus", targetStatus, "error", reason, "senderIds", senderIDs, "noticeIds", noticeIDs,
 		"autoRestart", false, "autoReassign", false)
+	return fields
 }

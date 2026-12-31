@@ -28,14 +28,74 @@ type pendingRequestEntry struct {
 	authorName string
 	body       string
 	title      string
+	projectID  string
 	issueIDs   []string
 	seq        int64
 	createdAt  string
 }
 
+// pendingHandbackEntry is one undecided Handback request projected from an
+// office room. It carries the target task/issue summary so work_overview and
+// task reads can group pending handbacks without extra lookups.
+type pendingHandbackEntry struct {
+	messageID   string
+	roomID      string
+	authorID    string
+	authorName  string
+	body        string
+	url         string
+	createdAt   string
+	seq         int64
+	taskID      string
+	issueID     string
+	taskStatus  string
+	taskNumber  int
+	taskTitle   string
+	issueNumber int
+	issueTitle  string
+}
+
 type pendingRequestSnapshot struct {
-	byIssue map[string]pendingRequestCandidate
-	entries []pendingRequestEntry
+	byIssue  map[string]pendingRequestCandidate
+	entries  []pendingRequestEntry
+	handback []pendingHandbackEntry
+	byTask   map[string]pendingHandbackEntry
+}
+
+// pendingHandbackNewer reports whether a should win over b for the per-task
+// pendingHandback projection (newest request wins, like pendingCandidateNewer).
+func pendingHandbackNewer(a, b pendingHandbackEntry) bool {
+	if a.createdAt != b.createdAt {
+		return a.createdAt > b.createdAt
+	}
+	if a.roomID == b.roomID {
+		return a.seq > b.seq
+	}
+	if a.roomID != b.roomID {
+		return a.roomID > b.roomID
+	}
+	return a.messageID > b.messageID
+}
+
+// pendingHandbackSortLess groups pending handbacks by issue, then task, then
+// oldest first so the attention list stays stable and grouped.
+func pendingHandbackSortLess(a, b pendingHandbackEntry) bool {
+	if a.issueID != b.issueID {
+		return a.issueID < b.issueID
+	}
+	if a.taskID != b.taskID {
+		return a.taskID < b.taskID
+	}
+	if a.createdAt != b.createdAt {
+		return a.createdAt < b.createdAt
+	}
+	if a.roomID != b.roomID {
+		return a.roomID < b.roomID
+	}
+	if a.seq != b.seq {
+		return a.seq < b.seq
+	}
+	return a.messageID < b.messageID
 }
 
 func pendingCandidateNewer(candidate, current pendingRequestCandidate) bool {
@@ -148,18 +208,24 @@ func (r *Requests) computePendingSnapshot(ctx context.Context, q ports.Queries) 
 	r.pendingMu.Lock()
 	r.pendingBuilds++
 	r.pendingMu.Unlock()
-	snap := pendingRequestSnapshot{byIssue: map[string]pendingRequestCandidate{}}
+	snap := pendingRequestSnapshot{
+		byIssue: map[string]pendingRequestCandidate{},
+		byTask:  map[string]pendingHandbackEntry{},
+	}
 	rooms, err := q.ListRooms(ctx)
 	if err != nil {
 		return snap, err
 	}
-	leaderRooms := make([]shared.Room, 0, len(rooms))
+	scanRooms := make([]shared.Room, 0, len(rooms))
 	for _, room := range rooms {
-		if room.Kind == shared.RoomLeader && room.Status != shared.RoomClosed {
-			leaderRooms = append(leaderRooms, room)
+		if room.Status == shared.RoomClosed {
+			continue
+		}
+		if room.Kind == shared.RoomLeader || room.Kind == shared.RoomOffice {
+			scanRooms = append(scanRooms, room)
 		}
 	}
-	if len(leaderRooms) == 0 {
+	if len(scanRooms) == 0 {
 		return snap, nil
 	}
 	agents, err := q.ListAgents(ctx)
@@ -177,7 +243,9 @@ func (r *Requests) computePendingSnapshot(ctx context.Context, q ports.Queries) 
 		}
 		names[ag.ID] = name
 	}
-	for _, room := range leaderRooms {
+	for _, room := range scanRooms {
+		wantLeaderRequests := room.Kind == shared.RoomLeader
+		wantHandbacks := room.Kind == shared.RoomOffice
 		msgs, err := q.RoomMessagesAfter(ctx, room.ID, 0, maxPendingRequestScan)
 		if err != nil {
 			return snap, err
@@ -190,7 +258,9 @@ func (r *Requests) computePendingSnapshot(ctx context.Context, q ports.Queries) 
 				}
 				switch part.Request.Kind {
 				case shared.RequestKindFinalRollup, shared.RequestKindProposal:
-					relevant = true
+					relevant = wantLeaderRequests
+				case shared.RequestKindHandback:
+					relevant = wantHandbacks
 				}
 				if relevant {
 					break
@@ -202,6 +272,53 @@ func (r *Requests) computePendingSnapshot(ctx context.Context, q ports.Queries) 
 			if _, found, derr := q.GetRequestDecision(ctx, msg.ID); derr != nil {
 				return snap, derr
 			} else if found {
+				continue
+			}
+			if wantHandbacks {
+				// Undecided Handback requests are projected straight from the
+				// stored message + current task/issue state (never filtered
+				// by approvability, so legacy pending cards on a done task stay
+				// visible with stale/taskStatus instead of being silently
+				// rewritten).
+				authorName := names[msg.AuthorID]
+				if authorName == "" {
+					authorName = msg.AuthorID
+				}
+				for _, hb := range handbackRequestParts(msg.Content) {
+					entry := pendingHandbackEntry{
+						messageID:  msg.ID,
+						roomID:     msg.RoomID,
+						authorID:   msg.AuthorID,
+						authorName: authorName,
+						body:       hb.body,
+						url:        hb.url,
+						createdAt:  msg.CreatedAt,
+						seq:        msg.Seq,
+						taskID:     hb.taskID,
+					}
+					task, found, terr := q.GetTask(ctx, hb.taskID)
+					if terr != nil {
+						return snap, terr
+					}
+					if found {
+						entry.issueID = task.IssueID
+						entry.taskStatus = task.Status
+						entry.taskNumber = task.Number
+						entry.taskTitle = task.Title
+						issue, issueFound, ierr := q.GetIssue(ctx, task.IssueID)
+						if ierr != nil {
+							return snap, ierr
+						}
+						if issueFound {
+							entry.issueNumber = issue.Number
+							entry.issueTitle = issue.Title
+						}
+					}
+					snap.handback = append(snap.handback, entry)
+					if current, ok := snap.byTask[hb.taskID]; !ok || pendingHandbackNewer(entry, current) {
+						snap.byTask[hb.taskID] = entry
+					}
+				}
 				continue
 			}
 			// Whole-message validation shared with reject event targeting:
@@ -255,6 +372,7 @@ func (r *Requests) computePendingSnapshot(ctx context.Context, q ports.Queries) 
 					}
 				case shared.RequestKindProposal:
 					entry.title = v.title
+					entry.projectID = v.projectID
 					snap.entries = append(snap.entries, entry)
 				}
 			}
@@ -263,7 +381,37 @@ func (r *Requests) computePendingSnapshot(ctx context.Context, q ports.Queries) 
 	sort.SliceStable(snap.entries, func(i, j int) bool {
 		return pendingEntrySortLess(snap.entries[i], snap.entries[j])
 	})
+	sort.SliceStable(snap.handback, func(i, j int) bool {
+		return pendingHandbackSortLess(snap.handback[i], snap.handback[j])
+	})
 	return snap, nil
+}
+
+// handbackRequestTarget is one handback request part projected for the
+// pending-handback read model.
+type handbackRequestTarget struct {
+	taskID string
+	body   string
+	url    string
+}
+
+// handbackRequestParts returns the deduped handback targets in content order.
+func handbackRequestParts(c shared.Content) []handbackRequestTarget {
+	seen := map[string]bool{}
+	out := make([]handbackRequestTarget, 0, 1)
+	for _, part := range c {
+		if part.Type != shared.ContentTypeRequest || part.Request == nil ||
+			part.Request.Kind != shared.RequestKindHandback {
+			continue
+		}
+		taskID := strings.TrimSpace(part.Request.TaskID)
+		if taskID == "" || seen[taskID] {
+			continue
+		}
+		seen[taskID] = true
+		out = append(out, handbackRequestTarget{taskID: taskID, body: part.Request.Body, url: part.Request.URL})
+	}
+	return out
 }
 
 func applyPendingRequest(req *shared.Issue, snap pendingRequestSnapshot) {
@@ -277,4 +425,25 @@ func applyPendingRequest(req *shared.Issue, snap pendingRequestSnapshot) {
 	}
 	pending := candidate.pending
 	req.PendingRequest = &pending
+}
+
+// applyPendingHandback fills Task.PendingHandback with the newest undecided
+// Handback request for the task. It is skipped when the task can no longer be
+// approved (done/cancelled, or its issue cancelled/archived) so a done task
+// never advertises "待审批"; legacy pending cards remain visible through
+// work_overview.PendingHandbacks (stale/taskStatus).
+func applyPendingHandback(task *shared.Task, snap pendingRequestSnapshot, issueStatus, issueArchivedAt string) {
+	task.PendingHandback = nil
+	if task.Status != shared.TaskInProgress && task.Status != shared.TaskBlocked {
+		return
+	}
+	if issueStatus == shared.IssueCancelled || strings.TrimSpace(issueArchivedAt) != "" {
+		return
+	}
+	entry, ok := snap.byTask[task.ID]
+	if !ok {
+		return
+	}
+	pending := pendingHandbackView(entry, pendingHandbackNow())
+	task.PendingHandback = &pending
 }

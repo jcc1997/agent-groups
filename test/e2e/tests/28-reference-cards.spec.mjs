@@ -268,14 +268,16 @@ test('reference cards E2E: knowledge/whiteboard/file render+route, unknown ref f
     expect(decodeURIComponent(boardUrl.hash.replace(/^#/, ''))).toBe(nodeId);
     const boardPanel = page.getByTestId('docs-panel');
     await expect(boardPanel).toBeVisible({ timeout: 20_000 });
+    // The anchor highlight is transient (~2s): assert it as soon as the board
+    // node renders, before waiting on the slower panel-chrome fields.
+    const boardNode = page.locator(`[data-testid="board-node"][data-node-id="${nodeId}"]`);
+    await expect(boardNode).toBeVisible({ timeout: 20_000 });
+    await expect(boardNode).toHaveClass(/is-board-highlight/, { timeout: 20_000 });
     await expect(boardPanel).toHaveAttribute('data-file-path', boardPath);
     await expect(page.getByTestId('docs-kind')).toHaveText('白板');
     await expect(page.getByTestId('docs-breadcrumbs')).toContainText(boardPath.replace(/\.board\.jsonl$/, ''));
     await expect(page.locator('[data-testid="docs-title"]')).toHaveCount(0);
-    const boardNode = page.locator(`[data-testid="board-node"][data-node-id="${nodeId}"]`);
-    await expect(boardNode).toBeVisible({ timeout: 20_000 });
     await expect(boardNode).toContainText(whiteboardMarker);
-    await expect(boardNode).toHaveClass(/is-board-highlight/, { timeout: 5_000 });
 
     // 5) Markdown knowledge card → project docs route.
     await openRoom();

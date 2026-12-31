@@ -1,5 +1,5 @@
 import { ApiError, api } from './client'
-import { asRecord, listOf, pick, pickBool, pickString } from './normalize'
+import { asRecord, listOf, pick, pickBool, pickNumber, pickString } from './normalize'
 import type { Skill, SkillInput } from './types'
 
 /**
@@ -39,6 +39,53 @@ function normalizeSkillResponse(payload: unknown): Skill {
 export interface ListSkillsOptions {
   q?: string
   includeDisabled?: boolean
+}
+
+/**
+ * One built-in skill's manifest entry (`GET /api/v1/skills/manifest`): the
+ * single backend source for built-in titles/descriptions/default roles.
+ * The hub returns entries sorted by `order`.
+ */
+export interface SkillManifestEntry {
+  id: string
+  title: string
+  description: string
+  defaultRoles: string[]
+  order: number
+}
+
+export function normalizeSkillManifest(payload: unknown): SkillManifestEntry[] {
+  const entries = listOf(payload, 'skills', 'items', 'list')
+  const out: SkillManifestEntry[] = []
+  for (const raw of entries) {
+    const record = asRecord(raw)
+    const id = pickString(record, 'id', 'slug', 'skillId', 'skill_id') ?? ''
+    if (!id) continue
+    const rolesRaw = record['defaultRoles'] ?? record['default_roles']
+    const defaultRoles = Array.isArray(rolesRaw)
+      ? rolesRaw
+          .map((role) => (typeof role === 'string' ? role.trim().toLowerCase() : ''))
+          .filter((role) => Boolean(role))
+      : []
+    const order = pickNumber(record, 'order') ?? 0
+    out.push({
+      id,
+      title: pickString(record, 'title', 'name') ?? id,
+      description: pickString(record, 'description', 'desc', 'summary') ?? '',
+      defaultRoles,
+      order,
+    })
+  }
+  // The hub already returns entries in `order`; sort defensively (stable).
+  return out
+    .map((entry, index) => ({ entry, index }))
+    .sort((a, b) => a.entry.order - b.entry.order || a.index - b.index)
+    .map(({ entry }) => entry)
+}
+
+export async function getSkillManifest(): Promise<SkillManifestEntry[]> {
+  const data = await api.get<unknown>('/skills/manifest')
+  return normalizeSkillManifest(data)
 }
 
 export async function listSkills(options: ListSkillsOptions = {}): Promise<Skill[]> {

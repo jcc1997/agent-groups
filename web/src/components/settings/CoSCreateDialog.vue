@@ -3,11 +3,12 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { suggestAgentName } from '../../api/agents'
 import { errorMessage } from '../../api/client'
 import { runtimeDisplayName } from '../../api/meta'
+import { getSkillManifest } from '../../api/skills'
+import type { SkillManifestEntry } from '../../api/skills'
 import {
   DEFAULT_COS_NAME,
-  DEFAULT_COS_SKILL_IDS,
-  DEFAULT_COS_SKILLS,
-  DEFAULT_COS_SKILLS_LABEL,
+  cosDefaultsFromManifest,
+  cosDefaultsLabel,
   runtimeNeedsProvider,
   settingsRuntimeLabel,
 } from '../../lib/settingsView'
@@ -52,8 +53,30 @@ const fixedCosRole = computed(() => {
   const text = fixedLayerText('rolePrompt', fixed.value, null, 'cos')
   return text && text !== fixedCommon.value ? text : ''
 })
-const selectedSkills = ref<string[]>([...DEFAULT_COS_SKILL_IDS])
+const selectedSkills = ref<string[]>([])
 const skillsTouched = ref(false)
+
+/** CoS default skills come from `GET /api/v1/skills/manifest` (single backend source). */
+const skillManifest = ref<SkillManifestEntry[]>([])
+const manifestLoading = ref(false)
+const manifestLoaded = ref(false)
+const manifestError = ref('')
+const cosDefaultSkills = computed(() => cosDefaultsFromManifest(skillManifest.value))
+const cosDefaultSkillsLabel = computed(() => cosDefaultsLabel(cosDefaultSkills.value))
+
+async function loadSkillManifest(force = false): Promise<void> {
+  if (manifestLoading.value || (manifestLoaded.value && !force)) return
+  manifestLoading.value = true
+  manifestError.value = ''
+  try {
+    skillManifest.value = await getSkillManifest()
+    manifestLoaded.value = true
+  } catch (cause) {
+    manifestError.value = errorMessage(cause)
+  } finally {
+    manifestLoading.value = false
+  }
+}
 
 const nameRefreshing = ref(false)
 const submitting = ref(false)
@@ -148,20 +171,20 @@ watch(runtimeId, (next, previous) => {
 })
 /** Default CoS skills (prompt-v10): select every enabled default from the repo. */
 function selectDefaultCoSSkill(): void {
-  selectedSkills.value = DEFAULT_COS_SKILL_IDS.filter((id) =>
-    skills.skills.some((item) => item.id === id && item.enabled),
-  )
+  selectedSkills.value = cosDefaultSkills.value
+    .map((skill) => skill.id)
+    .filter((id) => skills.skills.some((item) => item.id === id && item.enabled))
 }
 const missingDefaultCosSkills = computed(() => {
-  if (!skills.loaded) return []
-  return DEFAULT_COS_SKILLS.filter(
+  if (!skills.loaded || !manifestLoaded.value) return []
+  return cosDefaultSkills.value.filter(
     (defaultSkill) => !skills.skills.some((item) => item.id === defaultSkill.id && item.enabled),
   )
 })
 watch(
-  () => skills.loaded,
-  (loaded) => {
-    if (!loaded || skillsTouched.value || created.value) return
+  () => [skills.loaded, manifestLoaded.value] as const,
+  ([loaded, manifestReady]) => {
+    if (!loaded || !manifestReady || skillsTouched.value || created.value) return
     selectDefaultCoSSkill()
   },
 )
@@ -224,7 +247,7 @@ async function recheckRuntimes(): Promise<void> {
 }
 
 async function retrySkills(): Promise<void> {
-  await skills.load(true)
+  await Promise.all([skills.load(true), loadSkillManifest(true)])
 }
 
 async function submit(): Promise<void> {
@@ -296,9 +319,9 @@ function enterCoSChat(): void {
 
 onMounted(async () => {
   window.addEventListener('keydown', onKeydown)
-  await Promise.allSettled([meta.load(), skills.load(), agents.load()])
+  await Promise.allSettled([meta.load(), skills.load(), agents.load(), loadSkillManifest()])
   ensureRuntime()
-  if (skills.loaded && !skillsTouched.value) selectDefaultCoSSkill()
+  if (skills.loaded && manifestLoaded.value && !skillsTouched.value) selectDefaultCoSSkill()
   await nextTick()
   nameInput.value?.focus()
   nameInput.value?.select()
@@ -489,7 +512,11 @@ onBeforeUnmount(() => {
           </div>
           <p v-else-if="skills.loaded" class="cos-create-note">仓库里还没有 skill。</p>
           <p v-if="skills.loaded && missingDefaultCosSkills.length" class="cos-inline-warn" role="status" data-testid="cos-create-default-skill-warning">
-            仓库中未全部启用 5 个 CoS 默认 skill：{{ DEFAULT_COS_SKILLS_LABEL }}；缺失或禁用的项不会预先勾选，可勾选其它 skill 或稍后启用。
+            仓库中未全部启用 {{ cosDefaultSkills.length }} 个 CoS 默认 skill：{{ cosDefaultSkillsLabel }}；缺失或禁用的项不会预先勾选，可勾选其它 skill 或稍后启用。
+          </p>
+          <p v-if="manifestError" class="cos-inline-warn" role="status" data-testid="cos-create-default-skill-error">
+            CoS 默认 skill 清单读取失败：{{ manifestError }}
+            <button type="button" class="settings-text-btn" @click="loadSkillManifest(true)">重试</button>
           </p>
         </div>
 
@@ -528,18 +555,18 @@ onBeforeUnmount(() => {
 }
 .cos-create-note {
   margin: 0;
-  font-size: 11px;
-  line-height: 1.6;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-relaxed);
   color: var(--muted);
 }
 .cos-create-blocked {
   display: grid;
   gap: var(--space-1-5);
   border: 1px dashed var(--hair-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--sheet-2);
   padding: var(--space-3);
-  font-size: 12px;
+  font-size: var(--font-size-md);
   line-height: 1.65;
   color: var(--ink-2);
 }
@@ -548,27 +575,27 @@ onBeforeUnmount(() => {
 }
 .cos-create-error {
   margin: 0;
-  font-size: 11px;
-  line-height: 1.6;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-relaxed);
   color: var(--red);
 }
 .cos-created {
   display: grid;
   gap: var(--space-1);
   border: 1px solid var(--hair);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--sheet-2);
   padding: var(--space-3);
 }
 .cos-created-line {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--font-size-md);
   line-height: 1.65;
   color: var(--ink-2);
   overflow-wrap: anywhere;
 }
 .cos-created-line:first-child {
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
   color: var(--ink);
 }
 .cos-skill-list {
@@ -576,13 +603,13 @@ onBeforeUnmount(() => {
 }
 .cos-skill-error {
   margin: 0;
-  font-size: 11px;
-  line-height: 1.6;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-relaxed);
   color: var(--red);
 }
 .cos-prompt-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; margin-bottom: var(--space-1); }
-.cos-fixed-layers { border: 1px solid var(--hair); border-radius: 6px; background: var(--sheet-2); padding: var(--space-2-5) var(--space-3); font-size: 11px; line-height: 1.6; color: var(--ink-2); }
-.cos-fixed-layers > summary { cursor: pointer; font-weight: 500; color: var(--ink); }
+.cos-fixed-layers { border: 1px solid var(--hair); border-radius: var(--radius-md); background: var(--sheet-2); padding: var(--space-2-5) var(--space-3); font-size: var(--font-size-sm); line-height: var(--line-height-relaxed); color: var(--ink-2); }
+.cos-fixed-layers > summary { cursor: pointer; font-weight: var(--font-weight-medium); color: var(--ink); }
 .cos-fixed-layer { margin-top: var(--space-2); }
 .cos-fixed-layer b { display: block; font-size: 11.5px; }
 .cos-fixed-layer p { margin: var(--space-0-5) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -415,8 +415,10 @@ func agentRecoveryAction(agent shared.Agent, h *shared.ChannelHealth, digest nod
 	if hasDigestEntry {
 		digestState = strings.TrimSpace(digest.ProcessState)
 	}
-	// Cancel a hung active turn (digest TurnActive + LastEventAt beyond the
-	// agent silent window => health reason agent_silent).
+	// A silent active turn (digest TurnActive + LastEventAt beyond the agent
+	// silent window => health reason agent_silent). This only derives intent:
+	// reconcileAgentRecovery gates the cancel behind the opt-in
+	// [health] agent_silent_auto_cancel setting; default is warn-only.
 	if h.Inbound == channelDown && h.Reason == reasonAgentSilent && hasDigestEntry && digest.TurnActive {
 		return "cancel", reasonAgentSilent
 	}
@@ -464,6 +466,17 @@ func (a *App) reconcileAgentRecovery(ctx context.Context, agent shared.Agent, h 
 	if action == "" {
 		a.resetAgentRecoveryCondition(agent.ID)
 		return
+	}
+
+	// agent_silent auto-cancel is opt-in via [health] agent_silent_auto_cancel.
+	// Default false: keep the health warning/audit/bus projection only, without
+	// cancelling the turn, writing agent.auto_recover, consuming quota, or
+	// touching existing reconciler state. Config read failures default false.
+	if action == "cancel" && reason == reasonAgentSilent {
+		cfg, err := a.Settings()
+		if err != nil || !cfg.Health.AgentSilentAutoCancel {
+			return
+		}
 	}
 
 	// Auto-cancel is bound to the exact active turn observed in the digest.

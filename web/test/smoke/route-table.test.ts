@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import RouteContent from '../../src/components/RouteContent.vue'
 import router, { routeMeta, routePath, viewRouteFromRouter } from '../../src/router'
 import {
+  isDashboardRoute,
   isLeaderConfigRoute,
   isLeaderDetailRoute,
   isNotFoundRoute,
@@ -33,6 +34,7 @@ import { navItems } from '../../src/lib/nav'
 import type { Route } from '../../src/types'
 
 const ALL_ROUTE_NAMES: RouteName[] = [
+  'dashboard',
   'leaders',
   'leader',
   'leader-config',
@@ -47,6 +49,12 @@ const ALL_ROUTE_NAMES: RouteName[] = [
 ]
 
 const SAMPLES: Array<{ route: Route; path: string; meta: RouteMeta; shell: PageShell }> = [
+  {
+    route: { name: 'dashboard' },
+    path: '/dashboard',
+    meta: { section: 'dashboard', view: 'root', depth: 0, title: 'Dashboard' },
+    shell: 'dashboard',
+  },
   {
     route: { name: 'leaders' },
     path: '/rooms',
@@ -326,6 +334,7 @@ describe('route descriptor table contract', () => {
         props: { route, onNavigate: () => {} },
         global: {
           stubs: {
+            DashboardPage: { template: '<div data-shell="dashboard" />' },
             DesktopLeaderPage: { template: '<div data-shell="leaders" />' },
             DesktopProjectPage: { template: '<div data-shell="projects" />' },
             NotFoundPage: { template: '<div data-shell="not-found" />' },
@@ -338,6 +347,7 @@ describe('route descriptor table contract', () => {
       const { route, shell } = sample
       const name = route.name
       expect(routeShell(route), name).toBe(shell)
+      expect(isDashboardRoute(route), `${name}.isDashboardRoute`).toBe(name === 'dashboard')
 
       const projectDetail = [
         'project',
@@ -371,6 +381,7 @@ describe('route descriptor table contract', () => {
       expect(isNotFoundRoute(route), `${name}.isNotFoundRoute`).toBe(name === 'not-found')
 
       // Shell boundaries agree with the semantic predicates.
+      expect(shell === 'dashboard').toBe(isDashboardRoute(route))
       expect(shell === 'leaders').toBe(isRoomsIndexRoute(route) || isLeaderDetailRoute(route))
       expect(shell === 'projects').toBe(isProjectsRootRoute(route) || isProjectDetailRoute(route))
       expect(shell === 'settings').toBe(isSettingsRoute(route))
@@ -410,8 +421,14 @@ describe('route descriptor table contract', () => {
   })
 
   it('derives navigation paths and not-found target paths from the table', () => {
-    expect(navItems.map((item) => item.path)).toEqual(['/projects', '/rooms', '/settings'])
     expect(navItems.map((item) => item.path)).toEqual([
+      '/dashboard',
+      '/projects',
+      '/rooms',
+      '/settings',
+    ])
+    expect(navItems.map((item) => item.path)).toEqual([
+      routePath({ name: 'dashboard' }),
       routePath({ name: 'projects' }),
       routePath({ name: 'leaders' }),
       routePath({ name: 'settings' }),
@@ -428,6 +445,7 @@ describe('route descriptor table contract', () => {
     }
 
     expect(viewRouteLabel({ name: 'setup' }, sources)).toBe('初始化')
+    expect(viewRouteLabel({ name: 'dashboard' }, sources)).toBe('Dashboard')
     expect(viewRouteLabel({ name: 'projects' }, sources)).toBe('项目')
     expect(
       viewRouteLabel({ name: 'project', params: { id: 'p1', projectId: 'p1' } }, sources),

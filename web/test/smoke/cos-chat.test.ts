@@ -2,7 +2,7 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Agent, IssueDetail } from '../../src/api/types'
+import type { Agent, IssueDetail, Project } from '../../src/api/types'
 import type { ExecutionNode } from '../../src/api/nodes'
 import CoSChat from '../../src/components/CoSChat.vue'
 import { createTokenElement } from '../../src/lib/composerTokens'
@@ -67,6 +67,10 @@ function testAgent(overrides: Partial<Agent> = {}): Agent {
   }
 }
 
+function testProject(overrides: Partial<Project> & Pick<Project, 'id' | 'name'>): Project {
+  return { status: 'active', ...overrides }
+}
+
 interface HubMessage {
   id?: string
   seq?: number
@@ -86,6 +90,7 @@ function createChatHub(
     messages?: HubMessage[]
     agent?: Partial<Agent>
     agents?: Agent[]
+    projects?: Project[]
     holdMessages?: boolean
   } = {},
 ) {
@@ -122,6 +127,9 @@ function createChatHub(
       })
     }
     if (url.pathname === '/api/v1/agents' && method === 'GET') return ok({ agents: options.agents ?? [] })
+    if (url.pathname === '/api/v1/projects' && method === 'GET') {
+      return ok({ projects: options.projects ?? [] })
+    }
     if (url.pathname === '/api/v1/rooms' && method === 'GET') return ok({ rooms: [] })
     if (url.pathname === '/api/v1/rooms/room-boss' && method === 'GET') {
       return ok({ id: 'room-boss', kind: 'boss', status: 'open', latestSeq: state.nextSeq, members: [] })
@@ -210,6 +218,7 @@ async function mountChat(options: {
   messages?: HubMessage[]
   agent?: Partial<Agent>
   agents?: Agent[]
+  projects?: Project[]
   nodes?: ExecutionNode[]
   props?: Record<string, unknown>
   withRouter?: boolean
@@ -221,6 +230,7 @@ async function mountChat(options: {
     messages: options.messages,
     agent: options.agent,
     agents: options.agents,
+    projects: options.projects,
     holdMessages: options.holdMessages,
   })
   const nodes = useNodesStore()
@@ -885,6 +895,75 @@ describe('CoSChat quotes, busy send, unread and errors', () => {
     expect(chat.unreadCount).toBe(0)
   })
 
+  it('does not mark history loaded after a refresh as unread, but still counts later CoS replies (226)', async () => {
+    const { wrapper, hub } = await mountChat({ holdMessages: true })
+    const chat = useCosChatStore()
+    const rooms = useRoomsStore()
+    // Initial run happens before the boss room loads: the watcher must not seed
+    // yet, otherwise the history below becomes "new" unread messages.
+    expect(chat.state).toBe('hidden')
+    expect(chat.unreadCount).toBe(0)
+    expect(rooms.messagesOf('room-boss')).toHaveLength(0)
+
+    hub.state.messages = [
+      {
+        id: 'hist-1',
+        seq: 1,
+        author: 'boss',
+        authorKind: 'boss',
+        kind: 'text',
+        content: ['刷新前的提问'],
+        ts: '2026-12-26T01:00:01Z',
+      },
+      {
+        id: 'hist-2',
+        seq: 2,
+        author: 'cos-1',
+        authorKind: 'cos',
+        kind: 'text',
+        content: ['历史回复一'],
+        ts: '2026-12-26T01:00:02Z',
+      },
+      {
+        id: 'hist-3',
+        seq: 3,
+        author: 'cos-1',
+        authorKind: 'cos',
+        kind: 'text',
+        content: ['历史回复二'],
+        ts: '2026-12-26T01:00:03Z',
+      },
+    ]
+    hub.state.nextSeq = 3
+    hub.releaseMessages()
+    await flushPromises()
+    await nextTick()
+
+    expect(rooms.messagesOf('room-boss')).toHaveLength(3)
+    expect(chat.state).toBe('hidden')
+    expect(chat.unreadCount).toBe(0)
+    expect(wrapper.find('[data-testid="cos-chat-message-context"]').exists()).toBe(false)
+
+    // A genuinely new CoS reply after the baseline still counts as unread.
+    rooms.applyIncomingMessage({
+      roomId: 'room-boss',
+      message: {
+        id: 'new-cos-1',
+        seq: 4,
+        author: 'cos-1',
+        authorKind: 'cos',
+        kind: 'text',
+        content: ['刷新后的新回复'],
+        ts: '2026-12-26T01:00:04Z',
+      },
+    })
+    await nextTick()
+    expect(chat.unreadCount).toBe(1)
+    chat.setOpen(true)
+    await nextTick()
+    expect(chat.unreadCount).toBe(0)
+  })
+
   it('shows the error/offline reason and supports restart plus lightweight model change', async () => {
     const { wrapper, hub } = await mountChat({
       agent: {
@@ -1029,7 +1108,7 @@ describe('Message bubble corner radii (075) and skill tag label (071)', () => {
 })
 
 
-describe('CoSChat # person reference and role wording (072)', () => {
+describe('CoSChat @ person reference and # issue search (108)', () => {
   function seedPeople(): void {
     useAgentsStore().agents = [
       testAgent({ id: 'cos-1', name: 'CoS', role: 'cos' }),
@@ -1039,20 +1118,14 @@ describe('CoSChat # person reference and role wording (072)', () => {
     ]
   }
 
-  it('opens # member candidates (Leader/Niuma, excluding CoS and archived) and no longer opens @', async () => {
+  it('opens @ member candidates (Leader/Niuma, excluding CoS and archived) and keeps # for issues', async () => {
     const { wrapper } = await mountChat()
     seedPeople()
     expect(wrapper.text()).not.toContain('助理 / 文书')
     const composer = wrapper.get('[data-testid="chat-composer"]')
 
-    // @ no longer opens a CoS mention picker.
+    // @ lists real team members only as plain person-ref tokens (no notifications).
     setEditor(wrapper, '@', '@')
-    await composer.trigger('input')
-    await flushPromises()
-    expect(document.body.querySelector('[data-testid="composer-candidates"]')).toBeNull()
-
-    // # lists real team members only.
-    setEditor(wrapper, '#', '#')
     await composer.trigger('input')
     await flushPromises()
     const listbox = document.body.querySelector('[data-testid="composer-candidates"]') as HTMLElement | null
@@ -1069,9 +1142,20 @@ describe('CoSChat # person reference and role wording (072)', () => {
     expect(text).toContain('niuma · 财务')
     expect(text).not.toContain('CoS')
     expect(text).not.toContain('旧周')
+
+    // # opens issue search, never team members (this stub has no issues).
+    setEditor(wrapper, '#', '#')
+    await composer.trigger('input')
+    await flushPromises()
+    const issueList = document.body.querySelector('[data-testid="composer-candidates"]') as HTMLElement | null
+    expect(issueList).toBeTruthy()
+    expect(issueList!.getAttribute('aria-label')).toBe('Issue 候选')
+    expect(issueList!.querySelectorAll('[data-testid="composer-candidate"]')).toHaveLength(0)
+    expect(issueList!.querySelector('[data-testid="composer-candidates-empty"]')).toBeTruthy()
+    expect(issueList!.textContent).not.toContain('小周')
   })
 
-  it('sends "#小周 的模型要改为 xxx" as plain text without any mention notification', async () => {
+  it('sends "@小周 的模型要改为 xxx" as plain text without any mention notification', async () => {
     const { wrapper, hub } = await mountChat()
     seedPeople()
     const editor = wrapper.get('[data-testid="chat-composer"]').element as HTMLElement
@@ -1088,9 +1172,33 @@ describe('CoSChat # person reference and role wording (072)', () => {
     await flushPromises()
 
     expect(hub.state.posts).toHaveLength(1)
-    expect(hub.state.posts[0]!.content).toEqual(['#小周 的模型要改为 xxx'])
+    expect(hub.state.posts[0]!.content).toEqual(['@小周 的模型要改为 xxx'])
     expect(hub.state.posts[0]!.mentions).toBeUndefined()
     expect(JSON.stringify(hub.state.posts[0])).not.toContain('leader-1')
+  })
+
+  it('sends a chosen # issue token with data.issueRefs so cross-project links resolve', async () => {
+    const { wrapper, hub } = await mountChat()
+    const editor = wrapper.get('[data-testid="chat-composer"]').element as HTMLElement
+    editor.innerHTML = ''
+    editor.appendChild(
+      createTokenElement({ type: 'issue', id: 'p1|issue-11', label: '#11 断网记账' }),
+    )
+    editor.appendChild(document.createTextNode('看一下'))
+    Object.defineProperty(editor, 'innerText', {
+      configurable: true,
+      get: () => editor.textContent ?? '',
+    })
+    await wrapper.get('[data-testid="chat-composer"]').trigger('input')
+    await flushPromises()
+    await wrapper.get('[data-testid="chat-send"]').trigger('click')
+    await flushPromises()
+
+    expect(hub.state.posts).toHaveLength(1)
+    expect(hub.state.posts[0]!.content).toEqual(['#11 看一下'])
+    expect(hub.state.posts[0]!.data).toMatchObject({
+      issueRefs: [{ number: 11, projectId: 'p1', issueId: 'issue-11', title: '断网记账' }],
+    })
   })
 })
 
@@ -1133,7 +1241,7 @@ describe('CoSChat issue references and page-flip records (PRD-04)', () => {
     const link = wrapper.get('[data-testid="issue-ref"]')
     expect(link.text()).toBe('#11')
     expect(link.attributes('href')).toBe('/projects/p1/issues/issue-11')
-    expect(link.attributes('title')).toBe('断网记账 · 进行中')
+    expect(link.attributes('title')).toBe('断网记账 · 需求讨论 / 定稿中')
   })
 
   it('uses a Boss message viewUrl as its project context but keeps CoS messages without context plain', async () => {
@@ -1294,5 +1402,81 @@ describe('CoSChat issue references and page-flip records (PRD-04)', () => {
     )
     expect(kinds).toEqual(['m1', 'flip', 'm2'])
     stopSettle()
+  })
+})
+
+describe('CoSChat project switcher header and {project: …} prefix (236)', () => {
+  it('renders the header dropdown from the projects store and defaults to the routed project', async () => {
+    const { wrapper, router } = await mountChat({
+      withRouter: true,
+      path: '/projects/p1/playbook',
+      projects: [
+        testProject({ id: 'p1', name: 'Agent Groups' }),
+        testProject({ id: 'p2', name: 'Other Project' }),
+      ],
+    })
+    const header = wrapper.get('[data-testid="cos-chat-project-header"]')
+    expect(header.text()).toContain('项目')
+    const select = header.get('[data-testid="cos-chat-project-select"]')
+    expect(select.findAll('option').map((option) => option.text())).toEqual([
+      '不指定项目',
+      'Agent Groups',
+      'Other Project',
+    ])
+    expect((select.element as HTMLSelectElement).value).toBe('p1')
+
+    // Follows a route change to another project by default.
+    await router!.push('/projects/p2/playbook')
+    await flushPromises()
+    await nextTick()
+    expect((select.element as HTMLSelectElement).value).toBe('p2')
+  })
+
+  it('prepends {project: <name>} to the sent message and renders it in the bubble', async () => {
+    const { wrapper, hub } = await mountChat({
+      withRouter: true,
+      path: '/projects/p1/playbook',
+      projects: [
+        testProject({ id: 'p1', name: 'Agent Groups' }),
+        testProject({ id: 'p2', name: 'Other Project' }),
+      ],
+    })
+    const select = wrapper.get('[data-testid="cos-chat-project-select"]')
+    expect((select.element as HTMLSelectElement).value).toBe('p1')
+    await select.setValue('p2')
+    await nextTick()
+    expect((select.element as HTMLSelectElement).value).toBe('p2')
+
+    await typeAndSend(wrapper, '<p>这个先做</p>', '这个先做')
+    expect(hub.state.posts).toHaveLength(1)
+    expect(hub.state.posts[0]).toMatchObject({ content: ['{project: Other Project} 这个先做'] })
+    const bubbles = wrapper.findAll('[data-testid="message-item"]')
+    expect(bubbles.at(-1)!.text()).toContain('{project: Other Project} 这个先做')
+  })
+
+  it('sends no prefix when no project is selected, and clearing the select removes it', async () => {
+    const { wrapper, hub } = await mountChat({
+      withRouter: true,
+      path: '/rooms',
+      projects: [testProject({ id: 'p1', name: 'Agent Groups' })],
+    })
+    const select = wrapper.get('[data-testid="cos-chat-project-select"]')
+    expect((select.element as HTMLSelectElement).value).toBe('')
+    await typeAndSend(wrapper, '<p>没有项目</p>', '没有项目')
+    expect(hub.state.posts).toHaveLength(1)
+    expect(hub.state.posts[0]).toMatchObject({ content: ['没有项目'] })
+
+    // A manual pick adds the prefix; clearing it again stops prefixing.
+    await select.setValue('p1')
+    await nextTick()
+    await typeAndSend(wrapper, '<p>有项目</p>', '有项目')
+    expect(hub.state.posts).toHaveLength(2)
+    expect(hub.state.posts[1]).toMatchObject({ content: ['{project: Agent Groups} 有项目'] })
+
+    await select.setValue('')
+    await nextTick()
+    await typeAndSend(wrapper, '<p>又不选</p>', '又不选')
+    expect(hub.state.posts).toHaveLength(3)
+    expect(hub.state.posts[2]).toMatchObject({ content: ['又不选'] })
   })
 })

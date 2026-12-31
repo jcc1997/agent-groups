@@ -18,7 +18,9 @@ import { matchesModelQuery, modelSourceBadge, type ModelOption, type ModelSource
  *   only;
  * - `error` + `retry` surface a failed model-list fetch while keeping the
  *   (possibly stale) candidate list + default/custom entry usable;
- * - `resetKey` (node/runtime switch) clears the search box.
+ * - `resetKey` (node/runtime switch) clears the search box; refreshing the
+ *   `options` list in place keeps the typed search and only re-anchors the
+ *   active row when it falls out of bounds.
  */
 const props = withDefaults(
   defineProps<{
@@ -100,19 +102,36 @@ function optionsHave(id: string): boolean {
 const selectedOption = computed(() => props.options.find((option) => option.id === props.modelValue))
 const selectedLabel = computed(() => selectedOption.value?.label ?? props.modelValue)
 
-// A node/runtime switch (or a refreshed option set) restarts the search.
+// A node/runtime switch restarts the search. Options refreshing in the
+// background (new array reference or new content, same resetKey) must not
+// wipe what the user is typing, so this watches `resetKey` only.
+let resettingSearch = false
 watch(
-  () => [props.resetKey, props.options] as const,
+  () => props.resetKey,
   () => {
+    resettingSearch = search.value !== ''
     search.value = ''
     activeIndex.value = 0
   },
 )
 // Typing makes the first match (or the custom row) the Enter target, so
 // searching "hy4" + Enter picks HY4 Flash instead of the pinned default row.
+// A reset key change clears the box on purpose and keeps the default row active.
 watch(search, () => {
+  if (resettingSearch) {
+    resettingSearch = false
+    return
+  }
   activeIndex.value = rows.value.length > 1 ? 1 : 0
 })
+// Background option refreshes only re-anchor the active row when the current
+// index no longer points at a rendered row (e.g. the matched models vanished).
+watch(
+  () => props.options.map((option) => option.id).join('\n'),
+  () => {
+    if (activeIndex.value >= rows.value.length) activeIndex.value = 0
+  },
+)
 // Keep the keyboard-active row inside the list when rows shrink.
 watch(
   () => rows.value.length,
@@ -220,14 +239,16 @@ function onSearchKeydown(event: KeyboardEvent): void {
     </div>
     <p v-if="props.hint" class="model-hint">{{ props.hint }}</p>
     <div v-if="props.modelValue" class="model-selected" data-testid="model-selected">
-      <span class="model-selected-label">已选 <b>{{ selectedLabel }}</b></span>
-      <span v-if="selectedLabel !== props.modelValue" class="model-selected-id">{{ props.modelValue }}</span>
-      <span
-        v-if="props.source && selectedOption"
-        class="model-badge"
-        :class="`model-badge--${props.source}`"
-        data-testid="model-source-badge"
-      >{{ modelSourceBadge(props.source) }}</span>
+      <div class="model-selected-main">
+        <span class="model-selected-label">已选 <b>{{ selectedLabel }}</b></span>
+        <span v-if="selectedLabel !== props.modelValue" class="model-selected-id">{{ props.modelValue }}</span>
+        <span
+          v-if="props.source && selectedOption"
+          class="model-badge"
+          :class="`model-badge--${props.source}`"
+          data-testid="model-source-badge"
+        >{{ modelSourceBadge(props.source) }}</span>
+      </div>
       <button type="button" class="model-clear" data-testid="model-clear" aria-label="清除已选模型" @click="select('')">×</button>
     </div>
   </div>
@@ -241,7 +262,7 @@ function onSearchKeydown(event: KeyboardEvent): void {
   max-height: 176px;
   overflow-y: auto;
   border: 1px solid var(--hair);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   padding: var(--space-1);
   background: var(--sheet-2);
 }
@@ -254,14 +275,14 @@ function onSearchKeydown(event: KeyboardEvent): void {
   text-align: left;
   border: 0;
   background: none;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   padding: var(--space-1-5) var(--space-2);
-  font-size: 12px;
+  font-size: var(--font-size-md);
   color: var(--ink-2);
   cursor: pointer;
 }
 .model-option.is-active { background: var(--sheet); color: var(--ink); }
-.model-option.is-selected { color: var(--copper-ink); font-weight: 600; }
+.model-option.is-selected { color: var(--copper-ink); font-weight: var(--font-weight-semibold); }
 .model-option-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .model-option-id {
   flex: 1 1 auto;
@@ -271,28 +292,43 @@ function onSearchKeydown(event: KeyboardEvent): void {
   white-space: nowrap;
   color: var(--muted);
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: var(--font-size-xs);
 }
-.model-badge { flex: 0 0 auto; font-size: 9px; line-height: 1.6; padding: 0 var(--space-1-5); border: 1px solid currentColor; border-radius: 999px; }
+.model-badge { flex: 0 0 auto; font-size: var(--font-size-2xs); line-height: var(--line-height-relaxed); padding: 0 var(--space-1-5); border: 1px solid currentColor; border-radius: var(--radius-pill); }
 .model-badge--probe { color: var(--green); }
 .model-badge--catalog { color: var(--amber); }
 .model-note { margin: 0; padding: var(--space-1-5) var(--space-2); font-size: 10.5px; color: var(--muted); }
-.model-error { margin: 0; font-size: 11px; color: var(--red); line-height: 1.6; }
+.model-error { margin: 0; font-size: var(--font-size-sm); color: var(--red); line-height: var(--line-height-relaxed); }
 .model-retry { justify-self: start; }
-.model-hint { margin: 0; font-size: 10.5px; color: var(--muted); line-height: 1.6; }
+.model-hint { margin: 0; font-size: 10.5px; color: var(--muted); line-height: var(--line-height-relaxed); }
 .model-selected {
   display: flex;
   align-items: center;
   gap: var(--space-1-5);
-  flex-wrap: wrap;
   min-width: 0;
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   color: var(--ink-2);
   border: 1px dashed var(--hair-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   padding: var(--space-1-5) var(--space-2);
 }
-.model-selected b { font-weight: 600; color: var(--ink); }
+/* Feedback 219/#36: the text group wraps inside the chip, while the clear ×
+   stays its own right-hand column and is centred on the whole chip height. */
+.model-selected-main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+}
+.model-selected b { font-weight: var(--font-weight-semibold); color: var(--ink); }
+.model-selected-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .model-selected-id {
   min-width: 0;
   overflow: hidden;
@@ -300,8 +336,21 @@ function onSearchKeydown(event: KeyboardEvent): void {
   white-space: nowrap;
   color: var(--muted);
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: var(--font-size-xs);
 }
-.model-clear { flex: 0 0 auto; margin-left: auto; border: 0; background: none; color: var(--muted); font-size: 14px; line-height: 1; cursor: pointer; padding: 0 var(--space-1); }
+.model-clear {
+  flex: 0 0 auto;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: var(--font-size-xl);
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 var(--space-1);
+}
 .model-clear:hover { color: var(--red); }
 </style>

@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 )
 
 type patchRecord struct {
@@ -125,10 +124,6 @@ func newFakeHub(t *testing.T) (*fakeHub, string) {
 	if err != nil {
 		t.Fatalf("load repo skills: %v", err)
 	}
-	rawPB, err := os.ReadFile(filepath.Join(root, repoPlaybookPath))
-	if err != nil {
-		t.Fatalf("read repo playbook: %v", err)
-	}
 	anchors := evaluateAnchorSpecs(root, releaseAnchorSpecs, "")
 	version := ""
 	for _, a := range anchors {
@@ -150,39 +145,33 @@ func newFakeHub(t *testing.T) (*fakeHub, string) {
 	for _, rs := range repoSkills {
 		h.skills[rs.ID] = liveSkill{ID: rs.ID, Name: rs.Title, Body: rs.Body, Enabled: true, CreatedByKind: "platform", UpdatedAt: "2026-12-19T00:00:00Z"}
 	}
-	h.playbook = buildPlaybookPayload(rawPB, repoPlaybookPath, strings.Repeat("a", 40), playbookVersion(rawPB), time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC))
+	// The Hub project Playbook is the single authoritative source; the fake
+	// Hub serves the live Playbook body.
+	h.playbook = sampleLivePlaybook
 	return h, root
 }
 
-func TestPlaybookProvenanceRoundTrip(t *testing.T) {
-	repo := []byte("# Agent Groups 项目运行手册（v3.0）\n\n# Section\n\nbody text\n")
-	commit := strings.Repeat("b", 40)
-	payload := buildPlaybookPayload(repo, repoPlaybookPath, commit, "v3.0", time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC))
-	res := evaluatePlaybook(repo, payload)
-	if !res.OK {
-		t.Fatalf("clean payload should pass: %+v", res.Problems)
+const sampleLivePlaybook = "# Agent Groups Playbook\n\n## Track\n\n- 前端与设计系统\n- 产品与工作流\n\n## Frame\n\n示例正文。\n"
+
+func TestPlaybookLiveAuthority(t *testing.T) {
+	live := sampleLivePlaybook
+	// Non-empty live Hub Playbook → OK (the Hub Playbook is the single
+	// authoritative source; the repo no longer carries a Playbook page).
+	if res := evaluatePlaybook(live); !res.OK {
+		t.Fatalf("non-empty live playbook should pass: %+v", res)
 	}
-	if res.SourceCommit != commit || res.SourceSHA != sha256Hex(repo) || res.Version != "v3.0" || !res.HasProvenance {
-		t.Fatalf("provenance fields not parsed: %+v", res)
+	// Empty live Hub Playbook must fail.
+	if res := evaluatePlaybook(""); res.OK {
+		t.Fatalf("empty live playbook should fail")
 	}
-	// Stale hash (repo changed after sync) must fail.
-	changed := append([]byte("# Agent Groups 项目运行手册（v3.0）\n\nbody changed\n"), '!')
-	if res := evaluatePlaybook(changed, payload); res.OK {
-		t.Fatalf("stale source_sha256 should fail")
+	// Optional provenance block on the live copy is syntax-checked, not required.
+	prov := provenancePrefix + "\nsource_path: docs/information-architecture.md\nsource_commit: " + strings.Repeat("b", 40) + "\nsource_sha256: " + strings.Repeat("c", 64) + "\nplaybook_version: v6.0\nsynced_at: 2026-12-29T00:00:00Z\n-->\n\n" + live
+	if res := evaluatePlaybook(prov); !res.OK || !res.HasProvenance || res.Version != "v6.0" {
+		t.Fatalf("valid optional provenance should pass: %+v", res)
 	}
-	// Content drift after stripping provenance must fail.
-	drift := strings.Replace(payload, "body text", "body text edited", 1)
-	if res := evaluatePlaybook(repo, drift); res.OK {
-		t.Fatalf("body drift should fail")
-	}
-	// Missing provenance must fail.
-	if res := evaluatePlaybook(repo, string(repo)); res.OK {
-		t.Fatalf("missing provenance should fail")
-	}
-	// Bad version must fail.
-	badVersion := strings.Replace(payload, "playbook_version: v3.0", "playbook_version: v2.4", 1)
-	if res := evaluatePlaybook(repo, badVersion); res.OK {
-		t.Fatalf("wrong version should fail")
+	badTime := strings.Replace(prov, "synced_at: 2026-12-29T00:00:00Z", "synced_at: not-a-time", 1)
+	if res := evaluatePlaybook(badTime); res.OK {
+		t.Fatalf("malformed provenance timestamp should fail")
 	}
 }
 
@@ -208,20 +197,13 @@ func TestCheckAgainstFakeHub(t *testing.T) {
 		h.setSkillBody(r.ID, r.Body)
 	}
 
-	// Playbook content drift → exit 1.
+	// Empty live Hub project Playbook → exit 1 (the Hub Playbook is the single authoritative source).
 	h.mu.Lock()
 	orig := h.playbook
-	h.playbook = orig + "\nedited on the live hub\n"
+	h.playbook = ""
 	h.mu.Unlock()
 	if code := runCheck(args); code != 1 {
-		t.Fatalf("playbook drift check code = %d, want 1", code)
-	}
-	// Missing provenance → exit 1.
-	h.mu.Lock()
-	h.playbook = strings.TrimSpace(orig[strings.Index(orig, "-->")+3:])
-	h.mu.Unlock()
-	if code := runCheck(args); code != 1 {
-		t.Fatalf("missing provenance check code = %d, want 1", code)
+		t.Fatalf("empty live playbook check code = %d, want 1", code)
 	}
 	h.mu.Lock()
 	h.playbook = orig
