@@ -272,6 +272,146 @@ check('docs-only change still skips (no race/starter checks)', () => {
   assert.deepEqual(out.plan, []);
 });
 
+const e2eImpactStep = (plan) => planFor(plan, 'e2e-impact');
+const e2eImpactSpecs = (plan) => {
+  const step = e2eImpactStep(plan);
+  if (!step) return [];
+  return step.command.replace(/^.*npx playwright test /, '').split(/\s+/).filter(Boolean);
+};
+
+check('e2e impact: web Composer/skill paths select m7-02-mentions', () => {
+  for (const f of [
+    'web/src/components/ui/Composer.vue',
+    'web/src/components/ui/ComposerCandidates.vue',
+    'web/src/lib/composerTokens.ts',
+    'web/src/lib/composerHtml.ts',
+    'web/src/lib/mentionChips.ts',
+    'web/src/stores/skills.ts',
+    'web/src/api/skills.ts',
+    'web/src/components/ui/SkillChecklist.vue',
+  ]) {
+    const out = buildPlan([f]);
+    const step = e2eImpactStep(out.plan);
+    assert.ok(step, `${f} should schedule e2e-impact (${planIds(out.plan)})`);
+    assert.deepEqual(e2eImpactSpecs(out.plan), ['tests/m7-02-mentions.spec.mjs'], f);
+    assert.ok(step.reason.includes(f), step.reason);
+  }
+});
+
+check('e2e impact: tool registry / tool count paths select p1-f22-legacy-gone', () => {
+  for (const f of [
+    'internal/app/tools.go',
+    'internal/app/tools_work.go',
+    'internal/app/knowledge_tools.go',
+    'internal/app/board_tools.go',
+    'internal/app/agent_tools_m7.go',
+    'internal/app/testenv_test.go',
+    'internal/hub/testenv_test.go',
+  ]) {
+    const out = buildPlan([f]);
+    assert.deepEqual(e2eImpactSpecs(out.plan), ['tests/p1-f22-legacy-gone.spec.mjs'], f);
+  }
+  // any internal/app source that calls registerTool (discovered by the CLI)
+  const dynamic = buildPlan(['internal/app/team.go'], {
+    toolRegistryFiles: ['internal/app/team.go', 'internal/app/agents.go'],
+  });
+  assert.deepEqual(e2eImpactSpecs(dynamic.plan), ['tests/p1-f22-legacy-gone.spec.mjs']);
+  // without the discovered list team.go has no static pattern -> no impact step
+  assert.equal(e2eImpactStep(buildPlan(['internal/app/team.go']).plan), undefined);
+});
+
+check('e2e impact: settings / CoS runtime paths select m7-03-settings-cos', () => {
+  for (const f of [
+    'web/src/components/settings/CoSSection.vue',
+    'web/src/components/settings/NodesSection.vue',
+    'web/src/components/SettingsPage.vue',
+    'web/src/lib/settingsView.ts',
+    'web/src/stores/settings.ts',
+    'web/src/stores/cos.ts',
+    'web/src/api/settings.ts',
+    'web/src/api/cos.ts',
+    'internal/app/cos.go',
+    'internal/app/agents.go',
+    'internal/app/m7_agents.go',
+    'internal/hub/cos_handlers.go',
+    'internal/hub/m7_agent_handlers.go',
+  ]) {
+    const out = buildPlan([f]);
+    assert.deepEqual(e2eImpactSpecs(out.plan), ['tests/m7-03-settings-cos.spec.mjs'], f);
+  }
+});
+
+check('e2e impact: node models / validation paths select m7-03-settings-cos', () => {
+  for (const f of [
+    'internal/app/nodes.go',
+    'internal/app/node_models.go',
+    'internal/app/node_execution.go',
+    'internal/hub/nodes.go',
+    'internal/node/models.go',
+    'internal/node/node.go',
+  ]) {
+    const out = buildPlan([f]);
+    assert.deepEqual(e2eImpactSpecs(out.plan), ['tests/m7-03-settings-cos.spec.mjs'], f);
+  }
+});
+
+check('e2e impact: multiple categories combine into one sorted spec list', () => {
+  const out = buildPlan([
+    'web/src/components/ui/Composer.vue',
+    'internal/app/tools.go',
+    'internal/app/node_models.go',
+  ]);
+  const impact = out.plan.filter((s) => s.id === 'e2e-impact');
+  assert.equal(impact.length, 1, planIds(out.plan).join(','));
+  assert.deepEqual(e2eImpactSpecs(out.plan), [
+    'tests/m7-02-mentions.spec.mjs',
+    'tests/m7-03-settings-cos.spec.mjs',
+    'tests/p1-f22-legacy-gone.spec.mjs',
+  ]);
+  assert.ok(impact[0].command.startsWith('cd test/e2e && E2E_HUB_PORT=46400 npx playwright test '));
+});
+
+check('e2e impact: unrelated web/sqlite/scripts paths do not add an e2e check', () => {
+  for (const f of [
+    'web/src/components/BoardView.vue',
+    'web/src/lib/board.ts',
+    'internal/infra/sqlite/agents_rooms.go',
+    'scripts/changed-checks.mjs',
+  ]) {
+    const out = buildPlan([f]);
+    assert.equal(e2eImpactStep(out.plan), undefined, `${f}: ${planIds(out.plan)}`);
+  }
+});
+
+check('e2e impact: dedupes specs already scheduled by an e2e-tests change', () => {
+  // changing the spec itself already runs it via e2e-spec
+  const specOnly = buildPlan(['test/e2e/tests/m7-02-mentions.spec.mjs']);
+  assert.deepEqual(planIds(specOnly.plan), ['e2e-node-check', 'e2e-spec']);
+  // a Composer change + that spec change must not schedule m7-02 twice
+  const mixed = buildPlan(['test/e2e/tests/m7-02-mentions.spec.mjs', 'web/src/components/ui/Composer.vue']);
+  assert.equal(e2eImpactStep(mixed.plan), undefined, planIds(mixed.plan).join(','));
+  assert.equal(
+    mixed.plan.filter((s) => s.command.includes('npx playwright test') && s.command.includes('tests/m7-02-mentions.spec.mjs'))
+      .length,
+    1,
+    mixed.plan.map((s) => s.command).join('\n'),
+  );
+  // an unrelated changed spec keeps the impact spec as a separate step
+  const other = buildPlan(['test/e2e/tests/p1-f14-page-edit.spec.mjs', 'web/src/components/ui/Composer.vue']);
+  assert.deepEqual(e2eImpactSpecs(other.plan), ['tests/m7-02-mentions.spec.mjs']);
+});
+
+check('e2e impact keeps -race / starter contract / fallback behavior intact', () => {
+  const knowledge = buildPlan(['internal/app/knowledge_tools.go']);
+  assert.ok(planFor(knowledge.plan, 'go-test-race-app'), planIds(knowledge.plan).join(','));
+  assert.ok(planFor(knowledge.plan, 'go-test-starter-contract'), planIds(knowledge.plan).join(','));
+  assert.deepEqual(e2eImpactSpecs(knowledge.plan), ['tests/p1-f22-legacy-gone.spec.mjs']);
+  // fallback plans never get impact checks appended
+  const fallback = buildPlan(Array.from({ length: 7 }, (_, i) => `internal/app/tools${i}.go`));
+  assert.equal(fallback.fallback, 'full');
+  assert.deepEqual(planIds(fallback.plan), ['make-check', 'make-test-contract']);
+});
+
 check('e2e-tests change: node --check + the changed spec', () => {
   const out = buildPlan(['test/e2e/tests/p1-f14-page-edit.spec.mjs']);
   assert.deepEqual(out.modules, ['e2e-tests']);
