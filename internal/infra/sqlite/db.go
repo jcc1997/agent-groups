@@ -197,6 +197,14 @@ ALTER TABLE tasks ADD COLUMN done_source TEXT;
 UPDATE tasks SET done_at = (SELECT MIN(a.created_at) FROM audit_log a WHERE a.target = tasks.id AND a.action = 'task.complete'), done_source = 'audit' WHERE status = 'done' AND done_at IS NULL AND EXISTS (SELECT 1 FROM audit_log a WHERE a.target = tasks.id AND a.action = 'task.complete');
 UPDATE tasks SET done_at = (SELECT MIN(a.created_at) FROM audit_log a WHERE a.target = tasks.id AND a.action IN ('task.status', 'task.update') AND json_extract(a.detail, '$.status') = 'done'), done_source = 'audit' WHERE status = 'done' AND done_at IS NULL AND EXISTS (SELECT 1 FROM audit_log a WHERE a.target = tasks.id AND a.action IN ('task.status', 'task.update') AND json_extract(a.detail, '$.status') = 'done');`,
 	},
+	{
+		version: 106,
+		name:    "agent runtime started_at",
+		// When the agent's runtime last came up (starting -> idle/running). Set
+		// by the status writers; no backfill, so pre-existing agents stay NULL
+		// (unknown) rather than borrowing updated_at.
+		sql: `ALTER TABLE agents ADD COLUMN runtime_started_at TEXT;`,
+	},
 }
 
 func latestVersion(migs []migration) int {

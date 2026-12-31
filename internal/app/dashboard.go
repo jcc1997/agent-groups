@@ -274,13 +274,16 @@ func (a *App) DashboardLeaders(ctx context.Context, projectID string) (shared.Da
 		} else {
 			return out, internal(uerr)
 		}
-		if since, ok := dashboardParseTime(ag.UpdatedAt); ok {
+		// Uptime counts from the recorded runtime start; with no record it stays
+		// null rather than guessing from updated_at.
+		if since, ok := dashboardParseTime(ag.RuntimeStartedAt); ok {
 			secs := int64(now.Sub(since).Seconds())
 			if secs < 0 {
 				secs = 0
 			}
-			row.UptimeSeconds = secs
-			row.Since = ag.UpdatedAt
+			row.UptimeSeconds = &secs
+			started := ag.RuntimeStartedAt
+			row.Since = &started
 		}
 		out.Leaders = append(out.Leaders, row)
 	}

@@ -113,12 +113,15 @@ func TestDashboardLeadersProjectFilterAndGlobalFields(t *testing.T) {
 	if err := env.store.CreateNode(ctx, shared.Node{ID: "node1", Name: "node-one", CreatedAt: "2026-12-01T00:00:00Z"}); err != nil {
 		t.Fatalf("seed node: %v", err)
 	}
-	// Leader L1: 2h since its last status update -> uptime 7200s.
+	// Leader L1 starts its runtime at 10:00 via starting->idle, so uptime is 7200s at 12:00.
 	dashSeedAgent(t, env, shared.Agent{
-		ID: "lead1", Role: shared.RoleLeader, Name: "Leader One", Status: shared.AgentIdle,
+		ID: "lead1", Role: shared.RoleLeader, Name: "Leader One", Status: shared.AgentStarting,
 		Runtime: shared.RuntimeCodex, Model: "model-x", NodeID: "node1",
-		UpdatedAt: "2026-12-31T10:00:00Z",
+		UpdatedAt: "2026-12-31T09:55:00Z",
 	}, "{}")
+	if _, err := env.store.UpdateAgentStatusFrom(ctx, "lead1", shared.AgentIdle, "", "2026-12-31T10:00:00Z", []string{shared.AgentStarting}); err != nil {
+		t.Fatalf("start lead1 runtime: %v", err)
+	}
 	dashSeedAgent(t, env, shared.Agent{
 		ID: "lead2", Role: shared.RoleLeader, Name: "Leader Two", Status: shared.AgentRunning,
 	}, "{}")
@@ -175,11 +178,15 @@ func TestDashboardLeadersProjectFilterAndGlobalFields(t *testing.T) {
 	if l1.Token.Total != 15 || l1.Token.Input != 10 || l1.Token.Output != 3 || l1.Token.Reasoning != 2 {
 		t.Fatalf("lead1 token = %+v, want total 15 (10+3+2, cache excluded)", l1.Token)
 	}
-	if l1.UptimeSeconds != 7200 {
-		t.Fatalf("lead1 uptime = %d, want 7200", l1.UptimeSeconds)
+	if l1.UptimeSeconds == nil || *l1.UptimeSeconds != 7200 || l1.Since == nil || *l1.Since != "2026-12-31T10:00:00Z" {
+		t.Fatalf("lead1 uptime = %v since=%v, want 7200s since 10:00", l1.UptimeSeconds, l1.Since)
 	}
 	if byID["lead2"].CurrentIssueCount != 1 {
 		t.Fatalf("lead2 all currentIssueCount = %d, want 1 (i5)", byID["lead2"].CurrentIssueCount)
+	}
+	// lead2 never recorded a runtime start: uptime and since are null, not 0.
+	if byID["lead2"].UptimeSeconds != nil || byID["lead2"].Since != nil {
+		t.Fatalf("lead2 uptime = %v since=%v, want null without a recorded start", byID["lead2"].UptimeSeconds, byID["lead2"].Since)
 	}
 
 	// Project p1: only project-scoped counts narrow; global columns stay.
@@ -195,7 +202,7 @@ func TestDashboardLeadersProjectFilterAndGlobalFields(t *testing.T) {
 	if l1.CurrentIssueCount != 1 || l1.NiumaCount != 1 {
 		t.Fatalf("lead1 p1 counts = issue %d niuma %d, want 1/1", l1.CurrentIssueCount, l1.NiumaCount)
 	}
-	if l1.Token.Total != 15 || l1.UptimeSeconds != 7200 || l1.Runtime != shared.RuntimeCodex {
+	if l1.Token.Total != 15 || l1.UptimeSeconds == nil || *l1.UptimeSeconds != 7200 || l1.Runtime != shared.RuntimeCodex {
 		t.Fatalf("lead1 p1 global fields changed: %+v", l1)
 	}
 	if byID["lead2"].CurrentIssueCount != 0 {

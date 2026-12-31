@@ -103,7 +103,12 @@ func TestTaskCreatedDoneStampsDoneAt(t *testing.T) {
 func TestTaskDoneAtBackfillFromAudit(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hub.db")
 	// Build a v104 database (everything before the done_at migration).
-	pre := migrations[:len(migrations)-1]
+	var pre []migration
+	for _, m := range migrations {
+		if m.version <= 104 {
+			pre = append(pre, m)
+		}
+	}
 	if pre[len(pre)-1].version != 104 {
 		t.Fatalf("expected v104 to be the last pre-done_at migration, got v%d", pre[len(pre)-1].version)
 	}

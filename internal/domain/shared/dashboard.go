@@ -50,11 +50,12 @@ type DashboardLeader struct {
 	Runtime           string               `json:"runtime,omitempty"`
 	Model             string               `json:"model,omitempty"`
 	Token             DashboardLeaderToken `json:"token"`
-	// UptimeSeconds/Since measure the time since the agent's last status or
-	// session change (agent.updated_at); there is no dedicated per-agent
-	// process-start timestamp in the schema.
-	UptimeSeconds int64  `json:"uptimeSeconds"`
-	Since         string `json:"since,omitempty"`
+	// UptimeSeconds/Since measure how long the leader's runtime has been up,
+	// from agents.runtime_started_at. Both are null when no start is recorded
+	// (for example agents that predate the column); they are never inferred
+	// from updated_at.
+	UptimeSeconds *int64  `json:"uptimeSeconds"`
+	Since         *string `json:"since"`
 }
 
 // DashboardLeaders is GET /api/v1/dashboard/leaders.

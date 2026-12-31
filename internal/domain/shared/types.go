@@ -237,6 +237,9 @@ type Agent struct {
 	CreatedAt  string `json:"createdAt"`
 	UpdatedAt  string `json:"updatedAt"`
 	ArchivedAt string `json:"archivedAt,omitempty"`
+	// RuntimeStartedAt is when the runtime last came up (starting -> idle or
+	// running). Empty when unknown; cleared on starting/stopped/error/archived.
+	RuntimeStartedAt string `json:"runtimeStartedAt,omitempty"`
 	// M6.4 read-only runtime projections (never persisted; filled by decorateAgent
 	// in node mode): ProcessState is the node's latest snapshot/ack state
 	// (active|sleeping|stopped; empty = unknown), SessionState is derived
