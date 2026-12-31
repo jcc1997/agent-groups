@@ -7,6 +7,7 @@ import {
   formatWaitDuration,
   leaderStatusDot,
   leaderStatusLabel,
+  pendingTargetLabel,
   seriesChartValues,
 } from '../../src/lib/dashboard'
 
@@ -71,47 +72,49 @@ describe('dashboard chart geometry', () => {
   })
 })
 
-describe('dashboard pending links', () => {
-  it('prefers an in-site url, then the request message, then the target issue', () => {
+describe('dashboard pending links and targets', () => {
+  it('uses the P2b link, falls back to the request message, and keeps external links', () => {
     expect(
       dashboardPendingPath({
         kind: 'handback',
-        summary: '',
+        body: '',
         link: '/rooms/r1?thread=m1',
-        url: 'https://example.com/elsewhere',
         requestMessageId: 'm1',
         roomId: 'r1',
       }),
     ).toBe('/rooms/r1?thread=m1')
 
     expect(
-      dashboardPendingPath({
-        kind: 'final_rollup',
-        summary: '',
-        url: '/projects/p1/issues/i1',
-        messageId: 'm1',
-        roomId: 'r1',
-      }),
-    ).toBe('/projects/p1/issues/i1')
-
-    expect(
-      dashboardPendingPath({ kind: 'handback', summary: '', messageId: 'm1', roomId: 'r1' }),
+      dashboardPendingPath({ kind: 'handback', body: '', requestMessageId: 'm1', roomId: 'r1' }),
     ).toBe('/rooms/r1#msg-m1')
 
     expect(
-      dashboardPendingPath({
-        kind: 'proposal',
-        summary: '',
-        targetType: 'issue',
-        targetId: 'iss-1',
-        projectId: 'p1',
-      }),
-    ).toBe('/projects/p1/issues/iss-1')
-
-    expect(
-      dashboardPendingPath({ kind: 'proposal', summary: '', url: 'https://example.com/x' }),
+      dashboardPendingPath({ kind: 'proposal', body: '', link: 'https://example.com/x' }),
     ).toBe('https://example.com/x')
 
-    expect(dashboardPendingPath({ kind: 'proposal', summary: '' })).toBe('')
+    expect(dashboardPendingPath({ kind: 'proposal', body: '' })).toBe('')
+  })
+
+  it('derives the target label from issue/task number + title fields', () => {
+    expect(
+      pendingTargetLabel({
+        kind: 'final_rollup',
+        body: '',
+        issueNumber: 100,
+        issueTitle: 'UI feedback',
+      }),
+    ).toBe('#100 UI feedback')
+    expect(
+      pendingTargetLabel({
+        kind: 'handback',
+        body: '',
+        issueNumber: 100,
+        issueTitle: 'UI feedback',
+        taskNumber: 3,
+        taskTitle: '修 bug',
+      }),
+    ).toBe('#100 UI feedback · task #3 修 bug')
+    expect(pendingTargetLabel({ kind: 'proposal', body: '', taskNumber: 2 })).toBe('task #2')
+    expect(pendingTargetLabel({ kind: 'proposal', body: '' })).toBe('')
   })
 })

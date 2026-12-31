@@ -89,28 +89,39 @@ describe('dashboard normalizers', () => {
     ])
   })
 
-  it('normalizes pending requests with nested targets and kind aliases', () => {
+  it('normalizes #92 P2b pending requests (requestMessageId/body/issue/task/age/link)', () => {
     const pending = normalizeDashboardPendingRequest({
-      message_id: 'msg-1',
+      request_message_id: 'msg-1',
       room_id: 'room-1',
-      request_kind: 'final_rollup',
+      kind: 'final_rollup',
       title: '请求验收',
       body: '请验收 #100',
       author_name: '小王',
-      target: { type: 'issue', id: 'iss-1', project_id: 'proj-1', title: '#100 UI' },
+      issue_id: 'iss-1',
+      issue_number: 100,
+      issue_title: 'UI feedback',
       created_at: '2026-12-31T07:00:00Z',
+      age_seconds: 3600,
+      age: '1 小时',
+      stale: false,
+      status: 'pending',
+      link: '/rooms/room-1?thread=msg-1',
     })
     expect(pending).toMatchObject({
-      messageId: 'msg-1',
+      requestMessageId: 'msg-1',
       roomId: 'room-1',
       kind: 'final_rollup',
       title: '请求验收',
-      summary: '请验收 #100',
+      body: '请验收 #100',
       authorName: '小王',
-      targetType: 'issue',
-      targetId: 'iss-1',
-      projectId: 'proj-1',
-      targetLabel: '#100 UI',
+      issueId: 'iss-1',
+      issueNumber: 100,
+      issueTitle: 'UI feedback',
+      ageSeconds: 3600,
+      age: '1 小时',
+      stale: false,
+      status: 'pending',
+      link: '/rooms/room-1?thread=msg-1',
     })
   })
 
@@ -151,28 +162,27 @@ describe('dashboard normalizers', () => {
       requestMessageId: 'msg-9',
       roomId: 'room-2',
       title: '验收',
-      summary: '请验收',
+      body: '请验收',
       authorName: '小王',
-      targetIssueIds: ['iss-1'],
       issueId: 'iss-1',
       issueNumber: 100,
       issueTitle: 'UI feedback',
-      projectId: 'proj-1',
       createdAt: '2026-12-31T06:00:00Z',
       age: '2 小时',
       stale: true,
-      link: '/rooms/room-2#msg-msg-9',
+      link: '/rooms/room-2?thread=msg-9',
     })
     expect(pending).toMatchObject({
       requestMessageId: 'msg-9',
-      messageId: 'msg-9',
+      roomId: 'room-2',
       title: '验收',
-      targetType: 'issue',
-      targetId: 'iss-1',
-      targetLabel: '#100 UI feedback',
+      body: '请验收',
+      issueId: 'iss-1',
+      issueNumber: 100,
+      issueTitle: 'UI feedback',
       age: '2 小时',
       stale: true,
-      url: '/rooms/room-2#msg-msg-9',
+      link: '/rooms/room-2?thread=msg-9',
     })
 
     const handback = normalizeDashboardPendingRequest({
@@ -187,12 +197,12 @@ describe('dashboard normalizers', () => {
       status: 'pending',
     })
     expect(handback).toMatchObject({
-      targetType: 'task',
-      targetId: 'task-1',
       issueId: 'iss-1',
+      taskId: 'task-1',
+      taskNumber: 3,
+      taskTitle: '修 bug',
       status: 'pending',
     })
-    expect(handback?.targetLabel).toContain('#100 · task #3 修 bug')
   })
 })
 

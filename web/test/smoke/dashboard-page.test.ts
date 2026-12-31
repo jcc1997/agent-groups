@@ -77,24 +77,30 @@ const SERIES = {
 const PENDING = [
   {
     kind: 'final_rollup',
-    title: '验收 #100',
-    summary: '请验收 #100',
-    authorName: '小王',
-    targetType: 'issue',
-    targetId: 'iss-1',
-    targetLabel: '#100 UI',
-    projectId: 'proj-1',
-    createdAt: new Date(NOW - 2 * HOUR).toISOString(),
     requestMessageId: 'msg-1',
     roomId: 'room-1',
+    title: '验收 #100',
+    body: '请验收 #100',
+    authorName: '小王',
+    issueId: 'iss-1',
+    issueNumber: 100,
+    issueTitle: 'UI',
+    createdAt: new Date(NOW - 2 * HOUR).toISOString(),
+    age: '2 小时',
+    stale: false,
+    status: 'pending',
+    link: '/rooms/room-1?thread=msg-1',
   },
   {
     kind: 'proposal',
+    requestMessageId: 'msg-2',
+    roomId: 'room-2',
     title: '新需求',
-    summary: '没有项目归属',
+    body: '提案摘要',
     authorName: '小李',
-    targetType: 'proposal',
-    targetId: 'p-1',
+    taskId: 'task-1',
+    taskNumber: 3,
+    taskTitle: '修 bug',
     createdAt: new Date(NOW - 30 * 60 * 1000).toISOString(),
   },
 ]
@@ -170,9 +176,10 @@ describe('DashboardPage', () => {
     expect(pendingRows[0]!.text()).toContain('请验收 #100')
     expect(pendingRows[0]!.text()).toContain('小王')
     expect(pendingRows[0]!.text()).toContain('#100 UI')
-    expect(pendingRows[1]!.text()).toContain('无项目')
+    expect(pendingRows[0]!.text()).toContain('等待 2 小时')
+    expect(pendingRows[1]!.text()).toContain('task #3 修 bug')
     await pendingRows[0]!.trigger('click')
-    expect(onNavigate).toHaveBeenCalledWith('/rooms/room-1#msg-msg-1')
+    expect(onNavigate).toHaveBeenCalledWith('/rooms/room-1?thread=msg-1')
   })
 
   it('re-fetches project-scoped sections and keeps the global summary untouched when filters change', async () => {

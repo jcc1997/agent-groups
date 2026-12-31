@@ -151,23 +151,38 @@ export function chartTimeLabel(at: string, range: DashboardRange): string {
 
 /** In-site link to jump to a pending request's message or target issue. */
 export function dashboardPendingPath(item: DashboardPendingRequest): string {
-  const canonical = (item.link ?? '').trim()
-  if (canonical.startsWith('/') && !canonical.startsWith('//')) return canonical
-  const explicit = (item.url ?? '').trim()
-  if (explicit.startsWith('/') && !explicit.startsWith('//')) return explicit
+  const link = (item.link ?? '').trim()
+  if (link.startsWith('/') && !link.startsWith('//')) return link
   const viaMessage = pendingRequestTarget({
-    messageId: item.messageId ?? item.id ?? item.requestMessageId,
+    messageId: item.requestMessageId,
     roomId: item.roomId,
-    url: item.url,
+    url: link,
   })
   if (viaMessage) return viaMessage
-  if (canonical.startsWith('http://') || canonical.startsWith('https://')) return canonical
-  if (explicit.startsWith('http://') || explicit.startsWith('https://')) return explicit
-  const issueId = item.issueId ?? (item.targetType === 'task' ? undefined : item.targetId)
-  if (issueId && item.projectId) {
-    return `/projects/${encodeURIComponent(item.projectId)}/issues/${encodeURIComponent(issueId)}`
-  }
+  if (link.startsWith('http://') || link.startsWith('https://')) return link
   return ''
+}
+
+/** Display label for the request target: issue ref/title and/or task ref/title. */
+export function pendingTargetLabel(item: DashboardPendingRequest): string {
+  const issueRef = item.issueNumber ? `#${item.issueNumber}` : ''
+  const issuePart = item.issueTitle
+    ? issueRef
+      ? `${issueRef} ${item.issueTitle}`
+      : item.issueTitle
+    : issueRef
+  const taskRef = item.taskNumber ? `task #${item.taskNumber}` : ''
+  const taskPart = item.taskTitle
+    ? taskRef
+      ? `${taskRef} ${item.taskTitle}`
+      : item.taskTitle
+    : taskRef
+  return [issuePart, taskPart].filter(Boolean).join(' · ')
+}
+
+/** Body summary text (P2b `body`). */
+export function pendingSummaryText(item: DashboardPendingRequest): string {
+  return (item.body ?? '').trim()
 }
 
 export function pendingKindLabel(kind: string | undefined): string {

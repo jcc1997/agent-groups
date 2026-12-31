@@ -23,6 +23,8 @@ import {
   leaderStatusDot,
   leaderStatusLabel,
   pendingKindLabel,
+  pendingSummaryText,
+  pendingTargetLabel,
   pendingWaitLabel,
   seriesChartValues,
 } from '../../lib/dashboard'
@@ -110,11 +112,6 @@ const issuePoints = computed(() => seriesChartValues(series.value.points, 'issue
 const taskPoints = computed(() => seriesChartValues(series.value.points, 'taskThroughput'))
 const tokenPoints = computed(() => seriesChartValues(series.value.points, 'token'))
 
-const visiblePending = computed(() => {
-  if (!projectId.value) return pending.value
-  return pending.value.filter((item) => item.projectId === projectId.value)
-})
-
 function leaderResource(leader: DashboardLeader): string {
   const parts = [leader.nodeName, leader.runtime, leader.model].filter(Boolean)
   return parts.length ? parts.join(' · ') : '—'
@@ -124,15 +121,9 @@ function pendingPath(item: DashboardPendingRequest): string {
   return dashboardPendingPath(item)
 }
 
-function pendingTarget(item: DashboardPendingRequest): string {
-  if (item.targetLabel) return item.targetLabel
-  if (item.targetId) return item.targetId
-  return ''
-}
-
 function pendingSummary(item: DashboardPendingRequest): string {
   const title = (item.title ?? '').trim()
-  const summary = (item.summary ?? '').trim()
+  const summary = pendingSummaryText(item)
   if (!summary || summary === title) return ''
   return summary
 }
@@ -143,10 +134,8 @@ function pendingWait(item: DashboardPendingRequest): string {
 
 function pendingKey(item: DashboardPendingRequest): string {
   return (
-    item.id ||
-    item.messageId ||
     item.requestMessageId ||
-    `${item.kind}:${item.targetType ?? ''}:${item.targetId ?? item.createdAt ?? ''}`
+    `${item.kind}:${item.issueId ?? ''}:${item.taskId ?? item.createdAt ?? ''}`
   )
 }
 
@@ -410,12 +399,12 @@ onBeforeUnmount(() => {
         <Skeleton variant="row" :count="2" />
       </div>
       <EmptyState
-        v-else-if="!visiblePending.length"
+        v-else-if="!pending.length"
         title="没有待审批"
         data-testid="dash-pending-empty"
       />
       <ul v-else class="dash-pending-list">
-        <li v-for="item in visiblePending" :key="pendingKey(item)">
+        <li v-for="item in pending" :key="pendingKey(item)">
           <button
             type="button"
             class="dash-pending-row"
@@ -425,14 +414,13 @@ onBeforeUnmount(() => {
           >
             <Tag :alert="item.kind === 'final_rollup'">{{ pendingKindLabel(item.kind) }}</Tag>
             <span class="dash-pending-main">
-              <span class="dash-pending-title">{{ item.title || item.summary || '待审批请求' }}</span>
+              <span class="dash-pending-title">{{ item.title || item.body || '待审批请求' }}</span>
               <span v-if="pendingSummary(item)" class="dash-pending-summary">
                 {{ pendingSummary(item) }}
               </span>
               <span class="dash-pending-meta">
                 <span v-if="item.authorName">{{ item.authorName }}</span>
-                <span v-if="pendingTarget(item)">{{ pendingTarget(item) }}</span>
-                <span v-if="!item.projectId">无项目</span>
+                <span v-if="pendingTargetLabel(item)">{{ pendingTargetLabel(item) }}</span>
                 <span v-if="item.createdAt">提交 {{ formatMeetingTime(item.createdAt) }}</span>
                 <span>等待 {{ pendingWait(item) }}</span>
                 <span v-if="item.stale">较久未处理</span>

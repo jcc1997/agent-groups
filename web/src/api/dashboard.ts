@@ -48,33 +48,31 @@ export interface DashboardSeries {
   points: DashboardSeriesPoint[]
 }
 
-/** Pending Final Rollup / Proposal / Handback request, read-only. */
+/**
+ * Pending Final Rollup / Proposal / Handback request, read-only.
+ * Mirrors the #92 P2b `PendingRequest` fields (no invented targetType/targetLabel).
+ */
 export interface DashboardPendingRequest {
   kind: string
-  /** Request message id (the row's stable id). */
-  id?: string
-  /** #92 P2b canonical request message id. */
   requestMessageId?: string
+  roomId?: string
   title?: string
-  summary: string
+  body: string
   authorId?: string
   authorName?: string
-  targetType?: string
-  targetId?: string
-  targetLabel?: string
   issueId?: string
-  projectId?: string
+  issueNumber?: number
+  issueTitle?: string
+  taskId?: string
+  taskNumber?: number
+  taskTitle?: string
   createdAt?: string
-  /** Server-formatted wait duration (preferred when present). */
-  age?: string
   ageSeconds?: number
+  age?: string
   stale?: boolean
   status?: string
-  messageId?: string
-  roomId?: string
-  /** #92 P2b canonical in-site link (e.g. /rooms/{room}?thread={messageId}). */
+  /** Canonical in-site link (e.g. /rooms/{room}?thread={requestMessageId}). */
   link?: string
-  url?: string
 }
 
 export function normalizeDashboardRange(value: unknown): DashboardRange {
@@ -300,43 +298,8 @@ export function normalizeDashboardPendingRequest(
 ): DashboardPendingRequest | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined
   const record = raw as Record<string, unknown>
-  const target = asRecord(pick(record, 'target'))
   const kind = (pickString(record, 'kind', 'requestKind', 'request_kind', 'type') ?? '').trim()
-  const issueId = pickString(record, 'issueId', 'issue_id') ?? pickString(target, 'issueId')
-  const targetTaskId =
-    pickString(record, 'targetTaskId', 'target_task_id', 'taskId', 'task_id') ??
-    pickString(target, 'taskId')
-  const issueTitle = pickString(record, 'issueTitle', 'issue_title') ?? pickString(target, 'title')
-  const taskTitle = pickString(record, 'taskTitle', 'task_title')
-  const issueNumber = pickNumber(record, 'issueNumber', 'issue_number')
-  const taskNumber = pickNumber(record, 'taskNumber', 'task_number')
-  const targetIssueIdsRaw = pick(record, 'targetIssueIds', 'target_issue_ids')
-  const targetIssueIds = Array.isArray(targetIssueIdsRaw)
-    ? targetIssueIdsRaw.map((value) => String(value)).filter(Boolean)
-    : []
-  const explicitType = pickString(record, 'targetType', 'target_type') ?? pickString(target, 'type', 'kind')
-  const targetType =
-    explicitType ??
-    (targetTaskId || taskTitle || taskNumber ? 'task' : issueId || issueTitle || issueNumber ? 'issue' : undefined)
-  const targetId = targetTaskId ?? issueId ?? pickString(target, 'id') ?? (targetIssueIds.length === 1 ? targetIssueIds[0] : undefined)
-  function issueLabel(): string | undefined {
-    const issueRef = issueNumber ? `#${issueNumber}` : ''
-    if (taskTitle) {
-      const taskLabel = taskNumber ? `task #${taskNumber} ${taskTitle}` : taskTitle
-      if (issueTitle) return `${issueRef || issueTitle} · ${taskLabel}`
-      if (issueRef) return `${issueRef} · ${taskLabel}`
-      return taskLabel
-    }
-    if (issueTitle) return issueRef ? `${issueRef} ${issueTitle}` : issueTitle
-    if (issueNumber) return issueRef
-    if (taskNumber) return `task #${taskNumber}`
-    if (targetIssueIds.length > 1) return `${targetIssueIds.length} 个 issue`
-    return undefined
-  }
-  const targetLabel =
-    pickString(record, 'targetLabel', 'target_label') ?? issueLabel() ?? pickString(target, 'label')
-  const summary = pickString(record, 'summary', 'body', 'text') ?? ''
-  const messageId = pickString(
+  const requestMessageId = pickString(
     record,
     'requestMessageId',
     'request_message_id',
@@ -344,29 +307,27 @@ export function normalizeDashboardPendingRequest(
     'message_id',
     'id',
   )
+  const issueId = pickString(record, 'issueId', 'issue_id')
   return {
     kind: kind || 'request',
-    id: messageId,
-    requestMessageId: messageId,
-    title: pickString(record, 'title', 'subject') ?? targetLabel,
-    summary: summary || targetLabel || '',
+    requestMessageId,
+    roomId: pickString(record, 'roomId', 'room_id'),
+    title: pickString(record, 'title', 'subject'),
+    body: pickString(record, 'body', 'summary', 'text') ?? '',
     authorId: pickString(record, 'authorId', 'author_id'),
     authorName: pickString(record, 'authorName', 'author_name', 'author'),
-    targetType,
-    targetId,
-    targetLabel,
     issueId,
-    projectId:
-      pickString(record, 'projectId', 'project_id') ?? pickString(target, 'projectId', 'project_id'),
+    issueNumber: pickNumber(record, 'issueNumber', 'issue_number'),
+    issueTitle: pickString(record, 'issueTitle', 'issue_title'),
+    taskId: pickString(record, 'taskId', 'task_id'),
+    taskNumber: pickNumber(record, 'taskNumber', 'task_number'),
+    taskTitle: pickString(record, 'taskTitle', 'task_title'),
     createdAt: pickString(record, 'createdAt', 'created_at', 'submittedAt', 'submitted_at'),
-    age: pickString(record, 'age'),
     ageSeconds: pickNumber(record, 'ageSeconds', 'age_seconds'),
+    age: pickString(record, 'age'),
     stale: pickBool(record, 'stale') === true,
     status: pickString(record, 'status'),
-    messageId,
-    roomId: pickString(record, 'roomId', 'room_id'),
-    link: pickString(record, 'link', 'href'),
-    url: pickString(record, 'url', 'link', 'href'),
+    link: pickString(record, 'link', 'url', 'href'),
   }
 }
 
