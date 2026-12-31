@@ -2114,3 +2114,11 @@ pre.md-mermaid-fallback { border-color: var(--hair-strong); }
   .app-desktop .nav-resizer { display: none; }
   .main { padding-bottom: calc(56px + var(--space-4) + var(--safe-bottom, 0px)); }
 }
+
+/* issue #125 M6: while the CoS draft bar is collapsed above the MobileNav,
+   lift the phone room page so its composer stays clear of that bar. */
+@media (max-width: 720px) {
+  body:has(.cos-chat[data-cos-chat-state="collapsed"]) .leader-page:has(.room) {
+    padding-bottom: 44px;
+  }
+}
