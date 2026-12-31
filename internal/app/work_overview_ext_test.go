@@ -53,7 +53,10 @@ func TestWorkOverviewIssueStageAndFields(t *testing.T) {
 	f := newWorkDecisionEnv(t)
 	now := nowString()
 
-	issueA := f.seedIssue(f.p1, f.leader, "Issue A", func(i *shared.Issue) { i.UpdatedAt = "2026-02-01T00:00:00Z" })
+	issueA := f.seedIssue(f.p1, f.leader, "Issue A", func(i *shared.Issue) {
+		i.Status = shared.IssueInProgress
+		i.UpdatedAt = "2026-02-01T00:00:00Z"
+	})
 	f.seedTask(issueA.ID, f.niuma, "task a1", func(task *shared.Task) {
 		task.Status = shared.TaskDone
 		task.Branch = "feat/a1"
@@ -67,13 +70,19 @@ func TestWorkOverviewIssueStageAndFields(t *testing.T) {
 		task.UpdatedAt = "2026-02-02T00:00:00Z"
 	})
 
-	issueB := f.seedIssue(f.p1, f.leader, "Issue B", func(i *shared.Issue) { i.UpdatedAt = now })
+	issueB := f.seedIssue(f.p1, f.leader, "Issue B", func(i *shared.Issue) {
+		i.Status = shared.IssueInProgress
+		i.UpdatedAt = now
+	})
 	f.seedTask(issueB.ID, f.niuma, "task b1", func(task *shared.Task) {
 		task.Status = shared.TaskDone
 		task.UpdatedAt = now
 	})
 
-	issueC := f.seedIssue(f.p1, f.leader, "Issue C", func(i *shared.Issue) { i.UpdatedAt = now })
+	issueC := f.seedIssue(f.p1, f.leader, "Issue C", func(i *shared.Issue) {
+		i.Status = shared.IssueInProgress
+		i.UpdatedAt = now
+	})
 	workSendRequest(t, f.e, f.leader, f.leaderRoom, shared.RequestKindFinalRollup, map[string]any{
 		"body": "please accept", "issueIds": []string{issueC.ID},
 	})
