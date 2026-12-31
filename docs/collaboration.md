@@ -65,6 +65,17 @@ Leader 和 Niuma 的共同/角色提示词与人格只出现 CoS，不出现 Bos
 
 固定 L0 的协作词汇（[glossary.md](glossary.md)）：**Frame / Brief / Swarm / Handback / Rollup / Playbook**。其中 `Swarm` 是 leader 的并行打法（不是平台工具/对象），`Rollup` 默认是**按任务逐项状态**的持续汇报（验收 Rollup 是冻结快照的另一件产物），`Handback` 是 niuma 交付回复（替代旧称 Report）。术语表固定嵌入 L0，不是 skill。
 
+### Issue 关联文档（#73，2026-12-31）
+
+- **模型**：`IssueRelatedDoc` JSON `{issueId, path, title, addedBy, addedAt, sortOrder, available, missing?}`；`path` 是 issue 所在项目知识库的相对路径；`available` / `missing` 是读路径派生（不持久化）。`GET /api/v1/issues/{id}` 的 `IssueDetail.relatedDocs` 非 nil。
+- **存储**：sqlite 表 `issue_related_docs`（PK `(issue_id, path)` 去重，索引 `(issue_id, sort_order, added_at)`，FK `issues(id)`），migration **v102**（与 #85 的 v101 task 锚点列互不依赖）。同 issue + 同 path 幂等：add/remove 重复调用不报错、不改已有行。
+- **MCP 工具**：
+  - `issue_docs_list {issueId}`（任意角色可读）→ `{issueId, docs:[IssueRelatedDoc]}`（按 `sort_order, added_at, path` 排序）；按查看者读权限过滤（无权限条目不返回、不泄露标题）；原文档已删 → `missing:true, available:false` 且 `title` 置空只留 path。
+  - `issue_docs_add {issueId, path, title?, sortOrder?}` → `{issueId, doc, added}`：CoS 任意 issue；Leader 仅自己负责的 issue；Boss（HTTP）可；Niuma 只读（`FORBIDDEN`）。`path` 必须是该 issue 所在项目知识库存在且调用者可读的相对路径；URL/外链、绝对路径、`..` 拒绝为 `BAD_ARG`；`title` 默认文件名（≤300 runes）。同 `(issueId, path)` 幂等（`added:false`、不改旧行、不写审计）；成功写审计 `issue.doc.add`。
+  - `issue_docs_remove {issueId, path}` → `{issueId, path, removed}`：同写权限；幂等（`removed:false` 不写审计）；成功写审计 `issue.doc.remove`。
+- **HTTP（Boss token）**：`GET /api/v1/issues/{id}/docs` → `{issueId, docs}`；`POST /api/v1/issues/{id}/docs` body `{path, title?, sortOrder?}` → `{issueId, doc, added}`；`DELETE /api/v1/issues/{id}/docs?path=<urlencoded>` → `{issueId, path, removed}`（缺 path `BAD_ARG`）；`GET /api/v1/issues/{id}` 的 `IssueDetail` 带 `relatedDocs`。
+- **权限与审计**：读任意角色（按项目知识库读权限过滤）；写 CoS / 负责 Leader / Boss；审计 target=issueId，detail 含 `issueId`/`path`（add 另带 `title`/`sortOrder`）。
+
 > **历史提示词条文（prompt-v6 / v7 / v8，已过时）**：以下小节只记录旧版本文案，不代表现行行为；现行规则见上文 §1–§2 与下方 prompt-v10。历史条文中的 Boss 字样也仅反映当时文本，现行 Leader/Niuma 提示词只出现 CoS（见 §2）。
 
 ### prompt-v6（2026-12-17，M10；历史，prompt-v7/v8 沿用）
