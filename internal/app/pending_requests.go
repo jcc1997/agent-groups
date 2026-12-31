@@ -221,7 +221,7 @@ func (r *Requests) pendingRequestRows(ctx context.Context, q ports.Queries, snap
 		row.Link = pendingRequestLink(entry.roomID, entry.messageID)
 		rows = append(rows, row)
 	}
-	for _, entry := range snap.entries {
+	for _, entry := range mergeFinalRollupParts(snap.entries) {
 		row := shared.PendingRequest{
 			Kind:             entry.kind,
 			RequestMessageID: entry.messageID,
@@ -236,6 +236,10 @@ func (r *Requests) pendingRequestRows(ctx context.Context, q ports.Queries, snap
 		switch entry.kind {
 		case shared.RequestKindProposal:
 			row.Title = entry.title
+			if entry.projectID != "" {
+				row.ProjectID = entry.projectID
+				row.ProjectIDs = []string{entry.projectID}
+			}
 		case shared.RequestKindFinalRollup:
 			row.IssueIDs = append([]string(nil), entry.issueIDs...)
 			row.Targets = make([]shared.PendingRequestTarget, 0, len(entry.issueIDs))
@@ -285,6 +289,28 @@ func (r *Requests) pendingRequestRows(ctx context.Context, q ports.Queries, snap
 		rows = append(rows, row)
 	}
 	return rows, nil
+}
+
+// mergeFinalRollupParts folds the final_rollup parts of one request message
+// into a single entry so the unified read model shows the message once. A
+// message with several final_rollup parts (one per project) is validated as a
+// whole before it reaches the snapshot, so every part is approvable here. The
+// first part keeps its position; later parts add their issues. Other kinds
+// (proposal parts) are kept one entry per part.
+func mergeFinalRollupParts(entries []pendingRequestEntry) []pendingRequestEntry {
+	out := make([]pendingRequestEntry, 0, len(entries))
+	at := map[string]int{}
+	for _, entry := range entries {
+		if entry.kind == shared.RequestKindFinalRollup {
+			if i, ok := at[entry.messageID]; ok {
+				out[i].issueIDs = append(append([]string(nil), out[i].issueIDs...), entry.issueIDs...)
+				continue
+			}
+			at[entry.messageID] = len(out)
+		}
+		out = append(out, entry)
+	}
+	return out
 }
 
 // applyPendingRequestAge fills AgeSeconds/Age/Stale on one pending row from its

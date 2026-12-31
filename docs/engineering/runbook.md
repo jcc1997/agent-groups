@@ -15,7 +15,7 @@
 | 主机安装 | 仓库只有 unit、Caddyfile、部署与构建脚本，没有安装器；unit 需人工安装，`scripts/deploy.sh` 假定 unit 已装好 | 自动安装器未实现 |
 | 部署前备份 | `scripts/deploy.sh` 切换二进制前经 `scripts/backup-data.sh`（stdin 传到主机）生成 `/var/backups/agent-groups/data-<UTC>.tgz`：`sqlite3` 在线 `.backup` 的一致 `hub.db` 快照（单文件，无 WAL/SHM）+ `config.toml`、`knowledge/`、`projects/`、`agents/`、`.git/` 等文件型数据 + `backup-manifest.txt`（含 `schema_user_version`）；明确排除 `workspaces/`、`node-dist/`、`obs/`、`images/`、`logs/`、`tmp/`、`cache/`、DB sidecar、socket/lock/tmp 文件；目录 0700、`.tgz`/`.sha256` 0600，保留最近 10 对，输出归档路径/sha256/schema 版本；**备份失败在切换前阻断部署** | 剩余缺口：同机保留、无周期/异地备份、无自动恢复演练；`workspaces/` 与 `images/` 不在部署备份内（需要时另行备份） |
 | 健康检查失败 | `scripts/deploy.sh` 部署前记录 `PRAGMA user_version`，失败时重新读取：schema 未变则切回上一 release、重启并轮询验证旧版本健康；schema 已变（或无法读取）则**不自动回滚**，停止服务并输出备份路径、上一 release、`scripts/restore-backup.sh` 与 runbook 指引，非零退出 | — |
-| 节点升级 | Hub 托管 `<dataDir>/node-dist/<version>/`，Boss 在界面点「更新」下发 `node.update`；节点校验 sha256/size + `version` 预检、保留 `.prev`、原地 re-exec，30s 未连上 Hub/启动失败/崩溃重启（有界）自动回退 `.prev`（REL-4），并可用 `agent-groups node update --rollback` 或 Hub rollback action 显式回退；早于 `node.update` 的旧节点需手工升级一次 | 首次从旧节点升级仍需手工一次；更早版本无 `.prev` 无法自动回退 |
+| 节点升级 | Hub 托管 `<dataDir>/node-dist/<version>/`，Boss 在界面点「更新」下发 `node.update`；节点校验 sha256/size + `version` 预检、保留 `.prev`、原地 re-exec，30s 未连上 Hub/启动失败/崩溃重启（有界）自动回退 `.prev`（REL-4），并可用 `ag node update --rollback` 或 Hub rollback action 显式回退；早于 `node.update` 的旧节点需手工升级一次 | 首次从旧节点升级仍需手工一次；更早版本无 `.prev` 无法自动回退 |
 | 发布门禁 | `.github/workflows/release.yml` 的 `v*` 标签/手动触发经 `ancestry`（发布提交须是 `origin/main` 的祖先）→ `verify`（同 SHA 完整 `make verify`）→ `build`（同 SHA 调 `make release VERSION=<version>`，产物含 checksum 与 `dist/build-info.json`）→ `deploy`（`environment: production`）；`deploy` 只使用 build 产物并校验 checksum 与同 SHA（ENG-02，仓库文件已实现） | `production` 的 required reviewers、分支保护与 required checks 仍需 GitHub 管理员在远端 Settings 配置（未配置时无审批/保护；当前 private 仓库，Boss 已确认 2026-12-28 本轮不做这些远端配置，按本地同 SHA `make verify` 证据与 Boss 授权记录执行）；发布前同 SHA `make verify` 证据仍按 release.md 检查表人工留存 |
 | Boss token 找回 | 首次启动只打印一次；设置页可「刷新 token」；**没有 CLI 找回/重置** | — |
 | 监控/告警 | 无；看 `journalctl -u agent-groups-hub` 与 `<dataDir>/logs/hub.log` | 监控告警、周期健康检查未实现（ENG-15） |
@@ -186,7 +186,7 @@ curl -fsS https://<domain>/api/v1/health
 ### 6.1 发布前（与 release.md 检查表一致）
 
 1. 固定候选完整 SHA，在**同一 SHA**、干净检出上跑 `make verify`（`umask 022`），保存日志与 SHA；`release.yml` 的 `verify` job 也会在同一 SHA 自动跑完整 `make verify` 并留存 `release-verify-log` artifact，但同 SHA 证据仍须按 release.md 检查表人工留存/核对，且部署需经过 `production` environment 审批（required reviewers 需管理员在 GitHub 远端配置；当前 private 仓库 Boss 已确认 2026-12-28 本轮不做这些远端配置，不能依赖远端审批/保护）。
-2. 判断候选是否包含 SQLite schema migration：看 diff 是否改了 `internal/infra/sqlite/schema.sql` 或向 `internal/infra/sqlite/db.go` 的 `migrations` 追加了迁移（发布前改 `schema.sql`，发布后只追加 `db.go` 迁移；当前 `user_version = 104` = base v100 + 迁移 v101/v102/v103/v104）。有迁移时旧二进制打开新库会被拒绝。
+2. 判断候选是否包含 SQLite schema migration：看 diff 是否改了 `internal/infra/sqlite/schema.sql` 或向 `internal/infra/sqlite/db.go` 的 `migrations` 追加了迁移（发布前改 `schema.sql`，发布后只追加 `db.go` 迁移；当前 `user_version = 107` = base v100 + 迁移 v101–v107）。有迁移时旧二进制打开新库会被拒绝。
 3. 确认退路：按 §7 校验备份可读，必要时另做一份一致快照；明确回退人和停止条件。
 4. 取得 Boss 对版本、环境和回退边界的授权；不能拿正式标签演练。
 5. 记录：版本标签、SHA、上一稳定版本、操作者、回退人、备份文件路径/sha256、已知未验证项。
@@ -328,15 +328,15 @@ journalctl -u agent-groups-hub -n 100 --no-pager
 
 ### 9.1 接入远端 Node
 
-1. Hub「设置 → 执行节点 → 添加节点」生成一次性 join token 与命令（界面提示可能写成 `ag node join ...`，实际二进制名是构建产物 `agent-groups`）。
+1. Hub「设置 → 执行节点 → 添加节点」生成一次性 join token 与命令（界面与 Hub 都写 `ag node join ...`；`ag` 与 `agent-groups` 是同一个二进制，`ag` 是它的 symlink——本地 `make build` 同时产出 `bin/agent-groups` 与 `bin/ag`，安装脚本把两个名字装到 `~/.local/bin`，PATH 需包含该目录）。
 2. 在 Node 主机（以将来要运行它的同一用户，或当前默认 root）执行：
 
    ```bash
    install -d -m 0700 /var/lib/agent-groups-node /var/lib/agent-groups-workspace
-   agent-groups node join --hub https://<domain> --token '<join-token>' \
+   ag node join --hub https://<domain> --token '<join-token>' \
      --name '<node-name>' --data-dir /var/lib/agent-groups-node \
      --workspace-root /var/lib/agent-groups-workspace
-   agent-groups node status --data-dir /var/lib/agent-groups-node   # 不打印 token
+   ag node status --data-dir /var/lib/agent-groups-node   # 不打印 token
    ```
 
    `node join` 写入 `/var/lib/agent-groups-node/node.json`（0600，含长期 node token），只做注册；实际连接由 `node run` 建立（`wss(s)://<domain>/api/v1/nodes/ws`，Node 只出站，无入站端口）。同一台机器再次 join 会注册新节点，旧节点需撤销。
@@ -379,7 +379,7 @@ journalctl -u agent-groups-hub -n 100 --no-pager
 - **Hub 托管产物**：`scripts/deploy.sh <version>` 在本地存在 `dist/node/<version>/manifest.json` 时上传到 `<dataDir>/node-dist/<version>/`（平台：linux-amd64、linux-arm64、darwin-amd64、darwin-arm64；`make release VERSION=<version>`（含主二进制）或 `make node-dist VERSION=<version>` / `scripts/build-node-dist.sh <version>` 生成；与主二进制共用 `scripts/lib/gobuild.sh` 可复现 flags；manifest 记录 size/sha256）。
 - **Boss 下发自更新**：在 Hub「设置 → 执行节点」里对显示「更新」的在线节点点「更新」（`POST /api/v1/nodes/<id>/update`）。节点用自己的 node token 从 `/api/v1/node-dist/<version>/<platform>` 下载，校验 size 与 sha256、chmod 0755、在可执行文件同目录写临时文件；替换前先运行一次有界的 `<artifact> version` 预检，确认能执行且上报目标版本；然后把当前可执行文件原子备份为 `<exe>.prev`、写入待健康状态 `<exe>.update.json`，再原子 rename 覆盖可执行文件并 `syscall.Exec` 原地重启（PID 不变，systemd/launchd 无需改配置）。
   - **启动健康检查与自动回退（REL-4）**：新版本启动后必须在 30s 内完成 `node.hello`/`node.welcome` 握手才算健康；启动返回错误、超时未连上 Hub、或崩溃后由 systemd `Restart=on-failure` 重启（尝试次数有上限，不会对坏版本无限重启）会自动把 `.prev` 原子换回、清掉待健康状态并 re-exec 旧版本。旧版本重连后补发 `UPDATE_FAILED` ack（针对原 update commandId），Hub 记录日志并写失败审计。健康更新保留 `.prev` 供手动回退。回退成功后 `.prev` 被消费；下一次更新会重新备份当前版本。
-  - **手动/远程回退**：节点本地执行 `agent-groups node update --rollback`（恢复 `<exe>.prev` 并清理状态；无 `.prev` 返回清晰错误；随后按需重启 Node 服务）；或 Boss 调 `POST /api/v1/nodes/<id>/update`，body `{"action":"rollback"}` 向在线节点下发 `node.update` rollback 帧（节点恢复 `.prev` 并 re-exec；无 `.prev` 时 ack `UPDATE_FAILED`）。旧版 Hub 没有 rollback action，旧版 Node 会把 rollback 帧当无效 update 拒绝，均不影响当前二进制。
+  - **手动/远程回退**：节点本地执行 `ag node update --rollback`（恢复 `<exe>.prev` 并清理状态；无 `.prev` 返回清晰错误；随后按需重启 Node 服务）；或 Boss 调 `POST /api/v1/nodes/<id>/update`，body `{"action":"rollback"}` 向在线节点下发 `node.update` rollback 帧（节点恢复 `.prev` 并 re-exec；无 `.prev` 时 ack `UPDATE_FAILED`）。旧版 Hub 没有 rollback action，旧版 Node 会把 rollback 帧当无效 update 拒绝，均不影响当前二进制。
   - 前提：Node 服务用户对可执行文件所在目录有写权限（二进制、`.prev`、`.update.json`、临时文件）；下载/校验/预检失败会保留旧二进制并报 `UPDATE_FAILED`；systemd 参考 unit 的 `Restart=on-failure` 让崩溃后的下一次启动触发有界回退。
   - 早于 `node.update` 的旧节点不认识该帧，需手工升级一次：停服务 → 替换 `/opt/agent-groups/bin/agent-groups` 为同版本构建产物 → 启动。升级到本版本后，后续更新才带 `.prev`/健康检查/回退。
   - 兼容范围：`internal/version/compat.go` 当前声明 Hub 兼容 Node `>=0.2.0 <0.3.0`（同构建标签兼容）；不兼容节点仍可连接但禁止创建/启动新 agent（`NODE_VERSION_INCOMPATIBLE`）。升级 Hub 后应尽快升级 Node；协议不匹配会以 `PROTOCOL_MISMATCH` 断开。
@@ -389,9 +389,9 @@ journalctl -u agent-groups-hub -n 100 --no-pager
 
 2026-12-30 · #90。work-mac 上仓库与 worktree 从 `~/Desktop/agent/agent-group` 迁到 `~/agent-group`（执行是 T90b，等 Boss 弹窗截图 + CoS 批准低负载窗口；迁移脚本 `scripts/dev/migrate-repo.sh` 由 T90a 提供）。本节写清根因、迁移/回退步骤与一次性授权。
 
-**根因（一句话）**：仓库 + worktree 在 `~/Desktop/...`（macOS TCC 受保护目录），而 `~/.local/bin/agent-groups` 是 adhoc 签名（`codesign -dv` → `Identifier=a.out`、`Signature=adhoc`、`flags=0x20002(adhoc,linker-signed)`）——每次 `go build`/升级 CDHash 都会变，TCC 授权不沿用；`launchd`（`com.agent-groups.node`）拉起 `agent-groups node run` 后，新 CDHash 的进程首访 Desktop 就再弹一次授权。
+**根因（一句话）**：仓库 + worktree 在 `~/Desktop/...`（macOS TCC 受保护目录），而 `~/.local/bin/agent-groups` 是 adhoc 签名（`codesign -dv` → `Identifier=a.out`、`Signature=adhoc`、`flags=0x20002(adhoc,linker-signed)`）——每次 `go build`/升级 CDHash 都会变，TCC 授权不沿用；`launchd`（`com.agent-groups.node`）拉起 `ag node run` 后，新 CDHash 的进程首访 Desktop 就再弹一次授权。
 
-触发链：`launchd com.agent-groups.node → agent-groups node run → spawn codex/shell/git → 访问 ~/Desktop/agent/agent-group`。`codex`（Homebrew，TeamIdentifier 固定）与 `node`（fnm，TeamIdentifier 固定）本身签名稳定，但救不了父进程自己的访问。`~/.agent-groups-node`、`~/.agent-groups-workspace`、`~/.local/bin/agent-groups` 都**不在** TCC 保护区，数据目录/二进制不用动。
+触发链：`launchd com.agent-groups.node → ag node run → spawn codex/shell/git → 访问 ~/Desktop/agent/agent-group`。`codex`（Homebrew，TeamIdentifier 固定）与 `node`（fnm，TeamIdentifier 固定）本身签名稳定，但救不了父进程自己的访问。`~/.agent-groups-node`、`~/.agent-groups-workspace`、`~/.local/bin/agent-groups` 都**不在** TCC 保护区，数据目录/二进制不用动。
 
 **目标布局**（迁移后）
 
@@ -440,7 +440,7 @@ for w in .worktrees/*; do git -C "$w" status -sb >/dev/null || echo "BROKEN $w";
 
 # 5) 恢复 Node → 逐个 worker_start/continue，核对 cwd 与 ~/agent-group 可读
 launchctl bootstrap gui/$(id -u) "$HOME/Library/LaunchAgents/com.agent-groups.node.plist"
-agent-groups node status --data-dir "$HOME/.agent-groups-node"
+ag node status --data-dir "$HOME/.agent-groups-node"
 ```
 
 - 脚本默认 dry-run，`--apply` 才改；`--apply` 遇到 dirty/unmerged worktree 默认拒绝（先列出；确需放行才 `--allow-dirty`）；若脚本提供 `--move`（默认关）可由它执行移动，否则按上面人工 `mv`。接口以 `scripts/dev/migrate-repo.sh --help` 为准；若该脚本尚未合入你的检出，就手工执行第 3 步的等价动作（`git worktree repair` + 重建 5 个软链 + 替换 49 个 `.dev/env.sh`）。
@@ -521,6 +521,6 @@ rm -rf /opt/agent-groups
 - ENG-15：监控告警、日志轮转配置说明仍待补（§1、§5）。
 - ENG-02：仓库文件已补 `.github/workflows/ci.yml`（PR/main CI）与 `release.yml` 门禁（ancestry → 同 SHA verify → build → deploy，`environment: production`）；仍需 GitHub 管理员在远端配置 `production` required reviewers、分支保护与 required checks，并完成首次运行及失败阻断演练（当前 private 仓库，Boss 已确认 2026-12-28 本轮不做这些远端配置）；同 SHA 证据仍按 release.md 检查表人工留存。
 - ENG-06：真实 runtime smoke 默认 skip；受影响 runtime 的真实两轮+重启恢复证据按 [release.md](release.md) 检查表逐条记录，不能拿 fake runtime（e2e/distributed）代替。
-- REL-4 已修核心项：Node 自更新保留 `.prev`、替换前 `version` 预检、30s 健康检查与自动回退（启动失败/超时/崩溃重启有界重试，避免坏版本循环）、`agent-groups node update --rollback` 与 Hub rollback action、失败 ack 日志/审计（§9.2）；首次从旧节点升级仍需手工一次、旧版本无 `.prev` 时无法自动回退。
+- REL-4 已修核心项：Node 自更新保留 `.prev`、替换前 `version` 预检、30s 健康检查与自动回退（启动失败/超时/崩溃重启有界重试，避免坏版本循环）、`ag node update --rollback` 与 Hub rollback action、失败 ack 日志/审计（§9.2）；首次从旧节点升级仍需手工一次、旧版本无 `.prev` 时无法自动回退。
 - ENG-07：已收敛为单一发布入口 `make release VERSION=<version>`（显式 linux/amd64、`CGO_ENABLED=0`、`-trimpath`、`-buildvcs=false`，与 `make build`/`build-linux`/`node-dist` 共用 `scripts/lib/gobuild.sh`；产出 checksum 与确定性 `dist/build-info.json`）；workflow actions 固定 commit SHA，Node/pnpm 版本取 `.nvmrc`/`packageManager`；`deploy.sh`/`preview.sh` 复用 `scripts/lib/sha256.sh`（macOS 无 `sha256sum` 可用 `shasum`/`openssl`）。
 - ENG-14（单独决策）：LICENSE、版本来源单一化、CHANGELOG；本页不涉及。

@@ -30,6 +30,10 @@ type Queries interface {
 	AgentsByLeader(ctx context.Context, leaderID string) ([]shared.Agent, error)
 	UpdateAgentStatus(ctx context.Context, id, status, sessionID, updatedAt string) error
 	UpdateAgentStatusFrom(ctx context.Context, id, status, sessionID, updatedAt string, from []string) (bool, error)
+	// SetAgentRuntimeStartedAt records when the node-reported runtime came up.
+	SetAgentRuntimeStartedAt(ctx context.Context, id, startedAt string) error
+	// ClearAgentRuntimeStartedAt forgets the recorded runtime start.
+	ClearAgentRuntimeStartedAt(ctx context.Context, id string) error
 	SetAgentSession(ctx context.Context, id, sessionID, updatedAt string) error
 	// SetAgentRestartPendingIfActive atomically marks a deferred "restart when
 	// idle" intent only while the agent is active (starting/running/stalled)
@@ -53,6 +57,11 @@ type Queries interface {
 	AddAgentTokenUsage(ctx context.Context, agentID string, usage shared.TokenUsage, updatedAt string) error
 	GetAgentTokenUsage(ctx context.Context, agentID string) (shared.AgentTokenUsage, bool, error)
 	ListAgentTokenUsage(ctx context.Context) ([]shared.AgentTokenUsage, error)
+	// Append-only token usage events behind the dashboard time series (issue 99).
+	AddAgentTokenUsageEvent(ctx context.Context, event shared.AgentTokenUsageEvent) error
+	// ListAgentTokenUsageEvents returns events at or after `since` ("" = all),
+	// ordered by at then id.
+	ListAgentTokenUsageEvents(ctx context.Context, since string) ([]shared.AgentTokenUsageEvent, error)
 
 	// Execution nodes (D8/M6).
 	CreateNodeJoinToken(ctx context.Context, tokenHash, expiresAt, createdAt string) error
@@ -190,6 +199,8 @@ type Queries interface {
 	CreateIssue(ctx context.Context, r shared.Issue) error
 	GetIssue(ctx context.Context, id string) (shared.Issue, bool, error)
 	ListIssues(ctx context.Context, projectID string) ([]shared.Issue, error)
+	// ListAllIssues returns every issue regardless of project (dashboard series).
+	ListAllIssues(ctx context.Context) ([]shared.Issue, error)
 	UpdateIssue(ctx context.Context, r shared.Issue) error
 	// UpdateIssueCAS conditionally updates only the columns that differ
 	// between expected and next, but only when the stored row still matches
@@ -206,7 +217,7 @@ type Queries interface {
 	GetTask(ctx context.Context, id string) (shared.Task, bool, error)
 	ListTasks(ctx context.Context, issueID string) ([]shared.Task, error)
 	// ListAllTasks returns every task row across all issues (cross-issue
-	// read model for task_search; read-only).
+	// read model for task_search and the dashboard series; read-only).
 	ListAllTasks(ctx context.Context) ([]shared.Task, error)
 	ListTasksByOwner(ctx context.Context, agentID string) ([]shared.Task, error)
 	UpdateTask(ctx context.Context, t shared.Task) error

@@ -36,17 +36,17 @@ func TestOpenFreshIsLatestVersion(t *testing.T) {
 		t.Fatalf("LatestVersion = %d, want >= 101 (post-release migrations exist)", LatestVersion)
 	}
 
-	// 30 regular tables + kb_fts (virtual); exclude FTS shadow tables.
+	// 31 regular tables + kb_fts (virtual); exclude FTS shadow tables.
 	var count int
 	err = db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'kb_fts_%'`).Scan(&count)
 	if err != nil {
 		t.Fatalf("count tables: %v", err)
 	}
-	if count != 31 {
-		t.Fatalf("table count = %d, want 31 (30 regular + kb_fts)", count)
+	if count != 32 {
+		t.Fatalf("table count = %d, want 32 (31 regular + kb_fts)", count)
 	}
 
-	for _, name := range []string{"meta", "access_tokens", "projects", "issues", "tasks", "task_notes", "issue_related_docs", "rooms", "room_members", "messages", "request_decisions", "threads", "thread_followers", "cursors", "deliveries", "notices", "agents", "agent_configs", "agent_config_audits", "agent_error_events", "agent_token_usage", "kb_fts", "audit_log", "outbox", "skills", "nodes", "node_join_tokens", "agent_sites", "persona_templates", "image_pool", "knowledge_doc_images"} {
+	for _, name := range []string{"meta", "access_tokens", "projects", "issues", "tasks", "task_notes", "issue_related_docs", "rooms", "room_members", "messages", "request_decisions", "threads", "thread_followers", "cursors", "deliveries", "notices", "agents", "agent_configs", "agent_config_audits", "agent_error_events", "agent_token_usage", "agent_token_usage_events", "kb_fts", "audit_log", "outbox", "skills", "nodes", "node_join_tokens", "agent_sites", "persona_templates", "image_pool", "knowledge_doc_images"} {
 		var found string
 		if err := db.QueryRow(`SELECT name FROM sqlite_master WHERE name = ?`, name).Scan(&found); err != nil {
 			t.Fatalf("table %q missing: %v", name, err)

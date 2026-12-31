@@ -237,6 +237,9 @@ type Agent struct {
 	CreatedAt  string `json:"createdAt"`
 	UpdatedAt  string `json:"updatedAt"`
 	ArchivedAt string `json:"archivedAt,omitempty"`
+	// RuntimeStartedAt is when the runtime last came up (starting -> idle or
+	// running). Empty when unknown; cleared on starting/stopped/error/archived.
+	RuntimeStartedAt string `json:"runtimeStartedAt,omitempty"`
 	// M6.4 read-only runtime projections (never persisted; filled by decorateAgent
 	// in node mode): ProcessState is the node's latest snapshot/ack state
 	// (active|sleeping|stopped; empty = unknown), SessionState is derived
@@ -1388,6 +1391,12 @@ type Task struct {
 	DispatchRoomID    string `json:"dispatchRoomId,omitempty"`
 	CreatedAt         string `json:"createdAt"`
 	UpdatedAt         string `json:"updatedAt"`
+	// DoneAt is the authoritative completion time: set when the task becomes
+	// done, kept while it stays done, cleared when it leaves done. DoneSource
+	// is "recorded" (written by the status path) or "audit" (backfilled from
+	// audit_log by migration). Both are empty when the time is unknown.
+	DoneAt     string `json:"doneAt,omitempty"`
+	DoneSource string `json:"doneSource,omitempty"`
 
 	// Derived task-truth projection (read model; never persisted). Filled by
 	// the application layer on task reads; raw store rows carry zero values.
