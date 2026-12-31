@@ -2090,3 +2090,12 @@ pre.md-mermaid-fallback { border-color: var(--hair-strong); }
 }
 .msg-expand-btn:hover { text-decoration: underline; }
 .msg-expand-btn:focus-visible { outline: 2px solid var(--copper); outline-offset: 2px; border-radius: 3px; }
+
+/* Mobile bottom navigation (issue #125 A-01/M1). At <=720px the desktop
+   sidebar is hidden, so MobileNav renders a fixed 56px bottom tab bar; the
+   main scroller gets enough bottom padding to clear it + the safe area.
+   The sidebar resizer is desktop-only and must not intercept taps (A-07/M12). */
+@media (max-width: 720px) {
+  .app-desktop .nav-resizer { display: none; }
+  .main { padding-bottom: calc(56px + var(--space-4) + var(--safe-bottom, 0px)); }
+}

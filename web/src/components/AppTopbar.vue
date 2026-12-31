@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import type { SseState } from '../api/sse'
 import { resolveCosStatus } from '../lib/cosStatus'
 import { topbarConnection } from '../lib/connectionStatus'
+import { defaultHomePath } from '../lib/dashboardAccess'
 import { useCoSStore } from '../stores/cos'
 import { useCosChatStore } from '../stores/cosChat'
 import { useNodesStore } from '../stores/nodes'
@@ -103,11 +104,22 @@ const shortcutLabel = isMacPlatform() ? '⌘ + K' : 'Ctrl + K'
 function toggleCosChat(): void {
   chat.toggle()
 }
+
+/** Brand is a home link (issue #125 A-01): phones land here with no sidebar. */
+function goHome(): void {
+  props.onNavigate?.(defaultHomePath())
+}
 </script>
 
 <template>
   <header class="topbar app-topbar">
-    <div class="brand">
+    <button
+      type="button"
+      class="brand brand-home"
+      data-testid="brand-home"
+      aria-label="回到首页"
+      @click="goHome"
+    >
       <span class="brand-mark" aria-hidden="true">
         <svg width="22" height="22" viewBox="0 0 28 28" fill="none">
           <path d="M7.5 5.5h-3v17h3M20.5 5.5h3v17h-3" stroke="currentColor" stroke-width="1.4" />
@@ -117,7 +129,7 @@ function toggleCosChat(): void {
         </svg>
       </span>
       <span class="brand-name">Agent Groups</span>
-    </div>
+    </button>
 
     <span class="topbar-spacer"></span>
     <button
@@ -147,7 +159,7 @@ function toggleCosChat(): void {
         :class="{ 'is-bad': status.state !== 'ok' }"
         @click.stop="toggleCosChat"
       >
-        <span class="cos-status-text" data-testid="cos-status-text"><span class="cos-status-tag cos-status-shortcut" data-testid="cos-shortcut-tag">{{ shortcutLabel }}</span>{{ ' ' }}<span class="cos-status-name">CoS</span>{{ ' ' }}<span class="cos-status-sep" aria-hidden="true">·</span>{{ ' ' }}<span class="cos-status-phase" data-testid="cos-phase"><span class="cos-status-dot" aria-hidden="true"></span>{{ phaseText }}</span></span>
+        <span class="cos-status-text" data-testid="cos-status-text"><span class="cos-status-tag cos-status-shortcut" data-testid="cos-shortcut-tag">{{ shortcutLabel }}</span>{{ ' ' }}<span class="cos-status-name">CoS</span>{{ ' ' }}<span class="cos-status-sep" aria-hidden="true">·</span>{{ ' ' }}<span class="cos-status-phase" data-testid="cos-phase"><span class="cos-status-dot" aria-hidden="true"></span><span class="cos-status-phase-text">{{ phaseText }}</span></span></span>
         <span
           v-if="chat.unreadCount > 0"
           class="cos-status-unread"
@@ -325,5 +337,41 @@ function toggleCosChat(): void {
   font-weight: 600;
   line-height: 1;
   pointer-events: none;
+}
+/* Brand home link (issue #125 A-01): reset button chrome, keep .brand styling. */
+.brand-home {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.brand-home:focus-visible {
+  outline: 2px solid var(--copper);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+/* <=720: .cos-status max-width calc(100% - 380px) squeezes the pill to ~17px
+   (issue #125 A-02/M2). Keep it visible + tappable: drop shortcut/sep/phase
+   text, keep "CoS" + the status dot in a 44px tall target. */
+@media (max-width: 720px) {
+  .cos-status {
+    height: 44px;
+    min-width: 44px;
+    max-width: calc(100% - 220px);
+    padding: 0 var(--space-2-5);
+  }
+  .cos-status .cos-status-shortcut,
+  .cos-status .cos-status-sep,
+  .cos-status .cos-status-phase-text {
+    display: none;
+  }
+  .cos-status-text {
+    gap: var(--space-1-5);
+  }
 }
 </style>
