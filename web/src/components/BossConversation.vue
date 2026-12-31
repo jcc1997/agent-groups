@@ -536,6 +536,7 @@ defineExpose({ draftHasContent })
               :boss-authored="entry.message.bossAuthored"
               :text="entry.message.text"
               :content="entry.message.content"
+              :data="entry.message.data"
               :html="entry.message.html"
               :images="entry.message.images"
               :mentions="entry.message.mentions"

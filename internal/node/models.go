@@ -3,6 +3,7 @@ package node
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os/exec"
@@ -75,6 +76,10 @@ var defaultModelCache = &runtimeModelCache{
 // explicit refreshes never race each other or spawn duplicate CLI processes.
 var opencodeProbeMu sync.Mutex
 
+// codexProbeMu serializes actual `codex debug models` runs so background and
+// explicit refreshes never race each other or spawn duplicate CLI processes.
+var codexProbeMu sync.Mutex
+
 type opencodeProbeResult struct {
 	Models []string
 	Status string
@@ -119,6 +124,39 @@ func parseOpenCodeModels(raw string) []string {
 		}
 		seen[line] = true
 		out = append(out, line)
+		if len(out) >= modelsMaxModels {
+			break
+		}
+	}
+	return out
+}
+
+// parseCodexModels extracts model slugs from `codex debug models` JSON output
+// (`{"models":[{"slug":"..."}, ...]}`). Malformed/empty entries are ignored;
+// duplicates are removed while preserving order; the result is capped at
+// modelsMaxModels. Invalid JSON yields an empty slice.
+func parseCodexModels(raw string) []string {
+	var payload struct {
+		Models []json.RawMessage `json:"models"`
+	}
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+		return nil
+	}
+	seen := make(map[string]bool)
+	out := make([]string, 0, len(payload.Models))
+	for _, item := range payload.Models {
+		var entry struct {
+			Slug string `json:"slug"`
+		}
+		if err := json.Unmarshal(item, &entry); err != nil {
+			continue
+		}
+		slug := strings.TrimSpace(entry.Slug)
+		if slug == "" || seen[slug] {
+			continue
+		}
+		seen[slug] = true
+		out = append(out, slug)
 		if len(out) >= modelsMaxModels {
 			break
 		}
@@ -181,6 +219,48 @@ func probeOpenCodeModels(ctx context.Context) opencodeProbeResult {
 	return opencodeProbeResult{Models: models, Status: modelsStatusOK}
 }
 
+// probeCodexModels runs `codex debug models` with the same bounded,
+// sanitized-error semantics as probeOpenCodeModels. It returns the shared
+// probe result shape so callers (C2) can cache it like OpenCode.
+func probeCodexModels(ctx context.Context) opencodeProbeResult {
+	const hint = "; check ~/.codex config"
+	fail := func(msg string) opencodeProbeResult {
+		return opencodeProbeResult{
+			Status: modelsStatusError,
+			Error:  sanitizeModelsError(msg),
+		}
+	}
+	path, err := exec.LookPath("codex")
+	if err != nil {
+		return fail("codex binary not found")
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, modelsProbeTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(probeCtx, path, "debug", "models")
+	var stdout capBuffer
+	stdout.limit = modelsOutputLimit
+	cmd.Stdout = &stdout
+	cmd.Stderr = &capBuffer{limit: 4096}
+	if err := cmd.Run(); err != nil {
+		if errors.Is(probeCtx.Err(), context.DeadlineExceeded) {
+			return fail(fmt.Sprintf("codex debug models timed out after %s", modelsProbeTimeout))
+		}
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return fail(fmt.Sprintf("codex debug models failed (exit %d)", exitErr.ExitCode()) + hint)
+		}
+		if errors.Is(err, context.Canceled) {
+			return fail("codex debug models canceled")
+		}
+		return fail("codex debug models failed" + hint)
+	}
+	models := parseCodexModels(stdout.buf.String())
+	if len(models) == 0 {
+		return fail("codex debug models returned no models" + hint)
+	}
+	return opencodeProbeResult{Models: models, Status: modelsStatusOK}
+}
+
 func (c *runtimeModelCache) snapshot(runtimeID string) (cachedRuntimeModels, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -207,30 +287,78 @@ func (c *runtimeModelCache) store(runtimeID string, res cachedRuntimeModels) {
 	c.mu.Unlock()
 }
 
-// ensureOpenCodeModelsAsync triggers one background model probe when OpenCode
-// has no cached result yet or its cache TTL expired. It never blocks the
-// caller (node.hello / heartbeat loops).
-func ensureOpenCodeModelsAsync() {
+// ensureRuntimeModelsAsync triggers one background model probe for runtimeID
+// when it has no cached result yet or its cache TTL expired. It never blocks
+// the caller (node.hello / heartbeat loops).
+func ensureRuntimeModelsAsync(runtimeID string) {
 	now := modelsNow()
 	c := defaultModelCache
-	if !c.isStale("opencode", now) {
+	if !c.isStale(runtimeID, now) {
 		return
 	}
 	c.mu.Lock()
-	if c.probing["opencode"] {
+	if c.probing[runtimeID] {
 		c.mu.Unlock()
 		return
 	}
-	c.probing["opencode"] = true
+	c.probing[runtimeID] = true
 	c.mu.Unlock()
 	go func() {
 		defer func() {
 			c.mu.Lock()
-			delete(c.probing, "opencode")
+			delete(c.probing, runtimeID)
 			c.mu.Unlock()
 		}()
-		_, _ = refreshRuntimeModels(context.Background(), "opencode", false)
+		_, _ = refreshRuntimeModels(context.Background(), runtimeID, false)
 	}()
+}
+
+// ensureModelsAsync kicks off background model probes for every runtime that
+// discovers models by probing its CLI (opencode and codex).
+func ensureModelsAsync() {
+	ensureRuntimeModelsAsync(shared.RuntimeOpencode)
+	ensureRuntimeModelsAsync(shared.RuntimeCodex)
+}
+
+// refreshProbedRuntimeModels probes one CLI-backed runtime under mu. It honors
+// the TTL cache, avoids a duplicate probe when a background probe already
+// produced a fresh result, and keeps the last good model list on failure.
+func refreshProbedRuntimeModels(ctx context.Context, runtimeID string, mu *sync.Mutex, force bool, probe func(context.Context) opencodeProbeResult) cachedRuntimeModels {
+	requestedAt := modelsNow()
+	mu.Lock()
+	defer mu.Unlock()
+	if prior, ok := defaultModelCache.snapshot(runtimeID); ok {
+		if !force && modelsNow().Sub(prior.FetchedAt) < modelsCacheTTL {
+			return prior
+		}
+		// A background probe that started after this explicit refresh
+		// request already produced a fresh result; return it instead of
+		// probing twice and risking the Hub's 20s ack budget.
+		if force && !prior.FetchedAt.Before(requestedAt) {
+			return prior
+		}
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	p := probe(ctx)
+	res := cachedRuntimeModels{
+		Models:    p.Models,
+		Source:    modelsSourceProbe,
+		Status:    p.Status,
+		Error:     p.Error,
+		FetchedAt: modelsNow().UTC(),
+	}
+	if res.Status != modelsStatusOK {
+		// Keep the last good list on failure (may be stale); the status and
+		// error tell the UI why it is stale.
+		if prior, ok := defaultModelCache.snapshot(runtimeID); ok && len(prior.Models) > 0 {
+			res.Models = prior.Models
+		}
+		res.Error = sanitizeModelsError(res.Error)
+	}
+	defaultModelCache.store(runtimeID, res)
+	return res
 }
 
 // refreshRuntimeModels runs model discovery for runtimeID and returns the
@@ -239,44 +367,9 @@ func ensureOpenCodeModelsAsync() {
 func refreshRuntimeModels(ctx context.Context, runtimeID string, force bool) (cachedRuntimeModels, error) {
 	switch runtimeID {
 	case shared.RuntimeOpencode:
-		requestedAt := modelsNow()
-		opencodeProbeMu.Lock()
-		defer opencodeProbeMu.Unlock()
-		if prior, ok := defaultModelCache.snapshot("opencode"); ok {
-			if !force && modelsNow().Sub(prior.FetchedAt) < modelsCacheTTL {
-				return prior, nil
-			}
-			// A background probe that started after this explicit refresh
-			// request already produced a fresh result; return it instead of
-			// probing twice and risking the Hub's 20s ack budget.
-			if force && !prior.FetchedAt.Before(requestedAt) {
-				return prior, nil
-			}
-		}
-		if ctx == nil {
-			ctx = context.Background()
-		}
-		probe := probeOpenCodeModels(ctx)
-		res := cachedRuntimeModels{
-			Models:    probe.Models,
-			Source:    modelsSourceProbe,
-			Status:    probe.Status,
-			Error:     probe.Error,
-			FetchedAt: modelsNow().UTC(),
-		}
-		if res.Status != modelsStatusOK {
-			// Keep the last good list on failure (may be stale); the status and
-			// error tell the UI why it is stale.
-			if prior, ok := defaultModelCache.snapshot("opencode"); ok && len(prior.Models) > 0 {
-				res.Models = prior.Models
-			}
-			res.Error = sanitizeModelsError(res.Error)
-		}
-		if res.Source == "" {
-			res.Source = modelsSourceProbe
-		}
-		defaultModelCache.store("opencode", res)
-		return res, nil
+		return refreshProbedRuntimeModels(ctx, shared.RuntimeOpencode, &opencodeProbeMu, force, probeOpenCodeModels), nil
+	case shared.RuntimeCodex:
+		return refreshProbedRuntimeModels(ctx, shared.RuntimeCodex, &codexProbeMu, force, probeCodexModels), nil
 	case shared.RuntimeClaude:
 		return cachedRuntimeModels{
 			Models:    append([]string(nil), claudeModelCatalog...),
@@ -303,6 +396,9 @@ func handleModelsRefresh(ctx context.Context, runtimeID string) error {
 		if _, err := refreshRuntimeModels(ctx, shared.RuntimeOpencode, true); err != nil {
 			return err
 		}
+		if _, err := refreshRuntimeModels(ctx, shared.RuntimeCodex, true); err != nil {
+			return err
+		}
 		_, _ = refreshRuntimeModels(ctx, shared.RuntimeClaude, true)
 		return nil
 	}
@@ -325,6 +421,8 @@ func resetModelCacheForTest() {
 	}
 	opencodeProbeMu.Lock()
 	defer opencodeProbeMu.Unlock()
+	codexProbeMu.Lock()
+	defer codexProbeMu.Unlock()
 	defaultModelCache.mu.Lock()
 	defaultModelCache.entries = map[string]cachedRuntimeModels{}
 	defaultModelCache.probing = map[string]bool{}

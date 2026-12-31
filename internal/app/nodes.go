@@ -449,8 +449,12 @@ func validateNodeRuntimeModel(node shared.Node, runtimeName, model string) error
 	if model == "" {
 		return nil
 	}
+	// Only enforce the advertised list when model discovery actually succeeded.
+	// A failed probe (modelsStatus "error", list unknown/stale) cannot say
+	// anything about which models are valid, so it must not block a runtime
+	// switch or config save (#121).
 	switch strings.TrimSpace(rt.ModelsStatus) {
-	case "", "unsupported", "unknown":
+	case "", "unsupported", "unknown", "error":
 		return nil
 	}
 	for _, m := range rt.Models {
@@ -522,7 +526,14 @@ func (a *App) decorateNode(node shared.Node, now time.Time) shared.Node {
 	// keep the legacy TTL fallback below.
 	if ev := a.NodeEvidence(node.ID); nodeEvidenceHasEvidence(ev) {
 		if state, _ := nodeChannelVerdict(ev, now); state == nodeChannelOnline {
-			node.Status = shared.NodeOnline
+			// A node inside its post-restart recovery window reports
+			// lifecycle=recovering; expose the additive recovering status.
+			// Old nodes never report it (empty) → plain online as before.
+			if nodeLifecycleIsRecovering(ev.Lifecycle) {
+				node.Status = shared.NodeRecovering
+			} else {
+				node.Status = shared.NodeOnline
+			}
 		} else {
 			node.Status = shared.NodeOffline
 		}
@@ -550,6 +561,16 @@ func (a *App) decorateNode(node shared.Node, now time.Time) shared.Node {
 		}
 	}
 	return node
+}
+
+// nodeLifecycleIsRecovering reports whether a node-reported lifecycle value
+// means "restarting/recovering" (an old node reports nothing → false).
+func nodeLifecycleIsRecovering(lifecycle string) bool {
+	switch strings.ToLower(strings.TrimSpace(lifecycle)) {
+	case shared.NodeLifecycleRecovering, "starting":
+		return true
+	}
+	return false
 }
 
 // nodePlatformKey is the node-dist platform key ("<os>-<arch>", e.g.

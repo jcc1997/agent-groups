@@ -182,7 +182,11 @@ type Hello struct {
 	Epoch string `json:"epoch,omitempty"`
 	// BootID identifies one node process run (additive): a changed BootID
 	// resets Hub projections and EventSeq ordering.
-	BootID       string          `json:"bootId,omitempty"`
+	BootID string `json:"bootId,omitempty"`
+	// Lifecycle is the node's self-reported lifecycle (additive/omitempty):
+	// "recovering" shortly after a restart/recovery window, then "online".
+	// Old nodes omit it (empty = unknown) and keep their existing projection.
+	Lifecycle    string          `json:"lifecycle,omitempty"`
 	Capabilities json.RawMessage `json:"capabilities,omitempty"`
 	Agents       []AgentSnapshot `json:"agents,omitempty"`
 }
@@ -218,6 +222,9 @@ type Heartbeat struct {
 	// publish the result on the next heartbeat; old nodes omit it and the Hub
 	// keeps using the handshake hello capabilities.
 	Capabilities json.RawMessage `json:"capabilities,omitempty"`
+	// Lifecycle is the node's self-reported lifecycle (additive/omitempty);
+	// see Hello.Lifecycle.
+	Lifecycle string `json:"lifecycle,omitempty"`
 }
 
 // AgentDigest is one agent's node-reported runtime summary carried in

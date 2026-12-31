@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -169,9 +170,17 @@ func runNodeRun(args []string) (retErr error) {
 
 	// M6.3: run agents on this node through a Node-local runtime.Manager. The
 	// same Executor survives reconnects so running agents keep their state.
-	exec, err := node.NewExecutor(dataDir, cfg.WorkspaceRoot, version, slog.Default())
+	exec, err := startNodeExecutorWithRetry(
+		func() (*node.Executor, error) {
+			return node.NewExecutor(dataDir, cfg.WorkspaceRoot, version, slog.Default())
+		},
+		func(attempt int, err error, wait time.Duration) {
+			fmt.Fprintf(os.Stderr, "node runtime not ready (attempt %d/%d): %v; retrying in %s\n",
+				attempt, nodeStartRetryMaxAttempts, err, wait)
+		},
+	)
 	if err != nil {
-		return fmt.Errorf("init node executor: %w", err)
+		return err
 	}
 	// Deliveries carry Hub image URLs; materialize them under each agent's
 	// workspace with the node token so agents can read the files.
@@ -198,6 +207,100 @@ func runNodeRun(args []string) (retErr error) {
 			return nil
 		case <-time.After(2 * time.Second):
 		}
+	}
+}
+
+// nodeStartRetryMaxAttempts and nodeStartRetryDelay bound runNodeRun's retry
+// loop for retryable hub.sock startup failures (issue #56 N2). Package vars so
+// tests can shorten them.
+var (
+	nodeStartRetryMaxAttempts = 3
+	nodeStartRetryDelay       = 2 * time.Second
+)
+
+var (
+	nodeStartOccupantPID     = regexp.MustCompile(`pid=(\d+)`)
+	nodeStartOccupantDataDir = regexp.MustCompile(`data-dir=([^\s;]+)`)
+)
+
+// isRetryableNodeStartError reports whether a node executor startup failure is
+// a hub.sock occupancy/cleanup class error worth retrying. Other startup
+// failures (missing config, workspace root, ...) are not retried.
+func isRetryableNodeStartError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	for _, marker := range []string{
+		"hub socket",             // in use / leftover instance / stale cleanup
+		"address already in use", // listen race against a hub.sock owner
+	} {
+		if strings.Contains(msg, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// nodeStartActionableError wraps a final hub.sock startup failure with a human
+// next step, extracting the occupant pid/data-dir from the runtime error when
+// present and keeping the original error as the cause.
+func nodeStartActionableError(err error) error {
+	if err == nil {
+		return nil
+	}
+	msg := err.Error()
+	pid := ""
+	if m := nodeStartOccupantPID.FindStringSubmatch(msg); len(m) == 2 {
+		pid = m[1]
+	}
+	dataDir := ""
+	if m := nodeStartOccupantDataDir.FindStringSubmatch(msg); len(m) == 2 {
+		dataDir = m[1]
+	}
+	details := ""
+	if pid != "" || dataDir != "" {
+		p, d := pid, dataDir
+		if p == "" {
+			p = "unknown"
+		}
+		if d == "" {
+			d = "unknown"
+		}
+		details = fmt.Sprintf(" (pid=%s, data-dir=%s)", p, d)
+	}
+	action := "Stop it, then restart the node"
+	if pid != "" {
+		action = fmt.Sprintf("Stop it (kill %s), then restart the node", pid)
+	}
+	return fmt.Errorf("node failed to start: hub socket is held by another process%s. %s: %w", details, action, err)
+}
+
+// startNodeExecutorWithRetry runs start with a bounded retry for retryable
+// hub.sock occupancy errors. Non-retryable errors fail immediately.
+func startNodeExecutorWithRetry(
+	start func() (*node.Executor, error),
+	progress func(attempt int, err error, wait time.Duration),
+) (*node.Executor, error) {
+	attempts := nodeStartRetryMaxAttempts
+	if attempts < 1 {
+		attempts = 1
+	}
+	for attempt := 1; ; attempt++ {
+		exec, err := start()
+		if err == nil {
+			return exec, nil
+		}
+		if !isRetryableNodeStartError(err) {
+			return nil, fmt.Errorf("init node executor: %w", err)
+		}
+		if attempt >= attempts {
+			return nil, nodeStartActionableError(err)
+		}
+		if progress != nil {
+			progress(attempt, err, nodeStartRetryDelay)
+		}
+		time.Sleep(nodeStartRetryDelay)
 	}
 }
 
