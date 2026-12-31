@@ -10,6 +10,7 @@ import { formatClock, formatFullDateTime } from '../../lib/format'
 import type { IssueRefTarget } from '../../lib/issueRefs'
 import { messageText } from '../../lib/messageContent'
 import { estimateMessageLines, MESSAGE_COLLAPSE_LINES } from '../../lib/messageStream'
+import { parseProjectPrefix, projectContextOf } from '../../lib/projectContext'
 import type { ReferenceCard } from '../../lib/referenceCards'
 import { buildThreadSummary, type ThreadSummary } from '../../lib/threadSummary'
 import type { ThreadReplyView } from '../../types'
@@ -76,12 +77,38 @@ const props = withDefaults(defineProps<{
   onRefQuote?: (card: ReferenceCard) => void
   /** Optimistic send still in flight: render lighter until confirmed. */
   pending?: boolean
+  /** Structured message data (e.g. CoS project context: projectId/projectName). */
+  data?: Record<string, unknown>
 }>(), { canDecideRequests: true, isLatest: true, showHeader: true })
 
 const continuation = computed(() => props.showHeader === false)
 const displayTime = computed(() => props.at || (props.ts ? formatClock(props.ts) : ''))
 const timeTitle = computed(() => (props.ts ? formatFullDateTime(props.ts) : ''))
 const lineSource = computed(() => props.text || messageText({ content: props.content }))
+
+// #102: CoS conversation Boss messages show the project as a quiet chip in the
+// meta row. Structured message data wins; historic `{project: …}` prefixes
+// fall back to the same chip and are stripped from the rendered body.
+const bossProjectContext = computed(() => {
+  if (props.tone !== 'boss') return null
+  return projectContextOf(lineSource.value, props.data)
+})
+const displayText = computed(() => {
+  const ctx = bossProjectContext.value
+  return ctx ? ctx.rest : props.text
+})
+const displayContent = computed<MessageContentPart[]>(() => {
+  const parts = props.content ?? []
+  if (!bossProjectContext.value || !parts.length) return parts
+  let stripped = false
+  return parts.map((part) => {
+    if (stripped || typeof part !== 'string') return part
+    const parsed = parseProjectPrefix(part)
+    if (!parsed) return part
+    stripped = true
+    return parsed.rest
+  })
+})
 const canCollapse = computed(
   () => !props.isLatest && estimateMessageLines(lineSource.value) > MESSAGE_COLLAPSE_LINES,
 )
@@ -198,7 +225,7 @@ function replierSeed(name: string): string {
     </span>
     <div class="ui-message__body">
       <div class="msg-meta">
-        <span class="msg-author-name">{{ props.name }}</span><span v-if="props.bossAuthored" class="boss-authored-badge" data-testid="boss-authored-badge">Boss</span><span v-if="props.role">{{ props.role }}</span><span v-if="displayTime" class="msg-time" :title="timeTitle || undefined">{{ displayTime }}</span>
+        <span class="msg-author-name">{{ props.name }}</span><span v-if="props.bossAuthored" class="boss-authored-badge" data-testid="boss-authored-badge">Boss</span><span v-if="props.role">{{ props.role }}</span><span v-if="bossProjectContext" class="msg-project-chip" data-testid="message-project-chip" :title="`项目：${bossProjectContext.name}`"><Icon name="folder" :size="10" class="msg-project-chip-icon" /><span class="msg-project-chip-name">{{ bossProjectContext.name }}</span></span><span v-if="displayTime" class="msg-time" :title="timeTitle || undefined">{{ displayTime }}</span>
       </div>
       <div v-if="props.quote" class="msg-quote" data-testid="message-quote-ref">
         <span class="msg-quote-author">{{ props.quote.name }}</span>
@@ -216,8 +243,8 @@ function replierSeed(name: string): string {
           </template>
           <MessageContent
             v-else
-            :content="props.content"
-            :text="props.text"
+            :content="displayContent"
+            :text="displayText"
             :images="props.images"
             :mentions="props.mentions"
             :issue-project-id="props.issueProjectId"
@@ -253,8 +280,8 @@ function replierSeed(name: string): string {
         </template>
         <MessageContent
           v-else
-          :content="props.content"
-          :text="props.text"
+          :content="displayContent"
+          :text="displayText"
           :images="props.images"
           :mentions="props.mentions"
           :issue-project-id="props.issueProjectId"
@@ -339,3 +366,31 @@ function replierSeed(name: string): string {
     />
   </article>
 </template>
+
+<style scoped>
+/* #102: quiet project chip beside the Boss message meta (name + Boss + chip +
+   time). Long project names truncate instead of widening the meta row. */
+.msg-project-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  max-width: 220px;
+  padding: 0 6px;
+  border: 1px solid var(--hair);
+  border-radius: 999px;
+  background: var(--sheet-2);
+  color: var(--ink-2);
+  font-family: var(--sans);
+  font-size: 10px;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+.msg-project-chip-icon { flex: 0 0 auto; color: var(--muted); }
+.msg-project-chip-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+</style>
