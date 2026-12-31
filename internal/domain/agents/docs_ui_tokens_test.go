@@ -22,6 +22,8 @@ var (
 	docsUITickRE      = regexp.MustCompile("`([^`]+)`")
 	docsUITokenNameRE = regexp.MustCompile(`^--[a-z0-9]+(?:-[a-z0-9]+)*$`)
 	docsUIPendingRE   = regexp.MustCompile("^\\s*[-*]\\s+`(--[a-z0-9]+(?:-[a-z0-9]+)*)`")
+	// Theme roots: `:root{`, `:root\n{` and `html[data-theme="dark"]{` all count.
+	docsUIThemeRootRE = regexp.MustCompile(`:root\s*\{|html\[data-theme="dark"\]\s*\{`)
 )
 
 const docsUIPendingHeading = "## 待补 token"
@@ -199,7 +201,9 @@ func TestDocsUITokensMatchCSS(t *testing.T) {
 		origin[name] = filepath.Base(tokensCSS)
 	}
 
-	// Single source: no other stylesheet may define a theme root or dark override.
+	// Single source: no other stylesheet may define a theme root or dark override
+	// (app.css and message-width.css included). Matched with a regex so `:root{`,
+	// a line break before `{`, or a dark block split across lines still count.
 	for _, path := range cssFiles {
 		if path == tokensCSS {
 			continue
@@ -209,10 +213,8 @@ func TestDocsUITokensMatchCSS(t *testing.T) {
 			t.Fatalf("read %s: %v", path, err)
 		}
 		src := docsUICSSComment.ReplaceAllString(string(raw), " ")
-		for _, marker := range []string{":root {", `html[data-theme="dark"] {`} {
-			if strings.Contains(src, marker) {
-				t.Errorf("%s defines %q; system tokens belong in tokens.css only", filepath.Base(path), marker)
-			}
+		for _, m := range docsUIThemeRootRE.FindAllString(src, -1) {
+			t.Errorf("%s defines %q; system tokens belong in tokens.css only", filepath.Base(path), m)
 		}
 	}
 
