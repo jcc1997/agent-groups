@@ -815,6 +815,11 @@ func (a *App) UpdateAgentConfigBy(ctx context.Context, actorID, agentID string, 
 	if err != nil {
 		return shared.AgentDetail{}, internal(err)
 	}
+	if changedNodeID != "" {
+		// #83 V1: a node change is a fresh placement — never let a cached
+		// invalid-snapshot verdict hide the agent on its new node.
+		a.forgetInvalidSnapshotCache(agentID)
+	}
 	// The in-memory session cache is not covered by the DB transaction: drop it
 	// too so a later auto-wake cannot resurrect the old runtime's session id.
 	if runtimeChanged && a.runtime != nil {

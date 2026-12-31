@@ -1,9 +1,11 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -80,6 +82,18 @@ func (f *reconcilerFixture) tick(t *testing.T, now time.Time) {
 	t.Helper()
 	f.env.app.runReconcilerTick(f.ctx, now)
 	f.waitActions(t)
+}
+
+// seedPendingDelivery inserts one pending delivery row so the reconciler sees
+// real queued work for the agent.
+func seedPendingDelivery(t *testing.T, f *reconcilerFixture, id string) {
+	t.Helper()
+	if err := f.env.store.InsertDelivery(f.ctx, shared.Delivery{
+		ID: id, AgentID: f.agentID, RoomID: "room-recon", MessageIDs: "[]",
+		RequestedMode: "followup", Status: shared.DeliveryPending, CreatedAt: healthNowString(),
+	}); err != nil {
+		t.Fatalf("insert pending delivery: %v", err)
+	}
 }
 
 // waitActions waits for the async reconciler actions dispatched by a tick.
@@ -478,6 +492,7 @@ func TestReconcilerAgentProcessMissingWake(t *testing.T) {
 func TestReconcilerAgentStoppedDigestWake(t *testing.T) {
 	f := newReconcilerFixture(t, shared.AgentIdle)
 	now := time.Now().UTC()
+	seedPendingDelivery(t, f, "dlv_recon_stopped")
 	d := activeDigest(f.agentID)
 	d.ProcessState = nodewire.ProcessStateStopped
 	f.heartbeat(t, d)
@@ -495,6 +510,7 @@ func TestReconcilerAgentStoppedDigestWake(t *testing.T) {
 func TestReconcilerAgentProjectionFallbackWake(t *testing.T) {
 	f := newReconcilerFixture(t, shared.AgentIdle)
 	now := time.Now().UTC()
+	seedPendingDelivery(t, f, "dlv_recon_proj")
 	// Digest lacks this agent (legacy process fact missing) but the broker
 	// projection says stopped; an idle agent is wakeable => wake.
 	f.heartbeat(t, nodewire.AgentDigest{AgentID: "other-agent", ProcessState: nodewire.ProcessStateActive})
@@ -509,6 +525,111 @@ func TestReconcilerAgentProjectionFallbackWake(t *testing.T) {
 	detail := reconcilerAuditDetail(t, f.env, autoRecoverAuditAction, f.agentID)
 	if detail["action"] != "wake" || detail["reason"] != reasonProcessStopped {
 		t.Fatalf("projection fallback auto_recover detail = %v", detail)
+	}
+}
+
+// agentRecoveryAction must only wake a sleeping/stopped agent when real work
+// is waiting or health says the process is missing; a normal idle+sleeping
+// agent with an empty queue must produce no action.
+func TestAgentRecoveryActionRequiresRealWork(t *testing.T) {
+	healthy := &shared.ChannelHealth{Inbound: channelOK, Outbound: channelOK}
+	processMissing := &shared.ChannelHealth{Inbound: channelDown, Outbound: channelOK, Reason: reasonProcessMissing}
+	silent := &shared.ChannelHealth{Inbound: channelDown, Outbound: channelOK, Reason: reasonAgentSilent}
+	ag := func(status string) shared.Agent { return shared.Agent{ID: "ag-1", Status: status} }
+	sleeping := nodewire.AgentDigest{AgentID: "ag-1", ProcessState: nodewire.ProcessStateSleeping}
+	stopped := nodewire.AgentDigest{AgentID: "ag-1", ProcessState: nodewire.ProcessStateStopped}
+	active := nodewire.AgentDigest{AgentID: "ag-1", ProcessState: nodewire.ProcessStateActive}
+	queued := nodewire.AgentDigest{AgentID: "ag-1", ProcessState: nodewire.ProcessStateSleeping, QueueDepth: 2}
+	activeTurn := nodewire.AgentDigest{AgentID: "ag-1", ProcessState: nodewire.ProcessStateSleeping, TurnActive: true, TurnToken: "turn-1"}
+	projSleeping := nodeAgentProjection{ProcessState: nodewire.ProcessStateSleeping}
+	projStopped := nodeAgentProjection{ProcessState: nodewire.ProcessStateStopped}
+
+	cases := []struct {
+		name      string
+		agent     shared.Agent
+		h         *shared.ChannelHealth
+		digest    nodewire.AgentDigest
+		hasDigest bool
+		proj      nodeAgentProjection
+		hasProj   bool
+		pending   bool
+		wantAct   string
+		wantRsn   string
+	}{
+		{"idle sleeping empty queue", ag(shared.AgentIdle), healthy, sleeping, true, nodeAgentProjection{}, false, false, "", ""},
+		{"idle stopped empty queue", ag(shared.AgentIdle), healthy, stopped, true, nodeAgentProjection{}, false, false, "", ""},
+		{"idle sleeping pending delivery", ag(shared.AgentIdle), healthy, sleeping, true, nodeAgentProjection{}, false, true, "wake", reasonProcessSleeping},
+		{"idle stopped pending delivery", ag(shared.AgentIdle), healthy, stopped, true, nodeAgentProjection{}, false, true, "wake", reasonProcessStopped},
+		{"sleeping queue depth", ag(shared.AgentIdle), healthy, queued, true, nodeAgentProjection{}, false, false, "wake", reasonProcessSleeping},
+		{"sleeping active turn", ag(shared.AgentIdle), healthy, activeTurn, true, nodeAgentProjection{}, false, false, "wake", reasonProcessSleeping},
+		{"projection fallback sleeping pending", ag(shared.AgentIdle), healthy, nodewire.AgentDigest{}, false, projSleeping, true, true, "wake", reasonProcessSleeping},
+		{"projection fallback stopped pending", ag(shared.AgentIdle), healthy, nodewire.AgentDigest{}, false, projStopped, true, true, "wake", reasonProcessStopped},
+		{"projection fallback sleeping empty", ag(shared.AgentIdle), healthy, nodewire.AgentDigest{}, false, projSleeping, true, false, "", ""},
+		{"process missing wakes without work", ag(shared.AgentRunning), processMissing, nodewire.AgentDigest{}, false, nodeAgentProjection{}, false, false, "wake", reasonProcessMissing},
+		{"silent active turn cancels", ag(shared.AgentRunning), silent, activeTurn, true, nodeAgentProjection{}, false, false, "cancel", reasonAgentSilent},
+		{"running active turn no wake", ag(shared.AgentRunning), healthy, active, true, nodeAgentProjection{}, false, true, "", ""},
+		{"stopped DB status never wakes", ag(shared.AgentStopped), healthy, stopped, true, nodeAgentProjection{}, false, true, "", ""},
+		{"nil health no action", ag(shared.AgentIdle), nil, sleeping, true, nodeAgentProjection{}, false, true, "", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			act, rsn := agentRecoveryAction(tc.agent, tc.h, tc.digest, tc.hasDigest, tc.proj, tc.hasProj, tc.pending)
+			if act != tc.wantAct || rsn != tc.wantRsn {
+				t.Fatalf("agentRecoveryAction = (%q,%q), want (%q,%q)", act, rsn, tc.wantAct, tc.wantRsn)
+			}
+		})
+	}
+}
+
+// An idle sleeping agent with no queued work must not wake, must not add an
+// audit entry, and must not consume quota or log the quota WARN even when the
+// hourly quota is already exhausted.
+func TestReconcilerIdleSleepingNoWorkDoesNotWakeOrBurnQuota(t *testing.T) {
+	f := newReconcilerFixture(t, shared.AgentIdle)
+	now := time.Now().UTC()
+	for i := 0; i < autoRecoverPerHour; i++ {
+		f.env.app.writeReconcilerAudit(f.ctx, autoRecoverAuditAction, f.agentID,
+			map[string]any{"action": "wake", "reason": reasonProcessSleeping, "countInWindow": i + 1}, now.Add(-time.Minute))
+	}
+	var logBuf bytes.Buffer
+	f.env.app.log = slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	before := f.env.app.bus.LastID()
+
+	d := activeDigest(f.agentID)
+	d.ProcessState = nodewire.ProcessStateSleeping
+	d.TurnActive = false
+	d.QueueDepth = 0
+	f.heartbeat(t, d)
+	f.tick(t, now)
+
+	if starts := f.conn.framesOfType(nodewire.TypeAgentStart); len(starts) != 0 {
+		t.Fatalf("idle sleeping empty-queue agent sent %d hub.agent.start frames, want 0", len(starts))
+	}
+	if n := reconcilerAuditCount(t, f.env, autoRecoverAuditAction, f.agentID); n != autoRecoverPerHour {
+		t.Fatalf("auto_recover audits = %d, want unchanged %d", n, autoRecoverPerHour)
+	}
+	if strings.Contains(logBuf.String(), "hourly quota exhausted") {
+		t.Fatalf("no-action tick logged quota exhausted WARN: %s", logBuf.String())
+	}
+	requireNoBusEvent(t, f.env, before, "agent.recovered")
+}
+
+// A sleeping idle agent with a pending delivery is real work and does wake.
+func TestReconcilerIdleSleepingWithPendingDeliveryWakes(t *testing.T) {
+	f := newReconcilerFixture(t, shared.AgentIdle)
+	now := time.Now().UTC()
+	seedPendingDelivery(t, f, "dlv_recon_pending_wake")
+	d := activeDigest(f.agentID)
+	d.ProcessState = nodewire.ProcessStateSleeping
+	f.heartbeat(t, d)
+	f.tick(t, now)
+
+	if starts := f.conn.framesOfType(nodewire.TypeAgentStart); len(starts) != 1 {
+		t.Fatalf("hub.agent.start frames = %d, want 1 for pending delivery", len(starts))
+	}
+	detail := reconcilerAuditDetail(t, f.env, autoRecoverAuditAction, f.agentID)
+	if detail["action"] != "wake" || detail["reason"] != reasonProcessSleeping {
+		t.Fatalf("pending delivery auto_recover detail = %v", detail)
 	}
 }
 
