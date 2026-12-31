@@ -1208,7 +1208,7 @@ function roleOfMessage(message: LeaderMessage): string {
     text-overflow: clip;
     overflow-wrap: anywhere;
     font-size: var(--font-size-2xl);
-    line-height: var(--line-height-1-3);
+    line-height: var(--line-height-snug);
   }
   .room-head-node,
   .room-head-runtime,
