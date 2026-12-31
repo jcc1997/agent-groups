@@ -659,3 +659,142 @@ describe('issue #115 T1a Wave2: project-shell source CSS contracts', () => {
     expect(issueDetail).not.toContain('box-shadow: inset 2px 0 0')
   })
 })
+
+/* -------------------------------------------------------------------------- */
+/* issue #115 T1a Wave2: room-list-page source CSS contracts                  */
+/* -------------------------------------------------------------------------- */
+
+// Moved verbatim from test/smoke/room-list-page.test.ts (pure CSS / source
+// regex assertions that read DesktopLeaderPage.vue / DesktopLeaderIndex.vue /
+// TeamAvatar.vue / app.css). Assertions, regexes and messages are unchanged.
+
+describe('issue #115 T1a Wave2: room-list-page source CSS contracts', () => {
+  it('176 room header source: body padding parity and centred settings gear', () => {
+    const pageSource = read('src/components/leader/DesktopLeaderPage.vue')
+    const appCss = read('src/styles/app.css')
+    // Header inset mirrors the message area: 14px top/bottom, 20px sides on
+    // desktop (the same values as .room-body), 12px/16px on mobile.
+    expect(pageSource).toMatch(/\.room-head \{ padding: var\(--space-3-5\) var\(--space-5\); \}/)
+    expect(pageSource).toMatch(/\.room-head \{ padding: var\(--space-3\) var\(--space-4\); \}/)
+    expect(appCss).toMatch(/\.room-body \{ padding: var\(--space-3-5\) var\(--space-5\) var\(--space-5\); \}/)
+    // The gear is positioned inside the measured header column (not the card
+    // edge) and vertically centered on the 24px header row.
+    expect(appCss).toMatch(/\.room-head-inner \{ position: relative; \}/)
+    expect(appCss).toMatch(/\.room-config-entry \{ position: absolute; right: 0; top: 50%; transform: translateY\(-50%\); \}/)
+    expect(appCss).not.toMatch(/\.room-config-entry \{[^}]*top:\s*15px/)
+  })
+
+  it('194 room list source: nav-style left highlight bar in list and rail', () => {
+    const appCss = read('src/styles/app.css')
+    // Same copper rounded bar as .nav-item.active::before.
+    expect(appCss).toMatch(/\.nav-item\.active::before \{[^}]*width:\s*2px;[^}]*border-radius:\s*2px;[^}]*background:\s*var\(--copper\)/)
+    expect(appCss).toMatch(
+      /\.leader-row\.active::before \{[^}]*content:\s*"";[^}]*position:\s*absolute;[^}]*width:\s*2px;[^}]*border-radius:\s*2px;[^}]*background:\s*var\(--copper\)/,
+    )
+    expect(appCss).toMatch(/\.leader-row\.active::before \{\s*left:\s*calc\(var\(--space-2-5\) \* -1\);\s*\}/)
+    // The list column must not clip the bar outside the row: the scroll
+    // container starts 12px left of the rows and rows keep their padding, so
+    // the bar sits in the gutter and never overlaps the avatar.
+    expect(appCss).toMatch(
+      /\.leader-index \{\s*display:\s*flex;\s*flex-direction:\s*column;\s*min-height:\s*0;\s*overflow:\s*visible;\s*\}/,
+    )
+    expect(appCss).toMatch(
+      /\.leader-index > \.leader-index-inner \{[^}]*margin-left: calc\(var\(--space-3\) \* -1\);[^}]*padding-left: var\(--space-3\);/,
+    )
+  })
+
+  it('aligns the avatar with the room name and keeps a stable rail animation anchor', () => {
+    const appCss = read('src/styles/app.css')
+    // 141/142: three-line rows are top-aligned; avatar top = room name top.
+    expect(appCss).toMatch(/\.leader-layout:not\(\.is-open\) \.leader-row \{[^}]*align-items:\s*flex-start/)
+    expect(appCss).toMatch(/\.leader-layout:not\(\.is-open\) \.leader-row \{[^}]*padding:\s*var\(--space-3\) var\(--space-5\) var\(--space-2-5\)/)
+    expect(appCss).toMatch(/\.leader-layout:not\(\.is-open\) \.leader-row \.leader-main \{[^}]*align-self:\s*flex-start/)
+    // 143: collapsed rail keeps the same avatar anchor (left/top padding) and
+    // fades text instead of removing it, so width transitions do not jump.
+    expect(appCss).toMatch(/\.leader-layout\.is-open \.leader-row \{[^}]*padding:\s*var\(--space-3\) 0 var\(--space-2-5\) var\(--space-5\)/)
+    expect(appCss).toMatch(/\.leader-layout\.is-open \.leader-row \.ui-row__leading \{[^}]*transform:\s*none/)
+    expect(appCss).toMatch(/\.leader-layout\.is-open \.leader-row \.leader-main \{[^}]*display:\s*grid/)
+    expect(appCss).toMatch(/\.leader-layout\.is-open \.leader-row \.leader-main \{[^}]*opacity:\s*0/)
+    expect(appCss).toMatch(/\.leader-layout:not\(\.is-open\) \.leader-row \.leader-main \{[^}]*opacity:\s*1/)
+    expect(appCss).toMatch(/\.leader-index \{[^}]*transition:\s*width \.32s var\(--ease\), flex-basis \.32s var\(--ease\)/)
+    expect(appCss).toMatch(/\.leader-rail-name \{[^}]*top:\s*calc\(var\(--space-3\) \+ 32px \+ var\(--space-1-5\)\)/)
+  })
+
+  it('constrains its 2×2 tracks so cells cannot outgrow the fixed box (feedback 135)', () => {
+    const sfc = read('src/components/ui/TeamAvatar.vue')
+    const style = sfc.slice(sfc.indexOf('<style'))
+    // The fixed-size root must pin both of its own tracks, otherwise its auto
+    // row grows to the grid's content height and the rows overflow the box.
+    expect(style).toMatch(/\.team-avatar\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/)
+    expect(style).toMatch(/\.team-avatar\s*\{[^}]*grid-template-rows:\s*minmax\(0,\s*1fr\)/)
+    // The 2×2 rows and columns share the inner box equally, with min 0.
+    expect(style).toMatch(/\.team-avatar-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/)
+    expect(style).toMatch(/\.team-avatar-grid\s*\{[^}]*grid-template-rows:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/)
+    // Cells lay out as blocks without the inherited line-box strut, and the
+    // avatar child is a block filling the cell.
+    expect(style).toMatch(/\.team-avatar-cell\s*\{[^}]*line-height:\s*0/)
+    expect(style).toMatch(/\.team-avatar-cell :deep\(\.avatar\)\s*\{[^}]*display:\s*block/)
+  })
+
+  it('hides the list scrollbar, keeps it scrollable, and blocks horizontal overflow', () => {
+    const sfc = read('src/components/leader/DesktopLeaderIndex.vue')
+    const style = sfc.slice(sfc.indexOf('<style'))
+    // Strip block comments so explanatory prose cannot satisfy or trip the
+    // declaration assertions below.
+    const inner = (style.match(/\.leader-index-inner\s*\{[^}]*\}/)?.[0] ?? '').replace(/\/\*[\s\S]*?\*\//g, '')
+    expect(inner).toMatch(/scrollbar-width:\s*none/)
+    expect(inner).toMatch(/overflow-x:\s*hidden/)
+    expect(inner).toMatch(/min-width:\s*0/)
+    // #96: the -12px gutter must not be re-clamped; a max-width here squeezes
+    // the inner's margin box to the aside width and clips the list on the right.
+    expect(inner).not.toMatch(/max-width/)
+    expect(style).toMatch(/\.leader-index-inner::-webkit-scrollbar\s*\{[^}]*display:\s*none/)
+
+    // The list still scrolls vertically (wheel / keyboard) in the desktop layout.
+    const appCss = read('src/styles/app.css')
+    expect(appCss).toMatch(/\.leader-index > \.leader-index-inner \{[^}]*overflow-y:\s*auto/)
+    // The gutter that keeps the active row's ::before bar visible stays in place.
+    expect(appCss).toMatch(
+      /\.leader-index > \.leader-index-inner \{[^}]*margin-left: calc\(var\(--space-3\) \* -1\);[^}]*padding-left: var\(--space-3\);/,
+    )
+    // Rail labels stay clipped inside the collapsed sidebar.
+    expect(style).toMatch(/:global\(\.leader-layout\.is-open \.leader-rail-meta\)\s*\{[^}]*max-width:\s*100%/)
+  })
+
+  it('also hides the archived toggle on narrow screens (max-width: 720px)', () => {
+    const sfc = read('src/components/leader/DesktopLeaderIndex.vue')
+    const style = sfc.slice(sfc.indexOf('<style'))
+    expect(style).toMatch(
+      /@media\s*\(max-width:\s*720px\)\s*\{\s*\.archived-toggle\s*\{\s*display:\s*none;\s*\}\s*\}/,
+    )
+  })
+
+  it('keeps every :global() selector whole so Vue cannot mangle the scoped CSS (regression)', () => {
+    const sfc = read('src/components/leader/DesktopLeaderIndex.vue')
+    const style = sfc.slice(sfc.indexOf('<style'))
+    const css = style.replace(/\/\*[\s\S]*?\*\//g, '')
+    // Vue's scoped compiler turns `global(A) B { ... }` into `A { ... }`,
+    // dropping B; that once hid the whole leader layout. Each :global(...) must
+    // wrap the complete selector, so only `{` may follow its closing paren.
+    const re = /:global\(/g
+    const trailing: string[] = []
+    let match: RegExpExecArray | null
+    while ((match = re.exec(css))) {
+      let depth = 1
+      let i = match.index + match[0].length
+      while (i < css.length && depth > 0) {
+        if (css[i] === '(') depth++
+        else if (css[i] === ')') depth--
+        i++
+      }
+      const brace = css.indexOf('{', i)
+      trailing.push(css.slice(i, brace < 0 ? undefined : brace).trim())
+    }
+    expect(trailing.length).toBeGreaterThan(0)
+    expect(trailing).toEqual(trailing.map(() => ''))
+    // The resizer-hiding rule stays inside a single :global(...).
+    expect(style).toMatch(
+      /:global\(\.leader-layout:not\(\.is-narrow\) \.leader-index-resizer\)\s*\{\s*display:\s*none;\s*\}/,
+    )
+  })
+})
