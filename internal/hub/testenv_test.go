@@ -46,7 +46,8 @@ import (
 // issue 73 adds issue_docs_list/add/remove (+3) = 78;
 // task_search adds cross-issue task query (+1) = 79;
 // #92 P2b adds pending_requests (CoS unified pending-requests query, +1) = 80.
-const wantToolCount = 80
+// #70 T3 adds watchdog_create/list/update/cancel (+4) = 84.
+const wantToolCount = 84
 
 // fakeRuntime implements runtime.Port for HTTP/MCP tests.
 type fakeRuntime struct {
