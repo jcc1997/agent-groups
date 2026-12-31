@@ -2122,3 +2122,14 @@ pre.md-mermaid-fallback { border-color: var(--hair-strong); }
     padding-bottom: 44px;
   }
 }
+
+/* issue #125 batch 2c residual (<=720): page title / topbar heights match the
+   mobile design, wide markdown tables scroll instead of wrapping per glyph,
+   and the code-block toolbar reserves a top row so it never covers the code. */
+@media (max-width: 720px) {
+  .page-title { font-size: 28px; }
+  .topbar { height: 48px; flex: 0 0 48px; }
+  .md-table > table { min-width: 520px; }
+  .md-table th { white-space: nowrap; }
+  pre.md-code-block[data-md-copy-ready] { padding-top: calc(var(--space-2) + 20px); }
+}

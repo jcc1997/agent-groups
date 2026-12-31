@@ -622,7 +622,8 @@ onBeforeUnmount(() => {
     position: fixed;
     left: 0;
     right: 0;
-    top: var(--layout-topbar);
+    /* The phone topbar is 48px (issue #125 A-10). */
+    top: 48px;
     bottom: 0;
     z-index: 39;
     background: rgba(12, 14, 20, .32);
