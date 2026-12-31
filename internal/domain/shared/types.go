@@ -1164,6 +1164,9 @@ const (
 type AttentionItem struct {
 	Class string `json:"class"` // approval|anomaly
 	Kind  string `json:"kind"`
+	// Kinds lists every anomaly kind grouped into this item (the most urgent
+	// one is Kind). Approval rows carry their single request kind.
+	Kinds []string `json:"kinds"`
 
 	// Approval / target fields (same shape as PendingRequest for approval).
 	Title            string                 `json:"title,omitempty"`

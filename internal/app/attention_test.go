@@ -159,8 +159,10 @@ func TestAttentionUnified(t *testing.T) {
 			t.Fatalf("project filter leaked anomaly %+v", item)
 		}
 	}
-	if projApproval != 2 {
-		t.Fatalf("project approval rows = %d, want 2 (handback + final_rollup)", projApproval)
+	// handback + final_rollup target f.p1 issues; the proposal belongs to f.p1
+	// through its projectId, so all three match.
+	if projApproval != 3 {
+		t.Fatalf("project approval rows = %d, want 3 (handback + final_rollup + proposal)", projApproval)
 	}
 	// limit caps the page but keeps the total.
 	limited, err := f.e.app.Attention(f.ctx, shared.AttentionFilter{Limit: 1})

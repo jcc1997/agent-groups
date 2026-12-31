@@ -89,7 +89,10 @@ func (a *App) Attention(ctx context.Context, filter shared.AttentionFilter) (sha
 		}
 	}
 
-	items := make([]shared.AttentionItem, 0, 8)
+	// Approval rows: PendingRequests already applies kind/project and reports
+	// the real total; its page (≤100, oldest first) is kept in its own order.
+	var approvals []shared.AttentionItem
+	approvalTotal := 0
 	if wantApproval {
 		pending, perr := a.PendingRequests(ctx, shared.PendingRequestFilter{
 			Kind:      kind,
@@ -99,45 +102,85 @@ func (a *App) Attention(ctx context.Context, filter shared.AttentionFilter) (sha
 		if perr != nil {
 			return shared.AttentionResult{}, perr
 		}
+		approvalTotal = pending.Total
 		for _, p := range pending.Items {
-			items = append(items, attentionItemFromPendingRequest(p))
-		}
-	}
-	if wantAnomaly {
-		overview, oerr := a.WorkOverviewFiltered(ctx, WorkOverviewFilter{})
-		if oerr != nil {
-			return shared.AttentionResult{}, oerr
-		}
-		now := pendingHandbackNow()
-		for _, w := range overview.Attention {
-			if w.Kind == work.AttentionAwaitingRequest {
-				continue // approvals come from PendingRequests
-			}
-			items = append(items, attentionItemFromOverviewAttention(w, now))
+			approvals = append(approvals, attentionItemFromPendingRequest(p))
 		}
 	}
 
-	filtered := make([]shared.AttentionItem, 0, len(items))
-	for _, item := range items {
-		if kind != "" && item.Kind != kind {
-			continue
+	// Anomaly rows: regroup the work_overview candidates without the approval
+	// ones. A group whose most urgent kind is awaiting_request still keeps its
+	// anomaly kinds; its approval is already listed above from PendingRequests.
+	var anomalies []shared.AttentionItem
+	if wantAnomaly {
+		var candidates []shared.WorkOverviewAttention
+		if _, oerr := a.workOverviewCore(ctx, WorkOverviewFilter{}, &candidates); oerr != nil {
+			return shared.AttentionResult{}, oerr
 		}
-		if projectID != "" && !attentionItemMatchesProject(item, projectID) {
-			continue
+		groups := newAttentionBuilder()
+		for _, c := range candidates {
+			if c.Kind == work.AttentionAwaitingRequest {
+				continue
+			}
+			groups.add(c)
 		}
-		filtered = append(filtered, item)
+		now := pendingHandbackNow()
+		var agentProjects map[string]string
+		for _, g := range groups.finish("", "") {
+			item := attentionItemFromOverviewAttention(g, now)
+			// Agent-scoped anomalies with no issue take the agent's project
+			// (self defaultProjectId, else the leader's); none means unattributed.
+			if item.ProjectID == "" && item.AgentID != "" {
+				if agentProjects == nil {
+					agentProjects = a.attentionAgentProjects(ctx)
+				}
+				item.ProjectID = agentProjects[item.AgentID]
+			}
+			if kind != "" && !attentionItemHasKind(item, kind) {
+				continue
+			}
+			if projectID != "" && !attentionItemMatchesProject(item, projectID) {
+				continue
+			}
+			anomalies = append(anomalies, item)
+		}
+		sort.SliceStable(anomalies, func(i, j int) bool {
+			return attentionItemLess(anomalies[i], anomalies[j])
+		})
 	}
-	sort.SliceStable(filtered, func(i, j int) bool {
-		return attentionItemLess(filtered[i], filtered[j])
-	})
-	total := len(filtered)
-	if len(filtered) > limit {
-		filtered = filtered[:limit]
+
+	total := approvalTotal + len(anomalies)
+	items := make([]shared.AttentionItem, 0, len(approvals)+len(anomalies))
+	items = append(items, approvals...)
+	items = append(items, anomalies...)
+	if len(items) > limit {
+		items = items[:limit]
 	}
-	if filtered == nil {
-		filtered = []shared.AttentionItem{}
+	return shared.AttentionResult{Total: total, Limit: limit, Items: items}, nil
+}
+
+// attentionAgentProjects maps each agent to its effective default project,
+// using the same attribution as the dashboard.
+func (a *App) attentionAgentProjects(ctx context.Context) map[string]string {
+	list, err := a.store.ListAgents(ctx)
+	if err != nil {
+		return map[string]string{}
 	}
-	return shared.AttentionResult{Total: total, Limit: limit, Items: filtered}, nil
+	return a.dashboardAgentProjects(ctx, list)
+}
+
+// attentionItemHasKind matches the primary kind or any grouped kind, so a
+// secondary anomaly kind in a group can be queried.
+func attentionItemHasKind(item shared.AttentionItem, kind string) bool {
+	if item.Kind == kind {
+		return true
+	}
+	for _, k := range item.Kinds {
+		if k == kind {
+			return true
+		}
+	}
+	return false
 }
 
 func isApprovalRequestKind(kind string) bool {
@@ -154,6 +197,7 @@ func attentionItemFromPendingRequest(p shared.PendingRequest) shared.AttentionIt
 	return shared.AttentionItem{
 		Class:            shared.AttentionClassApproval,
 		Kind:             p.Kind,
+		Kinds:            []string{p.Kind},
 		Title:            p.Title,
 		Body:             p.Body,
 		AuthorID:         p.AuthorID,
@@ -188,6 +232,7 @@ func attentionItemFromOverviewAttention(w shared.WorkOverviewAttention, now time
 	item := shared.AttentionItem{
 		Class:       shared.AttentionClassAnomaly,
 		Kind:        w.Kind,
+		Kinds:       append([]string(nil), w.Kinds...),
 		IssueID:     w.IssueID,
 		IssueNumber: w.IssueNumber,
 		IssueTitle:  w.IssueTitle,
