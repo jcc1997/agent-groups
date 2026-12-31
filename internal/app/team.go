@@ -20,7 +20,7 @@ func registerWorkerTools() {
 		"type":"object","properties":{
 			"name":{"type":"string","description":"可选；除非 CoS 明确指定显示名，否则省略 name，由内部 names 生成器按 slug 生成展示名（如 Brave Alice），不要自己编名字"},
 			"runtime":{"type":"string"},
-			"model":{"type":"string","description":"照 node_list 返回的 models 原样填（OpenCode 为 provider/model；Claude 为 sonnet/opus/haiku）"},
+			"model":{"type":"string","description":"照 node_list 返回的 models 原样填（OpenCode 为 provider/model；Claude 为 sonnet/opus/haiku；Codex 照 node_list 的 slug 原样填）"},
 			"provider":{"type":"string","description":"可选；OpenCode 在 model 已含 provider/ 前缀时以 model 为准，其它 runtime 原样传"},
 			"roleTemplate":{"type":"string","enum":["general","dev","qa"],"description":"可选；角色模板，缺省继承 leader"},
 			"projectId":{"type":"string"},
@@ -39,7 +39,7 @@ func registerWorkerTools() {
 			"agentId":{"type":"string"},
 			"name":{"type":"string","description":"可选；缺省按生成的 slug 展示名（如 Brave Alice）"},
 			"runtime":{"type":"string"},
-			"model":{"type":"string","description":"照 node_list 返回的 models 原样填（OpenCode 为 provider/model；Claude 为 sonnet/opus/haiku）"},
+			"model":{"type":"string","description":"照 node_list 返回的 models 原样填（OpenCode 为 provider/model；Claude 为 sonnet/opus/haiku；Codex 照 node_list 的 slug 原样填）"},
 			"provider":{"type":"string","description":"可选；OpenCode 在 model 已含 provider/ 前缀时以 model 为准，其它 runtime 原样传"},
 			"projectId":{"type":"string","description":"所属/默认项目 id；写入 config.defaultProjectId（空字符串/null 清除）"},
 			"prompt":{"type":"string"},
