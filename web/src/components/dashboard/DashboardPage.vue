@@ -24,6 +24,7 @@ import {
   leaderStatusDot,
   leaderStatusLabel,
   pendingKindLabel,
+  pendingMultiProject,
   pendingSummaryText,
   pendingTargetLabel,
   pendingWaitLabel,
@@ -139,6 +140,12 @@ function pendingSummary(item: DashboardPendingRequest): string {
 
 function pendingWait(item: DashboardPendingRequest): string {
   return pendingWaitLabel(item, nowTick.value)
+}
+
+function pendingUnassigned(item: DashboardPendingRequest): boolean {
+  if (item.unassigned !== undefined) return item.unassigned
+  if (item.projectIds !== undefined) return item.projectIds.length === 0
+  return false
 }
 
 function pendingKey(item: DashboardPendingRequest): string {
@@ -504,6 +511,13 @@ onBeforeUnmount(() => {
           :note="tokenNote"
         />
       </div>
+      <p
+        v-if="ready && series.backfillNote && !tokenNote"
+        class="dash-note"
+        data-testid="dash-series-note"
+      >
+        {{ series.backfillNote }}
+      </p>
     </section>
 
     <!-- D. Current pending approvals (read-only; click jumps to the target) -->
@@ -535,6 +549,8 @@ onBeforeUnmount(() => {
               <span class="dash-pending-meta">
                 <span v-if="item.authorName">{{ item.authorName }}</span>
                 <span v-if="pendingTargetLabel(item)">{{ pendingTargetLabel(item) }}</span>
+                <span v-if="pendingMultiProject(item)" class="dash-pending-flag">多项目</span>
+                <span v-if="pendingUnassigned(item)" class="dash-pending-flag">未归属</span>
                 <span v-if="item.createdAt">提交 {{ formatMeetingTime(item.createdAt) }}</span>
                 <span>等待 {{ pendingWait(item) }}</span>
                 <span v-if="item.stale">较久未处理</span>
@@ -770,6 +786,13 @@ onBeforeUnmount(() => {
 .dash-pending-arrow {
   flex: 0 0 auto;
   color: var(--muted);
+}
+.dash-pending-flag {
+  padding: 0 var(--space-1-5);
+  border: 1px solid var(--hair-strong);
+  border-radius: 3px;
+  font-size: 9px;
+  color: var(--ink-2);
 }
 @media (max-width: 720px) {
   .dash-stats {

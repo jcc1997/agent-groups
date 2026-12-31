@@ -56,6 +56,8 @@ export interface DashboardSeries {
   tokenDataStart?: string | null
   /** Done tasks not counted in the task curve because they lack a done time; undefined = absent. */
   taskDoneMissing?: number
+  /** Data-start / backfill caveat shown under the charts. */
+  backfillNote?: string
 }
 
 /**
@@ -81,6 +83,11 @@ export interface DashboardPendingRequest {
   age?: string
   stale?: boolean
   status?: string
+  /** Optional additive project fields (unassigned / multi-project final rollups). */
+  projectId?: string
+  projectIds?: string[]
+  multiProject?: boolean
+  unassigned?: boolean
   /** Canonical in-site link (e.g. /rooms/{room}?thread={requestMessageId}). */
   link?: string
 }
@@ -324,6 +331,7 @@ export function normalizeDashboardSeries(
     tokenDataStart: nullableStringOf(record, 'tokenDataStart', 'token_data_start'),
     taskDoneMissing:
       taskDoneMissingRaw !== undefined && taskDoneMissingRaw >= 0 ? taskDoneMissingRaw : undefined,
+    backfillNote: pickString(record, 'backfillNote', 'backfill_note'),
   }
 }
 
@@ -348,6 +356,34 @@ export function normalizeDashboardPendingRequest(
   const issueId =
     pickString(record, 'issueId', 'issue_id') ??
     (targetIssueIds.length === 1 ? targetIssueIds[0] : undefined)
+  const hasProjectFields =
+    'projectId' in record ||
+    'project_id' in record ||
+    'projectIds' in record ||
+    'project_ids' in record
+  const rawProjectIds = pick(record, 'projectIds', 'project_ids')
+  const projectIds = Array.isArray(rawProjectIds)
+    ? rawProjectIds.map((value) => String(value)).filter(Boolean)
+    : undefined
+  const projectId = pickString(record, 'projectId', 'project_id')
+  const explicitUnassigned = pickBool(
+    record,
+    'unassigned',
+    'unassignedProject',
+    'unassigned_project',
+    'projectUnassigned',
+    'project_unassigned',
+  )
+  const unassigned =
+    explicitUnassigned === true
+      ? true
+      : explicitUnassigned === false
+        ? false
+        : hasProjectFields && (projectIds?.length ?? 0) === 0 && !projectId
+          ? true
+          : undefined
+  const multiProject =
+    pickBool(record, 'multiProject', 'multi_project') === true || (projectIds?.length ?? 0) > 1
   return {
     kind: kind || 'request',
     requestMessageId,
@@ -367,6 +403,10 @@ export function normalizeDashboardPendingRequest(
     age: pickString(record, 'age'),
     stale: pickBool(record, 'stale') === true,
     status: pickString(record, 'status'),
+    projectId,
+    ...(projectIds !== undefined ? { projectIds } : {}),
+    multiProject,
+    ...(unassigned !== undefined ? { unassigned } : {}),
     link: pickString(record, 'link', 'url', 'href'),
   }
 }

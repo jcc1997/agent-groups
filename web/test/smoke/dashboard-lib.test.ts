@@ -7,6 +7,7 @@ import {
   formatWaitDuration,
   leaderStatusDot,
   leaderStatusLabel,
+  pendingMultiProject,
   pendingTargetLabel,
   seriesChartValues,
   taskDoneMissingNote,
@@ -80,6 +81,7 @@ describe('dashboard formatting helpers', () => {
     expect(leaderStatusDot('stalled')).toBe('stalled')
     expect(leaderStatusDot('stopped')).toBe('off')
   })
+
 })
 
 describe('dashboard chart geometry', () => {
@@ -153,5 +155,12 @@ describe('dashboard pending links and targets', () => {
     ).toBe('#100 UI feedback · task #3 修 bug')
     expect(pendingTargetLabel({ kind: 'proposal', body: '', taskNumber: 2 })).toBe('task #2')
     expect(pendingTargetLabel({ kind: 'proposal', body: '' })).toBe('')
+  })
+
+  it('flags multi-project final rollups', () => {
+    expect(pendingMultiProject({ projectIds: ['p1'] })).toBe(false)
+    expect(pendingMultiProject({ projectIds: ['p1', 'p2'] })).toBe(true)
+    expect(pendingMultiProject({ multiProject: true })).toBe(true)
+    expect(pendingMultiProject({})).toBe(false)
   })
 })

@@ -106,11 +106,13 @@ describe('dashboard normalizers', () => {
   it('normalizes series points and merges separate per-metric series arrays', () => {
     const points = normalizeDashboardSeries({
       range: '24h',
+      backfill_note: 'Token 事件自 2026-12-29 起',
       points: [
         { at: '2026-12-31T03:00:00Z', issue_throughput: 1, task_throughput: 2, token: 300 },
       ],
     })
     expect(points.range).toBe('24h')
+    expect(points.backfillNote).toBe('Token 事件自 2026-12-29 起')
     expect(points.points).toEqual([
       { at: '2026-12-31T03:00:00Z', issueThroughput: 1, taskThroughput: 2, token: 300 },
     ])
@@ -193,8 +195,14 @@ describe('dashboard normalizers', () => {
       model: 'gpt-5',
       token: { input: 10, output: 20, reasoning: 5, total: 35 },
       uptimeSeconds: 60,
+      since: '2026-12-31T05:00:00Z',
     })
-    expect(leader).toMatchObject({ issueCount: 2, tokenTotal: 35, uptimeSeconds: 60 })
+    expect(leader).toMatchObject({
+      issueCount: 2,
+      tokenTotal: 35,
+      uptimeSeconds: 60,
+      since: '2026-12-31T05:00:00Z',
+    })
 
     const pending = normalizeDashboardPendingRequest({
       kind: 'final_rollup',
@@ -265,6 +273,7 @@ describe('dashboard normalizers', () => {
       stale: true,
       url: '/rooms/room-3?thread=msg-11',
       link: '/rooms/room-3?thread=msg-11',
+      projectIds: ['proj-1'],
     })
     expect(t1Pending).toMatchObject({
       requestMessageId: 'msg-11',
@@ -280,7 +289,31 @@ describe('dashboard normalizers', () => {
       age: '2 小时',
       stale: true,
       link: '/rooms/room-3?thread=msg-11',
+      projectIds: ['proj-1'],
+      multiProject: false,
     })
+
+    const multi = normalizeDashboardPendingRequest({
+      kind: 'final_rollup',
+      requestMessageId: 'msg-12',
+      projectIds: ['proj-1', 'proj-2'],
+      multiProject: true,
+    })
+    expect(multi?.multiProject).toBe(true)
+
+    const unassigned = normalizeDashboardPendingRequest({
+      kind: 'proposal',
+      requestMessageId: 'msg-13',
+      projectIds: [],
+    })
+    expect(unassigned?.unassigned).toBe(true)
+
+    const assigned = normalizeDashboardPendingRequest({
+      kind: 'proposal',
+      requestMessageId: 'msg-14',
+      projectId: 'proj-1',
+    })
+    expect(assigned?.unassigned).toBeUndefined()
   })
 })
 

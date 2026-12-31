@@ -1,8 +1,4 @@
-import type {
-  DashboardPendingRequest,
-  DashboardRange,
-  DashboardSeriesPoint,
-} from '../api/dashboard'
+import type { DashboardPendingRequest, DashboardRange, DashboardSeriesPoint } from '../api/dashboard'
 import { formatMeetingTime } from './format'
 import { pendingRequestKindLabel, pendingRequestTarget } from './issueDetail'
 
@@ -196,6 +192,12 @@ export function pendingTargetLabel(item: DashboardPendingRequest): string {
 /** Body summary text (P2b `body`). */
 export function pendingSummaryText(item: DashboardPendingRequest): string {
   return (item.body ?? '').trim()
+}
+
+export function pendingMultiProject(
+  item: Pick<DashboardPendingRequest, 'multiProject' | 'projectIds'>,
+): boolean {
+  return item.multiProject === true || (item.projectIds?.length ?? 0) > 1
 }
 
 export function pendingKindLabel(kind: string | undefined): string {

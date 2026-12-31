@@ -51,6 +51,7 @@ const LEADERS = [
     model: 'gpt-5',
     tokenTotal: 12345,
     uptimeSeconds: 5400,
+    since: '2026-12-31T06:30:00Z',
   },
   {
     id: 'leader-2',
@@ -70,6 +71,7 @@ const LEADERS = [
 const SERIES = {
   range: '7d' as const,
   granularitySeconds: 10800,
+  backfillNote: 'Token 事件自 2026-12-29 起',
   points: [
     { at: '2026-12-30T00:00:00Z', issueThroughput: 1, taskThroughput: 2, token: 100 },
     { at: '2026-12-31T00:00:00Z', issueThroughput: 3, taskThroughput: 4, token: 500 },
@@ -94,6 +96,8 @@ const PENDING = [
     stale: false,
     status: 'pending',
     link: '/rooms/room-1?thread=msg-1',
+    projectIds: ['proj-1', 'proj-2'],
+    multiProject: true,
   },
   {
     kind: 'proposal',
@@ -106,6 +110,7 @@ const PENDING = [
     taskNumber: 3,
     taskTitle: '修 bug',
     createdAt: new Date(NOW - 30 * 60 * 1000).toISOString(),
+    projectIds: [],
   },
 ]
 
@@ -187,7 +192,9 @@ describe('DashboardPage', () => {
     expect(pendingRows[0]!.text()).toContain('小王')
     expect(pendingRows[0]!.text()).toContain('#100 UI')
     expect(pendingRows[0]!.text()).toContain('等待 2 小时')
+    expect(pendingRows[0]!.text()).toContain('多项目')
     expect(pendingRows[1]!.text()).toContain('task #3 修 bug')
+    expect(pendingRows[1]!.text()).toContain('未归属')
     await pendingRows[0]!.trigger('click')
     expect(onNavigate).toHaveBeenCalledWith('/rooms/room-1?thread=msg-1')
   })
