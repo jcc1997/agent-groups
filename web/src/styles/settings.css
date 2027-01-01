@@ -1416,3 +1416,13 @@
     font-size: 11px;
   }
 }
+
+/* issue #136 (<=720): settings form controls share the phone control height —
+   inputs / selects / buttons / icon buttons are all --control-height (44px). */
+@media (max-width: 720px) {
+  .settings-shell .input,
+  .settings-shell .select { min-height: var(--control-height); }
+  .settings-shell .btn,
+  .settings-shell .btn-sm { min-height: var(--control-height); }
+  .settings-shell .icon-btn { width: var(--control-height); height: var(--control-height); }
+}

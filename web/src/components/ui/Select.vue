@@ -381,4 +381,8 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', onDocumentMoused
   flex: 0 0 auto;
   color: var(--copper);
 }
+/* issue #136 (<=720): the shared Select trigger matches the phone control height. */
+@media (max-width: 720px) {
+  .ui-select-trigger { height: var(--control-height); }
+}
 </style>

@@ -605,4 +605,8 @@ function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
     font-size: 11px;
   }
 }
+/* issue #136 (<=720): doc header copy button matches the phone control height. */
+@media (max-width: 720px) {
+  .docs-copy-button { width: var(--control-height); height: var(--control-height); }
+}
 </style>
