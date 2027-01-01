@@ -174,7 +174,9 @@ test('#141 narrow sidebar: the working list flies out instead of squeezing', asy
     const navBox = await page.locator('.global-nav').boundingBox();
     const viewport = page.viewportSize();
     expect(box.width, 'flyout is a readable panel, not the 39px sidebar column').toBeGreaterThanOrEqual(200);
-    expect(box.x, 'flyout sits beside the sidebar').toBeGreaterThan(navBox.x + navBox.width);
+    expect(box.x, 'flyout is anchored at the pill, not squeezed into the column').toBeGreaterThanOrEqual(navBox.x);
+    expect(box.x, 'flyout starts at the sidebar edge').toBeLessThanOrEqual(navBox.x + navBox.width + 16);
+    expect(box.x + box.width, 'flyout extends past the sidebar').toBeGreaterThan(navBox.x + navBox.width + 100);
     expect(box.x + box.width, 'flyout stays inside the viewport (right)').toBeLessThanOrEqual(viewport.width);
     expect(box.y, 'flyout stays inside the viewport (top)').toBeGreaterThanOrEqual(0);
     expect(box.y + box.height, 'flyout stays inside the viewport (bottom)').toBeLessThanOrEqual(viewport.height);
