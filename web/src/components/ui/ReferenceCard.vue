@@ -199,4 +199,11 @@ async function open(): Promise<void> {
   cursor: pointer;
 }
 .reference-card-quote:hover { border-color: var(--ink-2); color: var(--ink); }
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .reference-card-meta {
+    font-size: 11px;
+  }
+}
 </style>

@@ -384,4 +384,16 @@ function ownerLabel(skill: Skill): string {
   .skill-col--selected { border-left: 0; border-top: 1px solid var(--hair); }
   .skill-col { max-height: 220px; }
 }
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .skill-col-title,
+  .skill-id,
+  .skill-desc,
+  .skill-flag,
+  .skill-checklist-empty,
+  .skill-col-empty {
+    font-size: 11px;
+  }
+}
 </style>
