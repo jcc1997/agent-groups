@@ -2,9 +2,12 @@ import { describe, expect, it } from 'vitest'
 import {
   chartGeometry,
   dashboardPendingPath,
+  formatLeadSeconds,
   formatTokenTotal,
   formatUptime,
   formatWaitDuration,
+  leadTimeBasisNote,
+  leadTimeSlowKindLabel,
   leaderStatusDot,
   leaderStatusLabel,
   pendingMultiProject,
@@ -220,5 +223,50 @@ describe('dashboard #229 helpers', () => {
     expect(pendingTotalNote(2, 7)).toBe('共 7 条，显示最早的 2 条')
     expect(pendingTotalNote(3, 3)).toBe('')
     expect(pendingTotalNote(3, 0)).toBe('')
+  })
+})
+
+describe('lead time helpers (#128 T3)', () => {
+  it('formats seconds into a compact duration and uses — when there is no sample', () => {
+    expect(formatLeadSeconds(null)).toBe('—')
+    expect(formatLeadSeconds(undefined)).toBe('—')
+    expect(formatLeadSeconds(0)).toBe('0 秒')
+    expect(formatLeadSeconds(45)).toBe('45 秒')
+    expect(formatLeadSeconds(600)).toBe('10 分钟')
+    expect(formatLeadSeconds(3600)).toBe('1 小时')
+    expect(formatLeadSeconds(4200)).toBe('1 小时 10 分')
+    expect(formatLeadSeconds(129600)).toBe('1 天 12 小时')
+  })
+
+  it('maps slow item kinds to short labels', () => {
+    expect(leadTimeSlowKindLabel('leadTime')).toBe('Lead time')
+    expect(leadTimeSlowKindLabel('approval')).toBe('审批等待')
+    expect(leadTimeSlowKindLabel('taskCycle')).toBe('Task 周期')
+    expect(leadTimeSlowKindLabel('')).toBe('等待项')
+  })
+
+  it('summarizes the basis coverage counts', () => {
+    expect(
+      leadTimeBasisNote({
+        issuesTotal: 5,
+        acceptedWithClosedAt: 4,
+        missingStages: 2,
+        requestsDecided: 3,
+        tasksTotal: 4,
+        tasksWithDoneAt: 2,
+        notes: [],
+      }),
+    ).toBe('accepted 样本 4/5 · 已裁决审批 3 · task 周期 2/4 · 缺审计 2')
+    expect(
+      leadTimeBasisNote({
+        issuesTotal: 0,
+        acceptedWithClosedAt: 0,
+        missingStages: 0,
+        requestsDecided: 0,
+        tasksTotal: 0,
+        tasksWithDoneAt: 0,
+        notes: [],
+      }),
+    ).toBe('accepted 样本 0/0 · 已裁决审批 0 · task 周期 0/0')
   })
 })
