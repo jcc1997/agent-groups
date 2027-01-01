@@ -260,7 +260,8 @@ test('T34 project status filter: default incomplete, status switch, history deep
   await expect(page.locator('[data-testid="issue-row"]')).toHaveCount(1, { timeout: 20_000 });
   await selectStatus(page, 'accepted');
   await expect(page.getByTestId('issues-filter-empty')).toBeVisible();
-  await expect(page.getByTestId('issues-filter-empty')).toContainText('当前筛选下没有 issue');
+  await expect(page.getByTestId('issues-filter-empty')).toContainText('没有匹配的 issue');
+  await expect(page.getByTestId('issues-filter-empty')).toContainText('换个关键词或调整筛选条件');
   await expect(page.getByTestId('issues-empty')).toHaveCount(0);
   await page.getByTestId('issues-filter-clear').click();
   await expect(page.locator('[data-testid="issue-row"]')).toHaveCount(1);

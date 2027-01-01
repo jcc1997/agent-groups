@@ -661,6 +661,21 @@ export const E2E_IMPACT_RULES = [
     why: 'in-app link card open/navigation',
     patterns: [/^web\/src\/components\/ui\/LinkCard\.vue$/],
   },
+  // #143 (PR #381) changed the project page filtered-empty copy in
+  // DesktopProjectPage / IssueFilterBar / issueList.ts, but pr-gate only ran
+  // web-components-vitest + typecheck and never 34-project-status-filter,
+  // so main's e2e went red on the stale assertion. Map the project page /
+  // issue-list surfaces to the spec that pins their status filter + empty
+  // states.
+  {
+    key: 'project-issue-list',
+    spec: 'tests/34-project-status-filter.spec.mjs',
+    why: 'project page issue list / status filter / filtered empty state',
+    patterns: [
+      /^web\/src\/components\/project\//,
+      /^web\/src\/lib\/issueList\.ts$/,
+    ],
+  },
 ];
 
 const E2E_SPEC_TOKEN_RE = /tests\/[^\s'"]+\.spec\.[cm]?[jt]sx?/g;

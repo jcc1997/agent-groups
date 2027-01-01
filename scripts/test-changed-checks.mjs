@@ -385,6 +385,38 @@ check('e2e impact: reference card / in-app link surfaces select their e2e specs'
   }
 });
 
+check('e2e impact: project page / issue list paths select 34-project-status-filter', () => {
+  // #143 (PR #381) changed the project page filtered-empty copy in
+  // DesktopProjectPage / IssueFilterBar / issueList.ts but pr-gate never ran
+  // 34-project-status-filter, so main's e2e went red on a stale assertion.
+  // Replay those six files and require the e2e-impact step.
+  const replay = buildPlan([
+    'web/src/components/project/DesktopProjectPage.vue',
+    'web/src/components/project/IssueFilterBar.vue',
+    'web/src/lib/issueList.ts',
+    'web/test/smoke/issue-list-search.test.ts',
+    'web/test/smoke/issue-list.test.ts',
+    'web/test/smoke/project-filter.test.ts',
+  ]);
+  const step = e2eImpactStep(replay.plan);
+  assert.ok(step, `#381 replay should schedule e2e-impact (${planIds(replay.plan)})`);
+  assert.deepEqual(e2eImpactSpecs(replay.plan), ['tests/34-project-status-filter.spec.mjs']);
+  assert.ok(step.reason.includes('web/src/components/project/DesktopProjectPage.vue'), step.reason);
+  for (const f of [
+    'web/src/components/project/DesktopProjectPage.vue',
+    'web/src/components/project/IssueFilterBar.vue',
+    'web/src/components/project/IssueList.vue',
+    'web/src/lib/issueList.ts',
+  ]) {
+    const out = buildPlan([f]);
+    assert.deepEqual(e2eImpactSpecs(out.plan), ['tests/34-project-status-filter.spec.mjs'], f);
+  }
+  // unrelated web changes must not trigger the project page spec
+  for (const f of ['web/src/components/room/BoardView.vue', 'web/src/components/ui/Icon.vue']) {
+    assert.equal(e2eImpactStep(buildPlan([f]).plan), undefined, f);
+  }
+});
+
 check('e2e impact: multiple categories combine into one sorted spec list', () => {
   const out = buildPlan([
     'web/src/components/ui/Composer.vue',
