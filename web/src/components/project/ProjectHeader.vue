@@ -1,65 +1,65 @@
 <script setup lang="ts">
 import Icon from '../ui/Icon.vue'
 import StatusPill from '../ui/StatusPill.vue'
+import type { ProjectHeaderModel } from '../../lib/projectHeader'
 
 /**
- * Unified project page header (feedback 172/146/150-002).
+ * The one page header of the project area (docs/ui/page-header.md).
  *
- * Every project-related page renders the same header:
- * - `/projects`: just the page title；no back control.
- * - all other project pages: large back arrow → bottom-aligned caption
- *   (where the arrow goes back to) → current page name (title) → actions
- *   (create button when the page has one, and the project settings menu).
+ * Presentational only: it renders a `ProjectHeaderModel` (see
+ * `lib/projectHeader.ts`) and never reads routes or stores. The shell keeps
+ * this element mounted across project routes, and its geometry is fixed:
+ * - height: `--project-header-h` (72px desktop / 60px ≤720),
+ * - back column: `--project-header-back-w` wide on every project page, so the
+ *   title starts at the same x on `/projects` and inside a project,
+ * - subtitle slot: `--project-header-sub-h` tall even when empty,
+ * - actions stay right-aligned on a fixed rail.
  */
 const props = defineProps<{
-  title: string
-  titleTestId: string
-  /** Caption right of the back arrow; omitted on `/projects` (there is no back). */
-  backLabel?: string
-  backTestId?: string
-  backTitle?: string
-  onBack?: () => void
-  archived?: boolean
-  description?: string
+  model: ProjectHeaderModel
+  onBack?: (to: string) => void
 }>()
 </script>
 
 <template>
   <header class="page-head project-page-head" data-testid="project-locator-head">
     <div class="project-page-head-main">
-      <div v-if="props.backLabel" class="project-page-head-back">
+      <!-- The column is always rendered (empty on /projects) so the title
+           never shifts when a back control appears. -->
+      <div class="project-page-head-back" :class="{ 'is-empty': !props.model.back }">
         <!-- 186: arrow and caption are one button, so the whole block goes back. -->
         <button
+          v-if="props.model.back"
           type="button"
           class="project-back-button"
-          :data-testid="props.backTestId"
-          :title="props.backTitle || props.backLabel"
-          :aria-label="props.backTitle || props.backLabel"
-          @click="props.onBack?.()"
+          :data-testid="props.model.back.testId"
+          :title="props.model.back.ariaLabel"
+          :aria-label="props.model.back.ariaLabel"
+          @click="props.onBack?.(props.model.back.to)"
         >
           <Icon name="arrow-left" :size="24" class="project-back-icon" />
-          <span class="project-back-caption" data-testid="project-back-caption">{{ props.backLabel }}</span>
+          <span class="project-back-caption" data-testid="project-back-caption">{{ props.model.back.label }}</span>
         </button>
       </div>
       <div class="project-page-head-copy">
         <div class="project-locator-row">
           <h1
             class="page-title project-page-title"
-            :data-testid="props.titleTestId"
-            :title="props.title"
-          >{{ props.title }}</h1>
+            :data-testid="props.model.title.testId"
+            :title="props.model.title.text"
+          ><template v-if="props.model.title.prefix">{{ props.model.title.prefix }}</template><span v-if="props.model.title.leaf" :data-testid="props.model.title.leafTestId">{{ props.model.title.leaf }}</span><template v-else>{{ props.model.title.text }}</template></h1>
           <StatusPill
-            v-if="props.archived"
+            v-if="props.model.archived"
             tone="archived"
             shape="badge"
             data-testid="project-archived-tag"
           >已归档</StatusPill>
         </div>
         <p
-          v-if="props.description"
           class="page-sub project-desc"
-          data-testid="project-description"
-        >{{ props.description }}</p>
+          :data-testid="props.model.subtitle ? 'project-description' : undefined"
+          :title="props.model.subtitleTitle"
+        >{{ props.model.subtitle }}</p>
       </div>
     </div>
     <div class="project-locator-actions" data-testid="project-locator-actions">
@@ -69,27 +69,35 @@ const props = defineProps<{
 </template>
 
 <style scoped>
-/* 208: far-right actions (settings gear) centre vertically against the whole
-   header; back and title copy stay top-aligned inside the main column, whose
-   fixed min-height reserves the optional description line so heights stay
-   stable across routes (193). */
+/* 208/138: fixed-height header. All inner rails are constant:
+   - height: --project-header-h (72 / 60 ≤720)
+   - back column: --project-header-back-w (46px) always present
+   - subtitle slot: --project-header-sub-h (20px) always present
+   so switching routes (or going overview ↔ detail) never moves the title or
+   the content below by a pixel. */
 .project-page-head {
+  display: flex;
   align-items: center;
   gap: var(--space-4);
+  height: var(--project-header-h);
   margin-bottom: var(--space-5-5);
+  box-sizing: border-box;
 }
 .project-page-head-main {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: var(--space-4);
   min-width: 0;
-  min-height: 66px;
+  height: 100%;
   flex: 1 1 0;
 }
 .project-page-head-back {
   display: flex;
   align-items: flex-start;
+  justify-content: center;
   flex: 0 0 auto;
+  align-self: stretch;
+  width: var(--project-header-back-w);
   /* 221: pull the whole back column left (not just the arrow) so the enlarged
      arrow stays left while the caption remains centred under it (186/208). */
   margin-left: calc(var(--space-3) * -1);
@@ -102,8 +110,7 @@ const props = defineProps<{
   align-items: center;
   justify-content: center;
   gap: var(--space-0-25);
-  width: auto;
-  min-width: 44px;
+  width: var(--project-header-back-w);
   height: 48px;
   min-height: 48px;
   padding: var(--space-0-5) var(--space-0-5) var(--space-1);
@@ -141,15 +148,17 @@ const props = defineProps<{
   white-space: nowrap;
 }
 .project-page-head-copy {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
   gap: var(--space-1);
   min-width: 0;
   flex: 1 1 auto;
+  height: 100%;
 }
 .project-locator-row {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: var(--space-2);
   min-width: 0;
 }
@@ -159,19 +168,26 @@ const props = defineProps<{
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* The subtitle is a slot: fixed height + single-line ellipsis, empty or not. */
 .project-desc {
   margin: 0;
+  height: var(--project-header-sub-h);
+  line-height: var(--project-header-sub-h);
   font-size: var(--font-size-md);
-  line-height: var(--line-height-relaxed);
   color: var(--ink-2);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .project-locator-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: var(--space-2);
   flex: 0 0 auto;
+  /* Fixed rail: an empty slot (/projects) is 40px, the same as the gear. */
+  min-width: 40px;
+  min-height: 40px;
   margin-left: auto;
 }
 @media (max-width: 720px) {

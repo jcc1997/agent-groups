@@ -12,7 +12,6 @@ import {
   projectCountsLabel,
   projectLocationSummary,
 } from '../../lib/projectShell'
-import { projectLocatorTitle } from '../../lib/projectView'
 import type { PageProps } from '../../types'
 import CreateProjectDialog from '../projects/CreateProjectDialog.vue'
 import Button from '../ui/Button.vue'
@@ -31,11 +30,12 @@ import CreateIssueDialog from './CreateIssueDialog.vue'
 import IssueDetail from './IssueDetail.vue'
 import IssueFilterBar from './IssueFilterBar.vue'
 import IssueList from './IssueList.vue'
-import ProjectPageHeader from './ProjectPageHeader.vue'
+import ProjectHeader from './ProjectHeader.vue'
 import ProjectPlaybookPanel from './ProjectPlaybookPanel.vue'
 import { useProjectWorkspace } from './useProjectWorkspace'
 import { useProjectsStore } from '../../stores/projects'
 import { isBoardDocPath } from '../../lib/projectDocs'
+import { deriveProjectHeader } from '../../lib/projectHeader'
 import { usePageSettled } from '../../lib/pageSettled'
 import {
   isProjectIssueRoute,
@@ -109,7 +109,6 @@ const {
   loadProjects,
   openProject,
   openIssue,
-  openProjects,
   openPlaybookTab,
   openDocsTab,
   openKnowledge,
@@ -120,7 +119,6 @@ const {
   archiveSelectedIssue,
   overrideSelectedIssueOwner,
   retryIssueChanges,
-  backToProject,
   refreshIssue,
   retryProject,
   cancelSelectedIssue,
@@ -293,25 +291,40 @@ watch(
   { immediate: true },
 )
 
-const locatorTitle = computed(() =>
-  projectLocatorTitle({
-    routeName: routeName.value,
-    projectName: project.value?.name,
-    issueTitle: selectedIssue.value?.title,
-    issueNotFound: issueNotFound.value,
-  }),
-)
-const locatorTestId = computed(() => {
-  if (isProjectsRoot.value) return 'projects-title'
-  if (isOverviewRoute.value) return 'project-title'
-  return 'project-locator'
-})
-
 const locationSummary = computed(() =>
   projectLocationSummary(project.value, formNodes.value),
 )
 
-const headerDescription = computed(() => project.value?.description || '还没有说明')
+/** Data for the current surface is still loading (keeps the header boxes, skips placeholder copy). */
+const headerLoading = computed(() => {
+  if (isProjectsRoot.value) return projectsLoading.value && !projectsLoaded.value
+  if (!project.value) return true
+  if (isOverviewRoute.value || isSettingsRoute.value) return !projectDetailLoaded(activeProjectId.value)
+  if (isProjectIssueRoute(props.route)) {
+    return !selectedIssue.value && (issueLoading.value || projectLoading.value)
+  }
+  return false
+})
+
+/**
+ * The single source for the project-area page header (docs/ui/page-header.md).
+ * Route switches only change this model; the header DOM persists.
+ */
+const headerModel = computed(() =>
+  deriveProjectHeader(props.route, {
+    projectName: project.value?.name,
+    projectDescription: project.value?.description,
+    projectArchived: Boolean(project.value) && isArchivedProject(project.value),
+    issueNumber: selectedIssue.value?.number,
+    issueTitle: selectedIssue.value?.title,
+    issueNotFound: issueNotFound.value,
+    loading: headerLoading.value,
+  }),
+)
+
+function onHeaderBack(to: string): void {
+  props.onNavigate(to)
+}
 
 function countsLabel(item: Project): string {
   return projectCountsLabel(projectsStore.details[item.id]?.issues)
@@ -374,17 +387,11 @@ function selectKnowledgeFile(path: string): void {
     :data-route="routeName"
     :data-project-id="activeProjectId || undefined"
   >
-    <ProjectPageHeader
-      :title="locatorTitle"
-      :title-test-id="locatorTestId"
-      :back-label="isProjectsRoot ? undefined : isOverviewRoute ? '项目列表' : '返回项目'"
-      :back-test-id="isProjectsRoot ? undefined : isOverviewRoute ? 'project-back-to-list' : 'project-back'"
-      :back-title="isOverviewRoute ? '返回项目列表' : '返回项目'"
-      :on-back="isOverviewRoute ? openProjects : backToProject"
-      :archived="!isProjectsRoot && Boolean(project) && isArchivedProject(project)"
-      :description="isOverviewRoute && project ? headerDescription : undefined"
+    <ProjectHeader
+      :model="headerModel"
+      :on-back="onHeaderBack"
     >
-      <div v-if="!isProjectsRoot && project" ref="menuWrapRef" class="project-menu-wrap">
+      <div v-if="headerModel.actions.settingsMenu && project" ref="menuWrapRef" class="project-menu-wrap">
         <button
           type="button"
           class="project-menu-button"
@@ -419,7 +426,7 @@ function selectKnowledgeFile(path: string): void {
           >{{ isArchivedProject(project) ? '取消归档' : '归档项目' }}</button>
         </div>
       </div>
-    </ProjectPageHeader>
+    </ProjectHeader>
 
     <ErrorBanner
       v-if="projectsError && projects.length"

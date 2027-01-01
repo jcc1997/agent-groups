@@ -312,7 +312,10 @@ test('P1 F9 two projects at once: same Leader, each issue/task read returns its 
       await expect(page.getByTestId('issue-status')).toHaveText('已完成');
       await expect(page.getByTestId('issue-owner')).toContainText('小周');
       // Feedback 172: issue detail uses the same unified project header; no Track hint.
-      await expect(page.getByTestId('project-locator')).toHaveText(`${expectation.name} - ${expectation.issueTitle}`);
+      // 138: the locator title carries the issue number; the in-content h2 is gone.
+      await expect(page.getByTestId('project-locator')).toHaveText(
+        `${expectation.name} - #${issue.number} ${expectation.issueTitle}`,
+      );
       await expect(page.getByTestId('issue-track-source-hint')).toHaveCount(0);
       await expect(page.getByTestId('project-location')).toHaveCount(0);
       await expect(page.getByTestId('issue-goal')).not.toContainText(expectation.otherProject);
