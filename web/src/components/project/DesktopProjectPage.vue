@@ -391,7 +391,7 @@ function selectKnowledgeFile(path: string): void {
       :model="headerModel"
       :on-back="onHeaderBack"
     >
-      <div v-if="!isProjectsRoot && project" ref="menuWrapRef" class="project-menu-wrap">
+      <div v-if="headerModel.actions.settingsMenu && project" ref="menuWrapRef" class="project-menu-wrap">
         <button
           type="button"
           class="project-menu-button"
