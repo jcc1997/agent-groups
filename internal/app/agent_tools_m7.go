@@ -24,7 +24,7 @@ const permissionsSchemaJSON = `{"type":"object","description":"权限开关（ca
 // id; delegated_by=boss is derived server-side (never trusted from the client).
 
 func registerAgentAdminTools() {
-	registerTool("agent_list", "列出 agent（leader/niuma；默认排除 cos，可按 role/leaderId/status 过滤）。仅 cos 可调用（管理面）。", `{
+	registerTool("agent_list", "列出 agent（leader/niuma；默认排除 cos，可按 role/leaderId/status 过滤）。仅 cos 可调用（管理面）。返回含只读 upstreamIncidents：同 node+provider+model 多 agent 同时 upstream_unavailable 的上游故障影响面（node/provider/model/受影响 agent/时间窗/最早时间）。", `{
 		"type":"object","properties":{
 			"role":{"type":"string","enum":["leader","niuma","cos"],"description":"可选：按角色过滤；省略时默认排除 cos"},
 			"leaderId":{"type":"string","description":"可选：只列属于该 leader 的 niuma"},
@@ -219,7 +219,13 @@ func toolAgentList(ctx context.Context, a *App, agentID string, raw json.RawMess
 		a.addAgentErrorRecoveryContext(ctx, agent, view)
 		items = append(items, view)
 	}
-	return map[string]any{"agents": items}, nil
+	// #97 W2: read-only upstream incident impact surface (node/provider/model/
+	// affected agents/window/firstAt) derived from unresolved
+	// agent_error_events; no new page and no schema change.
+	return map[string]any{
+		"agents":            items,
+		"upstreamIncidents": a.upstreamIncidentViews(ctx, upstreamIncidentNow()),
+	}, nil
 }
 
 func toolAgentGet(ctx context.Context, a *App, agentID string, raw json.RawMessage) (any, error) {

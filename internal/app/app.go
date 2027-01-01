@@ -205,6 +205,17 @@ type App struct {
 	reconcilerPingFail map[string]bool
 	reconcilerActions  *reconcilerActionRunner
 
+	// #97 W2: cross-agent upstream incident notice aggregation (in-memory
+	// only; the incident itself is derived from agent_error_events):
+	//   - NoticeAt: group key + recipient -> time of the last aggregated
+	//     incident notice (window rate limit);
+	//   - Deferred: group key -> lone upstream episode notices held for
+	//     upstreamIncidentDebounce so a simultaneous burst collapses into one
+	//     incident notice instead of per-agent noise.
+	upstreamIncidentMu       sync.Mutex
+	upstreamIncidentNoticeAt map[string]time.Time
+	upstreamIncidentDeferred map[string]*upstreamIncidentDeferredGroup
+
 	// M6.3 node execution: enabled when Deps.Runtime is nil. broker implements
 	// runtime.AgentRuntime over the node WebSocket; localNodeID is the
 	// auto-started local node used as the default placement target.
