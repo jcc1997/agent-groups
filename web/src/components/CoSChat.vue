@@ -298,6 +298,16 @@ function onComposerFocusIn(): void {
   if (chatStore.collapsed) chatStore.expand()
 }
 
+/** <=720 (issue #125 M6): while the sheet is open, make the page behind it inert. */
+function syncPageInert(): void {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return
+  const narrow = window.matchMedia?.('(max-width: 720px)').matches ?? false
+  const main = document.querySelector<HTMLElement>('.main')
+  if (main) main.inert = Boolean(chatStore.open && narrow)
+}
+
+watch(() => chatStore.open, syncPageInert)
+
 /* -------------------------------------------------------------------------- */
 /* Keyboard (⌘K opens/focuses CoS Chat; ⌘J toggles; never steals typing)      */
 /* -------------------------------------------------------------------------- */
@@ -350,6 +360,12 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+  <div
+    v-if="chatStore.open"
+    class="cos-chat-scrim"
+    data-testid="cos-chat-scrim"
+    aria-hidden="true"
+  ></div>
   <aside
     v-show="chatStore.visible"
     ref="chatRoot"
@@ -595,4 +611,58 @@ onBeforeUnmount(() => {
 }
 .cos-chat-model-close:hover { color: var(--ink); }
 .cos-chat-model-busy { font-size: var(--font-size-sm); color: var(--amber); }
+
+/* <=720 (issue #125 M6): the floating window becomes a bottom sheet so the
+   page (room) composer no longer peeks out below it; a scrim blocks the page
+   behind it; the collapsed draft bar sits above the MobileNav tab bar. */
+.cos-chat-scrim { display: none; }
+@media (max-width: 720px) {
+  .cos-chat-scrim {
+    display: block;
+    position: fixed;
+    left: 0;
+    right: 0;
+    /* The phone topbar is 48px (issue #125 A-10) + the notch safe-area inset. */
+    top: calc(48px + var(--safe-top, 0px));
+    bottom: 0;
+    z-index: 39;
+    background: rgba(12, 14, 20, .32);
+  }
+  .cos-chat {
+    top: auto;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    width: 100%;
+    max-width: none;
+    height: min(88dvh, calc(100dvh - 48px - var(--safe-top, 0px)));
+    max-height: calc(100dvh - 48px - var(--safe-top, 0px));
+    transform: none;
+    border-radius: 14px 14px 0 0;
+    border-bottom: 0;
+    padding-bottom: var(--safe-bottom, 0px);
+  }
+  .cos-chat.is-collapsed {
+    top: auto;
+    left: var(--space-2);
+    right: var(--space-2);
+    bottom: calc(56px + var(--safe-bottom, 0px) + var(--space-2));
+    width: auto;
+    max-width: none;
+    height: auto;
+    transform: none;
+    border-radius: 14px;
+    padding-bottom: 0;
+  }
+}
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .cos-chat-project-label,
+  .cos-chat-error-detail,
+  .cos-chat-error-action,
+  .cos-chat-model-title small {
+    font-size: 11px;
+  }
+}
 </style>

@@ -362,4 +362,17 @@ onBeforeUnmount(() => {
   line-height: var(--line-height-1);
   cursor: pointer;
 }
+/* issue #125 T125-3d (M7): phone lightbox controls get a 44px hit area. */
+@media (max-width: 720px) {
+  .msg-image-viewer-close,
+  .msg-image-viewer-step {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+/* #125 M10: keep the close button clear of the topbar theme toggle on phones. */
+@media (max-width: 720px) {
+  .msg-image-viewer-close { top: calc(48px + var(--safe-top, 0px) + 8px); right: 12px; }
+}
 </style>

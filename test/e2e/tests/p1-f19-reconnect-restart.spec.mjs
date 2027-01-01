@@ -128,6 +128,26 @@ async function waitNodeStatus(hub, status, timeout = 20_000) {
   );
 }
 
+// The local node reports lifecycle=recovering for ~15s after its process
+// starts (#56): its status goes online -> recovering -> online. A single
+// `online` sample can be the brief window before hello/heartbeat carries
+// lifecycle=recovering, so require two online samples 1.5s apart before
+// creating agents (creating a CoS on a recovering node is 503 NODE_OFFLINE)
+// or treating the node as settled.
+async function waitLocalNodeReady(hub, timeout = 45_000) {
+  const deadline = Date.now() + timeout;
+  let onlineStreak = 0;
+  while (Date.now() < deadline) {
+    const res = await apiFetch(hub, '/api/v1/nodes');
+    const nodes = res.body?.data?.nodes || res.body?.data || [];
+    const online = Array.isArray(nodes) && nodes.some((n) => n.local && n.status === 'online');
+    onlineStreak = online ? onlineStreak + 1 : 0;
+    if (onlineStreak >= 2) return;
+    await sleep(1500);
+  }
+  throw new Error(`local node did not stay online within ${timeout}ms (recovering window?)`);
+}
+
 async function waitAgentStatus(hub, agentId, wanted, timeout = 20_000) {
   return waitUntilApi(
     async () => {
@@ -150,7 +170,7 @@ async function waitSession(hub, agentId, timeout = 15_000) {
 }
 
 test('P1 F19 disconnect + hub restart: no false idle, pending messages replay once, sessions continue, issue finishes', async ({ page, isolatedHubs }) => {
-  test.setTimeout(150_000);
+  test.setTimeout(300_000);
   const pageErrors = [];
   page.on('pageerror', (err) => pageErrors.push(err.message));
 
@@ -173,8 +193,10 @@ test('P1 F19 disconnect + hub restart: no false idle, pending messages replay on
     /* ----------------------------- prep + kickoff ---------------------------- */
     // Create CoS through the real API (so we also keep its agent token) and
     // finish onboarding → the scripted kickoff (CoS seg 1) builds project,
-    // Leader 小周, issue; 小周 spawns 阿牛 and assigns the task; 阿牛 starts
-    // working and parks in a long script wait.
+    // Leader 小周, issue; 小周 spawns 阿牛 and assigns the task (the 【派工】
+    // anchor message task_create(ownerAgentId) inserts into 阿牛's office room
+    // wakes 阿牛); 阿牛 starts working and parks in a long script wait.
+    await waitLocalNodeReady(hub);
     const cosCreated = await createCoSApi(hub, { runtime: 'fake', name: '小智' });
     expect(cosCreated.token).toBeTruthy();
     const patched = await apiFetch(hub, '/api/v1/settings', {
@@ -194,7 +216,7 @@ test('P1 F19 disconnect + hub restart: no false idle, pending messages replay on
         const step = (agent, segment, tool) => stepCount(rows, agent, segment, tool) > 0;
         return (
           wake('CoS', 1) && step('CoS', 1, 'room_say') &&
-          wake('小周', 1) && step('小周', 1, 'room_say') &&
+          wake('小周', 1) && step('小周', 1, 'task_create') &&
           wake('阿牛', 1) && step('阿牛', 1, 'wait')
         );
       },
@@ -269,7 +291,7 @@ test('P1 F19 disconnect + hub restart: no false idle, pending messages replay on
     /* --------------------- 2) machine comes back online -------------------- */
     manualNode = spawnManualNode(nodeDataDir, workspaceDir);
     spawnedNodes.push(manualNode);
-    await waitNodeStatus(hub, 'online', 25_000);
+    await waitLocalNodeReady(hub);
 
     // Process-gone hello reconcile: stalled (never idle), same DB session.
     const stalled = await waitUntilApi(
@@ -348,7 +370,7 @@ test('P1 F19 disconnect + hub restart: no false idle, pending messages replay on
     expect(hub.pid).not.toBe(firstPid);
     expect(path.resolve(hub.dataDir)).toBe(path.resolve(dataDir));
 
-    await waitNodeStatus(hub, 'online', 25_000);
+    await waitLocalNodeReady(hub);
 
     // Pending row is the SAME row, applied once after restart.
     await waitUntilApi(

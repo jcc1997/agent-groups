@@ -133,4 +133,11 @@ watch(
   border-color: var(--red);
   opacity: .9;
 }
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .confirm-note-error {
+    font-size: 11px;
+  }
+}
 </style>

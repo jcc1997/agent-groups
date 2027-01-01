@@ -99,4 +99,11 @@ function update(): void {
   .pwa-update { align-items: stretch; flex-direction: column; gap: var(--space-2); }
   .pwa-update-actions { justify-content: flex-end; }
 }
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .pwa-update button {
+    font-size: 11px;
+  }
+}
 </style>

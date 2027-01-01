@@ -487,4 +487,11 @@ watch(
     animation: none;
   }
 }
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .knowledge-meta {
+    font-size: 11px;
+  }
+}
 </style>
