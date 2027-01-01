@@ -31,6 +31,8 @@ export interface IssueListFilters {
   leader: string
   /** '' = any, otherwise high | medium | low. */
   priority: string
+  /** Free-text issue search (number / title / goal / frame); '' = no search. */
+  q: string
 }
 
 export const DEFAULT_ISSUE_LIST_FILTERS: IssueListFilters = {
@@ -38,9 +40,10 @@ export const DEFAULT_ISSUE_LIST_FILTERS: IssueListFilters = {
   track: '',
   leader: '',
   priority: '',
+  q: '',
 }
 
-export const ISSUE_LIST_QUERY_KEYS = ['status', 'track', 'leader', 'priority'] as const
+export const ISSUE_LIST_QUERY_KEYS = ['status', 'track', 'leader', 'priority', 'q'] as const
 
 export interface IssueFilterOption {
   value: string
@@ -154,7 +157,7 @@ export function issueEmptyDescription(): string {
 }
 
 export function issueFilteredEmptyDescription(): string {
-  return '当前筛选下没有 issue。可以调整筛选条件，或清除筛选查看未完成 issue。'
+  return '换个关键词或调整筛选条件；也可以点「清除筛选」查看未完成 issue。'
 }
 
 /* ----------------------------- URL query ----------------------------- */
@@ -193,6 +196,7 @@ export function parseIssueListFilters(query: unknown): IssueListFilters {
     track: firstQueryValue(record.track).trim(),
     leader: firstQueryValue(record.leader).trim(),
     priority: parsePriorityFilter(firstQueryValue(record.priority)),
+    q: firstQueryValue(record.q).trim(),
   }
 }
 
@@ -204,6 +208,8 @@ export function withIssueListFilters(current: IssueQuery, filters: IssueListFilt
   if (filters.track) next.track = filters.track
   if (filters.leader) next.leader = filters.leader
   if (filters.priority) next.priority = filters.priority
+  const q = filters.q.trim()
+  if (q) next.q = q
   return next
 }
 
@@ -218,7 +224,8 @@ export function hasActiveIssueFilters(filters: IssueListFilters): boolean {
     filters.status !== DEFAULT_ISSUE_LIST_FILTERS.status ||
     Boolean(filters.track) ||
     Boolean(filters.leader) ||
-    Boolean(filters.priority)
+    Boolean(filters.priority) ||
+    Boolean(filters.q.trim())
   )
 }
 
@@ -237,6 +244,9 @@ export function normalizeIssueFilterPatch(
       return { ...current, track: value.trim() }
     case 'leader':
       return { ...current, leader: value.trim() }
+    // Search text is kept verbatim in the store; matching and URL writing trim it.
+    case 'q':
+      return { ...current, q: value }
   }
 }
 
@@ -251,6 +261,29 @@ export function matchesStatusFilter(
   if (isArchivedIssue(issue)) return false
   if (filter === 'incomplete') return isIncompleteIssue(issue)
   return canonicalIssueStatus(issue.status) === filter
+}
+
+const ISSUE_SEARCH_NUMBER = /^#?\s*(\d+)$/
+
+/**
+ * Free-text issue search (#143). Empty/blank q matches everything. A numeric
+ * term ("134" or "#134") also matches the issue number; any term is compared
+ * case-insensitively as a substring of title, goal and frame.
+ */
+export function matchesIssueSearch(
+  issue: Pick<Issue, 'number' | 'title' | 'goal' | 'frame'>,
+  q: string | undefined,
+): boolean {
+  const needle = (q ?? '').trim().toLowerCase()
+  if (!needle) return true
+  const numberMatch = ISSUE_SEARCH_NUMBER.exec(needle)
+  if (numberMatch) {
+    // Legacy payloads default number to 0 (never a real issue number).
+    const number = issue.number ?? 0
+    if (number > 0 && number === Number(numberMatch[1])) return true
+  }
+  const fields = [issue.title, issue.goal, issue.frame ?? '']
+  return fields.some((field) => (field ?? '').toLowerCase().includes(needle))
 }
 
 export function matchesIssueFilters(issue: Issue, filters: IssueListFilters): boolean {
@@ -275,6 +308,7 @@ export function matchesIssueFilters(issue: Issue, filters: IssueListFilters): bo
     const priority = (issue.priority ?? '').trim().toLowerCase()
     if (priority !== filters.priority.toLowerCase()) return false
   }
+  if (!matchesIssueSearch(issue, filters.q)) return false
   return true
 }
 

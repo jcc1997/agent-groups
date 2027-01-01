@@ -12,6 +12,7 @@ import {
   mcpTool,
   openApp,
   openShell,
+  showCosChat,
   startIsolatedHub,
   uid,
 } from '../helpers.mjs';
@@ -430,4 +431,51 @@ test('待审批与 CoS 工具 pending_requests 条目一致', async () => {
   } finally {
     await iso.stop();
   }
+});
+
+// #134 — the Dashboard project filter and the CoS Chat project switcher both
+// remember the last choice in localStorage across a reload.
+test('项目筛选：刷新后恢复上次选择的项目（切回全部项目也被记住）', async ({ page }) => {
+  const hub = await openDashboard(page);
+  await waitForFirstLoad(page);
+  const project = await createProjectApi(hub, uid('E-dash 记住项目'));
+
+  await hideCosChat(page);
+  await page.getByTestId('dash-project-select').click();
+  await page.locator(`[role="option"][data-value="${project.id}"]`).click();
+  await expect(page.getByTestId('dash-project-select')).toContainText(project.name);
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('ag.dashboard.projectId'))).toBe(project.id);
+
+  const leadersReq = page.waitForRequest(
+    (req) => req.url().includes('/api/v1/dashboard/leaders') && req.url().includes(`projectId=${project.id}`),
+  );
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect(page.getByTestId('dashboard-page')).toBeVisible({ timeout: 25_000 });
+  await leadersReq;
+  await expect(page.getByTestId('dash-project-select')).toContainText(project.name);
+
+  // 切回「全部项目」也是一个选择：空串落盘，刷新后不再回到项目过滤。
+  await hideCosChat(page);
+  await page.getByTestId('dash-project-select').click();
+  await page.locator('[role="option"][data-value=""]').click();
+  await expect(page.getByTestId('dash-project-select')).toContainText('全部项目');
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('ag.dashboard.projectId'))).toBe('');
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect(page.getByTestId('dashboard-page')).toBeVisible({ timeout: 25_000 });
+  await expect(page.getByTestId('dash-project-select')).toContainText('全部项目');
+});
+
+test('CoS 对话项目选择：刷新后恢复上次选择', async ({ page }) => {
+  const hub = await openDashboard(page);
+  await waitForFirstLoad(page);
+  const project = await createProjectApi(hub, uid('E-dash CoS 项目'));
+
+  await showCosChat(page);
+  await page.getByTestId('cos-chat-project-select').selectOption(project.id);
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('ag.cosChat.projectId'))).toBe(project.id);
+
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect(page.getByTestId('dashboard-page')).toBeVisible({ timeout: 25_000 });
+  await showCosChat(page);
+  await expect(page.getByTestId('cos-chat-project-select')).toHaveValue(project.id);
 });

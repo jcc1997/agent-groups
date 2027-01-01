@@ -40,7 +40,7 @@
 | `make test-race` | `go test -race ./internal/node ./internal/runtime/... ./internal/app ./internal/hub ./internal/infra/sqlite -count=1`：Node 生命周期、全部 runtime 包/适配器，以及投递/并发/SQLite 存储控制面包的 race 检测 | Go 1.27+ + C 编译器/cgo；无 Node/pnpm/Chromium/凭据 | 历史 node+runtime 约 35s；本机高负载（load ~17）实测 app 174s / hub 28s / sqlite 9s，三包合计约 3:06（CPU 169s，包级并行）；CI hosted runner 预期更慢但受 verify 90 分钟超时保护 |
 | `make test-distributed` | 先 `build`（web 构建内嵌 + `bin/agent-groups`），再 `node test/distributed/run.mjs --strict --bin ./bin/agent-groups`：真实 Hub 二进制 + 多 Node 进程（fake runtime 仅测试）跑 F1–F11 | Go + Node 24 + pnpm（build）；Node ≥ 20 运行 harness；`sqlite3` 可选；不得与 `make e2e` 并发 |  契约同步 + i20 修复后基线：`make test-distributed` → F1–F11 ALL PASS（11/11，harness 62.5s，exit 0）；历史  基线 78s（build ~13s + harness 64.9s） |
 | `make e2e` | 先 `build`，再由 `test/e2e/run-shards.mjs` 起 4 个并行 shard（每个 shard 独立 Hub 端口 46401–46404、独立 Vite 端口 5679–5682、独立数据目录与浏览器）：当前 Playwright **66 tests / 50 spec 文件**（真实 Hub 二进制 + fake runtime；每 shard 内单 worker；含 P0 F1–F4、P1 F5–F22、隔离用例与 11 旧数据拒绝 F21） | build 依赖 + `test/e2e/node_modules`（`npm ci`）+ Chromium + `sqlite3` CLI；不需要模型凭据 |  反馈 197–211 后基线：全量 **64 tests / 64 passed**（0 failed，总 338.1s；`make check` 78 files / 919 tests + preview 11 + PR gate OK；无新依赖）。此前 173–196 基线：64 tests / 64 passed，333.5s（`make check` 77 files / 902 tests）。 发布候选：`make verify` 内 e2e 与两次单独 `make e2e` 连续三次 **64 tests / 64 passed**（0 failed，255.8s / 252.4s / 256.0s），连续跑期间无失败 |
-| `make verify` | 完整本地回归阶梯：`check` → `test-contract` → `test-race` → `test-distributed` → `test-frontend SKIP_BUILD=1 ONLY=e2e`（等价 e2e，复用 `test-distributed` 已构建的 `web/dist` + `bin/agent-groups`），顺序执行、失败即停；同一检出/SHA | 以上全部 | 全绿约 5–7 min（e2e 为 4 个并行 shard，约 1.4–1.9 min；其余步骤耗时见上表；共享机器负载会拉长 Go 测试与 e2e）。 集成态完整 `make verify` 全绿：**VERIFY OK，9:07**（`check` PR gate OK、`test-contract` 1.3s+42.9s、`test-race` 全通过、`test-distributed` F1–F11 ALL PASS 62.5s / F8 6.5s、`e2e` 64 tests / 64 passed 336.3s）。** 候选 **：完整 `make verify` 复跑全绿 **VERIFY OK，10:57**（`check` PR gate OK：web 95 files / 1146 tests、preview 25 项；`test-contract` 架构 1.45s + runtime conformance 55.2s；`test-race` 全通过；`test-distributed` F1–F11 ALL PASS 63.3s；`e2e` 64 tests / 64 passed 255.8s）；首跑仅因已知 `TestRunWSSnapshotFramesAndHello` 超时失败（孤立 `-race` 0.67s 通过，完整复跑通过；详见 flake 列表） |
+| `make verify` | 完整本地回归阶梯（`scripts/verify-parallel.sh`）：**阶段 1 并行** `lint` `test` `test-architecture` `test-helpers` `web-check` `test-web` `test-preview` `test-contract` `test-race`；**阶段 2 串行** `build`（一次）→ `test-distributed` → `e2e`（`test-frontend SKIP_BUILD=1 ONLY=e2e`，复用同一 `bin/agent-groups`）；fail-fast；同一检出/SHA | 以上全部 | 全绿约 5–7 min（e2e 为 4 个并行 shard，约 1.4–1.9 min；其余步骤耗时见上表；共享机器负载会拉长 Go 测试与 e2e）。 集成态完整 `make verify` 全绿：**VERIFY OK，9:07**（`check` PR gate OK、`test-contract` 1.3s+42.9s、`test-race` 全通过、`test-distributed` F1–F11 ALL PASS 62.5s / F8 6.5s、`e2e` 64 tests / 64 passed 336.3s）。** 候选 **：完整 `make verify` 复跑全绿 **VERIFY OK，10:57**（`check` PR gate OK：web 95 files / 1146 tests、preview 25 项；`test-contract` 架构 1.45s + runtime conformance 55.2s；`test-race` 全通过；`test-distributed` F1–F11 ALL PASS 63.3s；`e2e` 64 tests / 64 passed 255.8s）；首跑仅因已知 `TestRunWSSnapshotFramesAndHello` 超时失败（孤立 `-race` 0.67s 通过，完整复跑通过；详见 flake 列表） |
 
 ## 各目标说明
 
@@ -123,11 +123,19 @@ go test ./internal/runtime -run TestRuntimeConformance -count=3
 
 ### make e2e
 
-先 `build`，再执行 `node test/e2e/run-shards.mjs --shards ${E2E_SHARDS:-4} --base-port ${E2E_PORT_BASE:-46400}`：真实 Hub 二进制 + fake runtime；每个 shard 使用自己的 Hub 端口（`base+1..base+N`）和推导的 Vite 端口（`5273 + (hubPort - 45995)`），自己的临时数据目录、浏览器与 `global-setup` 共享 Hub；shard 内保持 `workers: 1` 串行；每 spec 超时 120s、action 15s。当前 **66 tests / 50 spec 文件**（P0 F1–F4 + P1 F5–F22 + 收敛后的旧用例），Playwright `--shard=i/N` 按 spec 文件切分；每个 shard 独立日志与 JSON 报告（`test/e2e/.tmp/shards-<stamp>-<pid>/shard-<i>.log|json`），结束时汇总每个 shard 的退出码/耗时，列出全部失败用例，并打印 `E2E result: ...`（任一 shard 失败/缺报告即非零退出）。
+先 `build`，再执行 `node test/e2e/run-shards.mjs --shards ${E2E_SHARDS:-4} --base-port ${E2E_PORT_BASE:-46400}`：真实 Hub 二进制 + fake runtime；每个 shard 使用自己的 Hub 端口（`base+1..base+N`）和推导的 Vite 端口（`5273 + (hubPort - 45995)`），自己的临时数据目录、浏览器与 `global-setup` 共享 Hub；shard 内保持 `workers: 1` 串行；每 spec 超时 120s、action 15s。当前 **66 tests / 50 spec 文件**（P0 F1–F4 + P1 F5–F22 + 收敛后的旧用例），按 `test/e2e/shard-weights.json` 的实测权重做贪心 LPT 分片（每 shard 收到显式 spec 列表；没有权重文件时才退回 Playwright `--shard=i/N` 按文件数切分）；每个 shard 独立日志与 JSON 报告（`test/e2e/.tmp/shards-<stamp>-<pid>/shard-<i>.log|json`），结束时汇总每个 shard 的退出码/耗时，列出全部失败用例，并打印 `E2E result: ...`（任一 shard 失败/缺报告即非零退出）。
 
 `11 旧数据拒绝`（`11-migration-upgrade.spec.mjs`，F21）：`test/e2e/fixtures/v1-database.mjs` 用真实 `sqlite3` 建旧格式 v1/v12 库，断言新版非零退出、给出中文拒绝提示、目录内容不被改动且没有兄弟 `-node`，再用新目录验证进入首次设置（`/meta` 的 `db_schema_version=104`）。
 
 默认 4 个 shard 是 12 核 Mac（仍有其它进程共享机器）上的可靠选择；5/6 shard 会让本地 Node/Hub RPC 饱和（10s `tool output acknowledge` 超时），出现慢查询/重试甚至偶发失败，因此不采用。可用 `E2E_SHARDS=N E2E_PORT_BASE=P make e2e` 覆盖（4 shard 下端口 46401–46404、Vite 5679–5682）。单 spec 仍可直接跑：
+
+#### E2E 分片权重（`test/e2e/shard-weights.json`）
+
+`run-shards.mjs` 先读 `test/e2e/shard-weights.json`（`{ source, defaultSeconds, specs: { "<spec 文件名>": <实测秒> } }`）：按实测耗时做贪心 LPT 分片（重的 spec 先分，每次放到当前总耗时最小的 shard），每个 shard 拿显式 spec 列表。分片依据从「文件数」换成「耗时」后 4 个 shard 更均衡（整轮 e2e 取决于最慢的那个 shard）。
+
+- **缺失 / 未知**：`specs` 里没有的 spec 用 `defaultSeconds`（当前 30s）；权重文件不存在时退回旧行为（Playwright `--shard=i/N` 按文件数切）；权重文件损坏（非法 JSON / 非正数）直接报错退出，不静默降级。
+- **维护**：跑一次完整 `make verify`（或 `make e2e`）→ 从各 shard 的 JSON 报告（`test/e2e/.tmp/shards-<stamp>-<pid>/shard-<i>.json`，Playwright JSON reporter 里每个 spec 有 `duration` 毫秒）按 spec 名汇总出实测秒数 → 写回 `specs`，同时更新 `source`（写明 SHA / 用例数 / shard 数 / 那次运行）与 `defaultSeconds`。新增或改名 spec 时顺手补权重（不补也能跑，只是按 30s 估）。
+- **自测**：`node scripts/test-e2e-shards.mjs`（4/2 shard 均衡、输入顺序无关的确定性、未列 spec 用 `defaultSeconds`、缺权重退回 `--shard`、权重解析与校验、spec 发现；纯 Node 几秒，已接入 `make test-helpers`）。
 
 ```bash
 cd test/e2e
@@ -138,7 +146,22 @@ E2E_HUB_PORT=46400 npx playwright test tests/12-team.spec.mjs
 
 ### make verify
 
-顺序递归 make：`check` → `test-contract` → `test-race` → `test-distributed` → `test-frontend SKIP_BUILD=1 ONLY=e2e`（等价 e2e；用 `$(MAKE)` 逐行执行，任一步失败立即停止；不是并列 prerequisites，避免 `-j` 时并发导致端口/数据冲突）。同一检出 SHA、同一本地构建：最后一个阶段复用 `test-distributed` 已构建的 `web/dist` + `bin/agent-groups`（verify 不再重复 build）。依赖以上全部（Go + C 编译器/cgo、Node 24 + pnpm、`web/node_modules`、`test/e2e/node_modules`、Chromium、sqlite3 CLI）。全绿约 5–7 min（e2e 为 4 个并行 shard，约 1.4–1.9 min；其余步骤耗时见上表；共享机器负载会拉长 Go 测试与 e2e）。无跳过开关。 集成态完整 `make verify` 全绿：**VERIFY OK**，总耗时 9:07（`check` 通过；`test-contract` 架构 1.318s + conformance 42.916s；`test-race` node 17.9s / runtime 35.6s / 各 adapter 通过；`test-distributed` F1–F11 ALL PASS，harness 62.5s；`e2e` 64 tests / 64 passed / 0 failed，4 shard 总 336.3s）。此前  为 8:57（harness 72.9s）。** 候选 **：首跑 6:14 在 `test-race` 报已知 flake `TestRunWSSnapshotFramesAndHello`（孤立 `-race` 复跑 0.67s 通过）；同 SHA 完整复跑 `VERIFY OK`（09:56:24Z→10:07:21Z，约 10:57；`check` / `test-contract` / `test-race` / `test-distributed` 通过，`e2e` 64/64 255.8s）。证据：本机 `.dev/evidence/verify-78dfd407...txt`（首跑失败，sha256 `5e583c1d...`）与 `verify-78dfd407...-run2.txt`（全绿，sha256 `b4d86e02...`），按「持久证据约定」另在 PR / 发布记录中引用。 起 `test-race` 额外覆盖 `internal/app` / `internal/hub` / `internal/infra/sqlite`（见上表实测），`check` 增加架构契约（~2s）与 helper 自测（含 `test-deploy-backup.sh`）；verify 总耗时相应增加，以同 SHA 实测为准。
+`make verify` 调 `./scripts/verify-parallel.sh`（`Makefile` 的 `verify` 只有这一条；`makefile_gates_test.go` 断言不再直接列旧阶段）。**阶段 1 并行**：`lint`、`test`、`test-architecture`、`test-helpers`、`web-check`、`test-web`、`test-preview`、`test-contract`（`go test ./internal/runtime -run TestRuntimeConformance -count=3`）、`test-race`（`-timeout=20m`）同时跑（并发度 `VERIFY_STAGE_JOBS`，默认全开）；**阶段 2 串行**（阶段 1 全绿后）：`build`（只 build 一次，产出 `web/dist` + `bin/agent-groups`）→ `test-distributed`（`make test-distributed-only`）→ `e2e`（`make test-frontend SKIP_BUILD=1 ONLY=e2e`，复用同一 `bin/agent-groups`；distributed 与 e2e 都要独占端口/浏览器环境，所以两者串行）。任一步失败即 fail-fast：立刻停掉仍在跑的阶段、跳过后续阶段、打印 `FAILED stage=<name> log=<path>` 并非零退出。
+
+- **证据**：`.dev/evidence/verify-<shortsha>-<UTC>/` 下有各阶段 `<stage>.log`、`started.json`（sha、jobs、`parallelStages`/`serialStages`、`e2eShards`、`e2ePortBase`）与 `summary.json`（各阶段状态/耗时）；`build` 阶段把 `bin/agent-groups` 的 sha256 写进自己的日志；全绿打印 `VERIFY OK`。
+- **覆盖不弱化**：阶段集合与旧顺序 `make verify` 相同（check 各项 + test-contract + test-race + test-distributed + e2e）；`test-contract` 阶段直接跑 runtime conformance（架构契约在 `test-architecture` 阶段）；无跳过开关。
+- **依赖**：以上全部（Go + C 编译器/cgo、Node 24 + pnpm、`web/node_modules`、`test/e2e/node_modules`、Chromium、sqlite3 CLI）。共享机器负载会拉长 Go 测试与 e2e。
+- **可调**：`VERIFY_STAGE_JOBS=<N>`（阶段 1 并发度）、`VERIFY_PARALLEL_STAGES` / `VERIFY_SERIAL_STAGES`（自测用）、`E2E_SHARDS` / `E2E_PORT_BASE`。
+- **全绿实跑（旧顺序版）**：`VERIFY OK` 9:07（`check` 通过；`test-contract` 架构 1.318s + conformance 42.916s；`test-race` 通过；`test-distributed` F1–F11 ALL PASS 62.5s；`e2e` 64 tests / 64 passed / 0 failed，4 shard 总 336.3s）；另一候选首跑 6:14 在 `test-race` 报已知 flake `TestRunWSSnapshotFramesAndHello`（孤立 `-race` 0.67s 通过），同 SHA 完整复跑 `VERIFY OK` 约 10:57。证据按「持久证据约定」留 `.dev/evidence/verify-<sha>-<utc>/`。
+
+#### 并行 verify 前后耗时（#4）
+
+| 版本 | SHA / 命令 | wall | 说明 |
+|---|---|---|---|
+| 基线（顺序 `make verify`，T0） | `main 2d150c92`，`job-d30leqsf`，`VERIFY OK`（65 tests） | **2547s（42m27s）** | `2026-12-29T23:16Z`→`23:58Z`：`make check`（go test 最长 `internal/app` 151.9s、`adapters/opencode` 120.9s；vitest 97 files / 1174 tests 160.6s；preview 全过）+ `test-contract`（arch 5.8s + conformance ×3 98.1s）+ `test-race`（`internal/app` 729.7s、opencode 179.3s、hub 140.8s…）+ `build`（vite 36.9s，e2e/distributed 各建一次）+ `test-distributed` 83.9s + `e2e` 4 shard（483s / 503s / 532s / 818s，最慢 818s） |
+| 并行 verify 实测（T3） | 待补（同 SHA before/after；`scripts/verify-parallel.sh` 的 `summary.json` + 各阶段日志 sha256） | 待补 | T3 被本机 load 25–40 阻塞；拿到后按「门禁记录与度量」补这一行：SHA / 命令 / 各 stage 耗时 / 日志 sha256 |
+
+- 预期收益：阶段 1 把 `test` / `test-contract` / `test-race` / `test-web` 等独立阶段重叠；阶段 2 只 build 一次；e2e 权重分片（见「E2E 分片权重」）降低最慢 shard。具体数字等 T3 实测。
 
 **平时不用跑**：只在发布候选或整体验收前跑一次；平时是 task 自己的单元测试和合并时的 `make check`，完整 `make e2e` 在集成测试里跑。
 
@@ -348,6 +371,62 @@ awk -F'\t' 'NR>1{c[$10]++} END{for(k in c) printf "%s=%d\n", k, c[k]}' .dev/evid
 - `result=failed` 的结论也可复用（避免反复撞同一失败）；`classify=baseline-red` 记已知，不在每个 PR 重跑。
 - 补跑必须在记录里写清原因：新 SHA / 证据缺失或矛盾 / 上次 `load-flake` / 改了命令或参数。
 - 轻量（fmt/vet/typecheck/单测）与重型（race/e2e/verify）分开记录，重型走 heavy-gate（见「按改动选测」「机器级重型检查互斥门禁」）。
+
+### Batch002 实测对照（Batch001 → Batch002）
+
+目的：用 Batch002 实测对照 Batch001，核对「review 只做静态 + 证据核对」「同 SHA 同检查只跑一次」「PR gate 次数/耗时下降」。数据源：`gh run list --workflow=ci.yml` 的 `pull_request` runs（`createdAt`→`updatedAt` 作时长，含 GitHub 排队）、本地各 worktree 的 `.dev/evidence/gates/records.tsv`、团队房里的 review 记录。
+
+**窗口与口径**
+
+- **Batch001（基线，门禁重构前）**：pr-gate 固定跑全量 `make check` + `make test-contract`（不看改动）。方案文档实测 `#165` 7m08s / `#166` 6m59s；CI 在 `2026-12-30T02:23Z` / `02:24Z` 的两次旧 pr-gate 各 441s。每个 PR 都跑全量，纯文档 PR 也要 ~7min。
+- **Batch002（实测）**：`2026-12-31T00:00Z` → `2027-01-01T10:00Z`（main 从 `a1ece906` 到 `9db43212`），pr-gate 走 `changed-checks.mjs --json` → `make gate`：325 次 PR gate、154 个合并 PR。
+  - **B2a**（`2026-12-31T00:00Z`–`17:05Z`）：只有 changed-paths 选测 + `make gate`。
+  - **B2b**（`2026-12-31T17:05Z` 起）：`#118` 落地，pr-gate 增加 `-race` / starter-contract / e2e-impact / distributed 选测与 fallback-additive —— **口径变了，耗时不能直接和 Batch001/B2a 比**（`>=600s` 多数是新增 e2e/distributed/race 项，不是回归）。
+
+**PR gate 耗时（`gh run list`，`pull_request`）**
+
+| 窗口 | runs | median | p90 | max | `<120s`（小型/文档） | 120–600s | `>=600s` | 合计 |
+|---|---|---|---|---|---|---|---|---|
+| Batch001 基线（固定全量） | — | ~420–440s | — | — | 0 | — | 0 | 每 PR 固定全量 |
+| B2a（changed-paths + make gate） | 268 | 257s | 333s | 1526s | 96（36%） | 170 | 2 | 905 min |
+| B2b（含 `#118` 选测，口径变大） | 57 | 351s | 1079s | 2921s | 10（18%） | 31 | 16 | 452 min |
+| B2 合计 | 325 | 265s | 353s | 2921s | 106（33%） | 201 | 18 | 1357 min |
+
+- Batch001 每个 PR 都是全量 `make check` + `test-contract`（~7min）；B2a 里 36% 的 PR gate 落在 `<120s`（文档 / 单模块小改走 `make gate` 选测：`arch-test` 1–2s、`helper-selftests`、单包 go test、单文件 vitest + typecheck 等），中位 257s（含多模块 / 安全网回退仍跑 `make check` ~200s + `test-contract` ~80s 的 PR）。B2b 因为新增选测，中位与尾部长上去。
+- 无谓全量：Batch001 为 0%（任何 PR 都跑全量）；B2 `<120s` 占 33%（B2a 36%）。本批多模块/大改 PR 多（回退 full 属预期），「无谓全量跳过率 >=80%」这条在这次样本里无法从时长单独分离，只能报上述分布。
+- `cancelled`（concurrency group 在新 commit 推上来时取消旧 run，不是重跑）：B2 共 32 次（B2a 23 / B2b 9）。
+
+**同 SHA 同检查只跑一次**
+
+- CI：Batch002 的 325 次 `pull_request` pr-gate run 对应 **325 个不同 `headSha`** —— 没有任何 SHA 被 gate 两次（新 commit 产生新 SHA 新 run，旧 SHA 的 run 被 concurrency 取消）。
+- 本地 `records.tsv`（13 个 worktree 共 45 行，`2026-12-30`–`12-31`）：`classify` = `clean` 28 / `product-fail` 15 / `gate-timeout` 2；`load-flake` 0、`baseline-red` 0。
+  - 4 个 SHA 出现过同 SHA `make check` 重复（共 12 行，失败后重跑直至转绿：如 `5056f54d` 5 行 = 4 failed + 1 passed）——**失败驱动的重试**，不是「通过后再跑」；`gate-timeout` 2 次 = heavy-gate 等锁超时 exit 124，已按规则归类（不计 product-fail）。
+
+**Review 只做静态 + 证据核对**
+
+- `2026-12-30` 的 5 条 T67 review（T67b / T0 / T67f / T67g / T67e）均为「静态审查通过 + 证据已核对 + 补跑：无」；`2026-12-31` 团队房可见的 7 条 Leader review（`PR #271` / `#272` / `#280` / `#295` / `#297` / `#300` / `#303`）都是「Review 通过（静态）…证据已核对…」格式，未重跑作者已跑的检查（补跑 0 次）。抽查 2 条：
+  - `PR #295`（p1-f5 锚点）：review 只读 diff + 核对作者给的 `--repeat-each=3`（3 passed）与 CI pr-gate（`e2e-spec` 35s）证据。
+  - `PR #303`（node install drill）：review 读 diff + 核对演练 52 项 ok / arch 5.4s / docs IA 1.2s / pr-gate 5m6s；补跑：无。
+- 对照 Batch001：`2026-12-29` 之前还有「低负载补跑 / `-count=3` 复跑」的补跑记录（如 `#11` 系列 review），Batch002 内为 0。
+
+**基线红项阻塞**
+
+- B2 期间 `classify=baseline-red` 0 次（`#48` / `#49` / `#57` 已修）；本地 `product-fail` 15 行集中在 `make check`（真失败 / load 引起，未标 `load-flake`）。
+- Batch001：每个门禁都会重撞 `#48` / `#49` / `#57` 同一批红项（方案文档 §1.3 的记录），PR 无法在同一批内完成 —— Batch002 无此阻塞。
+
+**复跑命令（只读记录）**
+
+```sh
+# 325 runs / 325 distinct headSha → 0 个同 SHA 重跑
+gh run list --workflow=ci.yml --limit 500 --created 2026-12-31..2027-01-02 \
+  --json event,headSha,createdAt,updatedAt \
+  | python3 -c 'import json,sys,collections; rs=[r for r in json.load(sys.stdin) if r["event"]=="pull_request"]; c=collections.Counter(r["headSha"] for r in rs); print(len(rs), len(c), sum(1 for v in c.values() if v>1))'
+
+# 本地 records.tsv 汇总（classify / 同 SHA 重跑）
+awk -F'\t' 'NR>1{c[$10]++} END{for(k in c) printf "%s=%d\n", k, c[k]}' .dev/evidence/gates/records.tsv
+```
+
+**结论**：Batch002 内 Leader review 一律「静态 + 证据核对」（补跑 0）；CI 325/325 单一 `headSha`（同 SHA 无重复 gate），本地通过后无重跑（只有失败重试，`gate-timeout` 已正确归类）；PR gate 从 Batch001 的每 PR 固定全量 ~7min 降到 B2a 中位 257s、36% 的 PR 降到 `<120s`（B2b 因 `#118` 新增选测口径上升，非回归）；`baseline-red` 阻塞 0。
 
 ## make gate（统一验证入口）
 

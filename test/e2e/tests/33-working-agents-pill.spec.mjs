@@ -134,3 +134,78 @@ test('#21 working pill: excludes CoS, expands, navigates, survives reload and cl
     await iso.stop();
   }
 });
+
+// #141 (feedback #002): in the icon-only sidebar the expanded list used to be
+// squeezed into the ~39px column. It must fly out beside the sidebar instead,
+// stay inside the viewport, and close on Escape / an outside click.
+test('#141 narrow sidebar: the working list flies out instead of squeezing', async ({ page }) => {
+  const FLYOUT_HOLD_MS = 60_000;
+  const iso = await startIsolatedHub({ env: { AG_FAKE_TURN_HOLD_MS: String(FLYOUT_HOLD_MS) } });
+  try {
+    const hub = iso.hub;
+    await waitForLocalNodeOnline(hub, 'local node online before onboarding');
+    await ensureOnboardingCompleted(hub);
+    const leaderA = await createLeaderApi(hub, { name: uid('Flyout Leader A') });
+    const leaderB = await createLeaderApi(hub, { name: uid('Flyout Leader B') });
+
+    await openShell(page, { hub, path: '/rooms' });
+    const pill = page.getByTestId('working-agents-pill');
+    await expect(pill).toBeVisible({ timeout: 20_000 });
+    await postBossMessage(hub, leaderA.roomId, { text: `Flyout A ${uid('work')}` });
+    await postBossMessage(hub, leaderB.roomId, { text: `Flyout B ${uid('work')}` });
+    await waitAgentWorking(hub, leaderA.agentId);
+    await waitAgentWorking(hub, leaderB.agentId);
+    await expect(pill).toContainText('2 个 Agent 工作中', { timeout: 15_000 });
+
+    // Narrow the sidebar to its 56px minimum → icon-only (compact) mode.
+    await page.evaluate(() => localStorage.setItem('ag.navSidebarWidth', '56'));
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect(page.getByTestId('app-shell')).toBeVisible({ timeout: 25_000 });
+    await expect(page.locator('.global-nav')).toHaveClass(/compact/, { timeout: 15_000 });
+    await expect(pill).toContainText('2 个 Agent 工作中', { timeout: 15_000 });
+
+    await pill.click();
+    const list = page.getByTestId('working-agents-list');
+    await expect(list).toBeVisible({ timeout: 10_000 });
+    await expect(list).toHaveClass(/working-pill__list--flyout/);
+    await expect(pill).toHaveAttribute('aria-haspopup', 'true');
+
+    const box = await list.boundingBox();
+    const navBox = await page.locator('.global-nav').boundingBox();
+    const viewport = page.viewportSize();
+    expect(box.width, 'flyout is a readable panel, not the 39px sidebar column').toBeGreaterThanOrEqual(200);
+    expect(box.x, 'flyout is anchored at the pill, not squeezed into the column').toBeGreaterThanOrEqual(navBox.x);
+    expect(box.x, 'flyout starts at the sidebar edge').toBeLessThanOrEqual(navBox.x + navBox.width + 16);
+    expect(box.x + box.width, 'flyout extends past the sidebar').toBeGreaterThan(navBox.x + navBox.width + 100);
+    expect(box.x + box.width, 'flyout stays inside the viewport (right)').toBeLessThanOrEqual(viewport.width);
+    expect(box.y, 'flyout stays inside the viewport (top)').toBeGreaterThanOrEqual(0);
+    expect(box.y + box.height, 'flyout stays inside the viewport (bottom)').toBeLessThanOrEqual(viewport.height);
+    // The name gets real width instead of the squeezed column.
+    const nameBox = await list.locator('.working-pill__name').first().boundingBox();
+    expect(nameBox.width).toBeGreaterThan(80);
+    await shot(page, 'pill-flyout-narrow-56.png');
+
+    // Escape closes the flyout and hands focus back to the pill button.
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('working-agents-list')).toHaveCount(0);
+    await expect(pill).toBeFocused();
+
+    // Reopen, then a click outside (on the page title) closes it too.
+    await pill.click();
+    await expect(page.getByTestId('working-agents-list')).toBeVisible({ timeout: 10_000 });
+    await page.locator('.page-title').first().click();
+    await expect(page.getByTestId('working-agents-list')).toHaveCount(0);
+
+    // A wide sidebar keeps the existing inline list (no flyout).
+    await page.evaluate(() => localStorage.setItem('ag.navSidebarWidth', '208'));
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect(page.getByTestId('app-shell')).toBeVisible({ timeout: 25_000 });
+    await pill.click();
+    const inlineList = page.getByTestId('working-agents-list');
+    await expect(inlineList).toBeVisible({ timeout: 10_000 });
+    await expect(inlineList).not.toHaveClass(/working-pill__list--flyout/);
+    await shot(page, 'pill-inline-wide-208.png');
+  } finally {
+    await iso.stop();
+  }
+});

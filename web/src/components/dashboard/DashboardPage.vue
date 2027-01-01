@@ -50,6 +50,12 @@ import {
   tokenDataNote,
 } from '../../lib/dashboard'
 import { formatMeetingTime } from '../../lib/format'
+import {
+  DASHBOARD_PROJECT_STORAGE_KEY,
+  clearStoredProjectPreference,
+  readStoredProjectPreference,
+  writeStoredProjectPreference,
+} from '../../lib/projectPreference'
 import { useEventsStore } from '../../stores/events'
 import { useProjectsStore } from '../../stores/projects'
 import Button from '../ui/Button.vue'
@@ -73,7 +79,10 @@ const events = useEventsStore()
 type DashboardField = 'summary' | 'leaders' | 'series' | 'pending' | 'leadTime'
 type DashboardActivityKind = 'agents' | 'approvals'
 
-const projectId = ref('')
+// #134: the project filter is remembered across reloads. An empty value is
+// 「全部项目」 and is stored too, so switching back to it survives a reload.
+const storedProject = readStoredProjectPreference(DASHBOARD_PROJECT_STORAGE_KEY)
+const projectId = ref(storedProject.present ? storedProject.value : '')
 const range = ref<DashboardRange>(DEFAULT_DASHBOARD_RANGE)
 const leadTimeRange = ref<LeadTimeRange>(DEFAULT_LEAD_TIME_RANGE)
 const summary = ref<DashboardSummary>({ working: 0, idle: 0, error: 0, stalled: 0, byRole: {} })
@@ -121,6 +130,24 @@ const projectOptions = computed(() => [
     label: project.name || project.id,
   })),
 ])
+
+function selectProject(value: string): void {
+  projectId.value = value
+  writeStoredProjectPreference(DASHBOARD_PROJECT_STORAGE_KEY, value)
+}
+
+// A remembered project that no longer exists (deleted) falls back to 全部项目
+// and the stale value is dropped; only a loaded project list can tell.
+watch(
+  [() => projects.loaded, () => projects.projects],
+  () => {
+    if (!projects.loaded || !projectId.value) return
+    if (projects.projects.some((project) => project.id === projectId.value)) return
+    projectId.value = ''
+    clearStoredProjectPreference(DASHBOARD_PROJECT_STORAGE_KEY)
+  },
+  { immediate: true },
+)
 
 const statusCards = computed(() => {
   const roleParts = (key: 'working' | 'idle' | 'error' | 'stalled'): string => {
@@ -467,7 +494,7 @@ onBeforeUnmount(() => {
             :options="projectOptions"
             aria-label="项目筛选"
             data-testid="dash-project-select"
-            @update:model-value="projectId = String($event)"
+            @update:model-value="selectProject(String($event))"
           />
           <Button
             size="sm"
@@ -608,7 +635,7 @@ onBeforeUnmount(() => {
 
     <!-- C. Three 3h-bucketed line charts -->
     <section class="dash-section" data-testid="dash-charts">
-      <div class="dash-section-head">
+      <div class="dash-section-head dash-section-head--range">
         <SectionHeader title="趋势" />
         <div class="dash-range" role="group" aria-label="时间范围">
           <button
@@ -665,7 +692,7 @@ onBeforeUnmount(() => {
 
     <!-- C2. Lead time summary (read-only; own 7d/30d/all range) -->
     <section class="dash-section" data-testid="dash-leadtime">
-      <div class="dash-section-head">
+      <div class="dash-section-head dash-section-head--range">
         <SectionHeader title="Lead time" />
         <div class="dash-range" role="group" aria-label="Lead time 时间范围">
           <button
@@ -938,6 +965,16 @@ onBeforeUnmount(() => {
   gap: var(--space-3);
   flex-wrap: wrap;
 }
+/* T135-1: SectionHeader's .set-head carries a 12px bottom margin meant for
+   stacked layouts; in this flex row it dragged the range 6px below the
+   title's optical centre. The row owns that bottom spacing instead, so the
+   section rhythm (12px margin + 12px grid gap) stays exactly as before. */
+.dash-section-head--range {
+  margin-bottom: var(--space-3);
+}
+.dash-section-head--range :deep(.set-head) {
+  margin-bottom: 0;
+}
 .dash-stats {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1046,24 +1083,37 @@ onBeforeUnmount(() => {
   font-size: var(--font-size-10-5);
   color: var(--muted);
 }
+/* T135-1: the range reads as a segmented control in the section head. The
+   container outline matches the other dashboard controls (--hair-strong),
+   hover fills one surface step, and the active segment uses the copper-soft
+   selected fill (docs/ui/tokens.md "选中项底色") instead of a solid --ink
+   block, which was the only black fill on an otherwise quiet warm page. */
 .dash-range {
   display: inline-flex;
   padding: var(--space-0-5);
-  border: 1px solid var(--hair);
+  border: 1px solid var(--hair-strong);
   border-radius: var(--radius-md);
   background: var(--sheet);
 }
 .dash-range__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: 0;
   background: none;
   border-radius: var(--radius-4);
-  padding: var(--space-1) var(--space-2-5);
+  padding: var(--space-1-25) var(--space-2-5);
   font-family: var(--mono);
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-1-3);
   color: var(--muted);
   cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease),
+    color var(--duration-fast) var(--ease);
 }
 .dash-range__btn:hover {
+  background: var(--sheet-2);
   color: var(--ink);
 }
 .dash-range__btn:focus-visible {
@@ -1071,8 +1121,13 @@ onBeforeUnmount(() => {
   outline-offset: -2px;
 }
 .dash-range__btn.is-active {
-  background: var(--ink);
-  color: var(--sheet);
+  background: var(--copper-soft);
+  color: var(--copper-ink);
+  font-weight: var(--font-weight-medium);
+}
+.dash-range__btn.is-active:hover {
+  background: var(--copper-soft);
+  color: var(--copper-ink);
 }
 .dash-charts {
   display: grid;
@@ -1338,6 +1393,16 @@ onBeforeUnmount(() => {
   .dash-pending-flag,
   .dash-cell[data-label]::before {
     font-size: 11px;
+  }
+}
+/* issue #136 (<=720): the range segmented control matches the phone control height. */
+@media (max-width: 720px) {
+  .dash-range__btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: var(--control-height);
+    padding: 0 var(--space-3);
   }
 }
 </style>

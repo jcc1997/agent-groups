@@ -148,6 +148,7 @@ Agent Groups Web UI 的设计 token 用 CSS 自定义属性表达。**唯一权�
 | `--space-18` | `72px` | 18 步 | Boss 气泡左缩进 |
 | `--safe-top` | `env(safe-area-inset-top, 0px)` | 移动端顶部安全区 | 顶栏与贴顶浮层的上内边距 |
 | `--safe-bottom` | `env(safe-area-inset-bottom, 0px)` | 移动端底部安全区 | 底部吸附的弹窗与输入区 |
+| `--control-height` | `44px` | 移动端表单控件统一高度 | ≤720 的 button / select / input 同高（触控基准） |
 
 ## 外壳与布局
 

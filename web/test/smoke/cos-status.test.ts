@@ -598,7 +598,8 @@ describe('CoS status toggle in the topbar (164)', () => {
     const inner = wrapper.get('[data-testid="cos-chat-toggle"]')
     expect(inner.text()).toContain('CoS · Idle')
 
-    // Default state is hidden (refreshing never pops the window open).
+    // resetChat() closed the window; the toggle expands it, and the next
+    // toggle only collapses to the persistent input bar (#003), never hides.
     expect(chat.open).toBe(false)
     expect(chat.visible).toBe(false)
     await toggle.trigger('click')
@@ -608,6 +609,7 @@ describe('CoS status toggle in the topbar (164)', () => {
     // Clicking the inner cos-chat-toggle span toggles once (stopPropagation, no double toggle).
     await inner.trigger('click')
     expect(chat.open).toBe(false)
+    expect(chat.state).toBe('collapsed')
     expect(onNavigate).not.toHaveBeenCalled()
 
     chat.addUnread(2)

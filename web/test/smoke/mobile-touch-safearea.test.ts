@@ -64,12 +64,13 @@ describe('mobile safe area (T125-3d A-06/M11)', () => {
 describe('phone touch targets (T125-3d M7/A-08)', () => {
   it('gives buttons, icon buttons and inputs a >= 44px hit area at <=720', () => {
     const appCss = read('src/styles/app.css')
-    const block = phoneBlocks(appCss, '.icon-btn {').find((b) => b.includes('min-height: 44px'))
+    const block = phoneBlocks(appCss, '.icon-btn {').find((b) => b.includes('--control-height'))
     expect(block, 'phone touch-target block').toBeTruthy()
-    expect(block!).toMatch(/\.icon-btn \{\s*width:\s*44px;\s*height:\s*44px;\s*\}/)
-    expect(block!).toMatch(/\.btn \{\s*min-height:\s*44px;\s*\}/)
-    expect(block!).toMatch(/\.btn-sm \{\s*min-height:\s*44px;/)
-    expect(block!).toMatch(/\.input, \.select, \.textarea \{\s*min-height:\s*44px;\s*\}/)
+    expect(read('src/styles/tokens.css')).toMatch(/--control-height:\s*44px;/)
+    expect(block!).toMatch(/\.icon-btn \{ width: var\(--control-height\); height: var\(--control-height\); \}/)
+    expect(block!).toMatch(/\.btn \{ min-height: var\(--control-height\); \}/)
+    expect(block!).toMatch(/\.btn-sm \{ min-height: var\(--control-height\);/)
+    expect(block!).toMatch(/\.input, \.select, \.textarea \{ min-height: var\(--control-height\); \}/)
     // Inline "展开全文" grows its hit area with transparent padding only.
     expect(block!).toMatch(/\.msg-expand-btn \{\s*position:\s*relative;\s*padding:\s*14px 10px;\s*margin:\s*-8px -10px -14px;\s*\}/)
     expect(block!).toMatch(/\.md-image-lightbox-close \{\s*width:\s*44px;\s*height:\s*44px;/)
