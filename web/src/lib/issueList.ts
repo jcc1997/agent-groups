@@ -157,7 +157,7 @@ export function issueEmptyDescription(): string {
 }
 
 export function issueFilteredEmptyDescription(): string {
-  return '当前筛选下没有 issue。可以调整筛选条件，或清除筛选查看未完成 issue。'
+  return '换个关键词或调整筛选条件；也可以点「清除筛选」查看未完成 issue。'
 }
 
 /* ----------------------------- URL query ----------------------------- */
