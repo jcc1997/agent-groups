@@ -447,6 +447,11 @@ func TestM65SiteChangeCancelsOldPending(t *testing.T) {
 		t.Fatalf("cursor advanced to %d by cancelled stale-site row", cur)
 	}
 
+	// Force the legitimate idle notice push here so the unread notice row
+	// (RoomID "system") is deterministically present: it races in after the
+	// site-change cancel (no pending rows) and must be ignored by the backlog
+	// and deliver assertions below.
+	env.app.pushNoticeIfIdleLocked(ctx, leaderID)
 	// Returning to the leader room queues a fresh backlog delivery (new seq).
 	if _, err := env.app.RoomEnter(ctx, leaderID, roomID); err != nil {
 		t.Fatalf("room_enter leader room: %v", err)
@@ -456,11 +461,17 @@ func TestM65SiteChangeCancelsOldPending(t *testing.T) {
 	var newPending []shared.Delivery
 	waitUntil(t, "new-site backlog pending", func() bool {
 		rows := m65RowsOf(env, leaderID, "pending")
+		roomRows := make([]shared.Delivery, 0, len(rows))
 		for _, r := range rows {
+			// A legitimate system notice row (RoomID "system") may race in from
+			// the idle notice push; only the original room backlog is asserted.
 			if r.Seq > oldSeq && r.RoomID == roomID {
-				newPending = rows
-				return true
+				roomRows = append(roomRows, r)
 			}
+		}
+		if len(roomRows) == 1 {
+			newPending = roomRows
+			return true
 		}
 		return false
 	})
@@ -473,11 +484,44 @@ func TestM65SiteChangeCancelsOldPending(t *testing.T) {
 	env.app.HandleNodeHello(node.ID, nodewire.Hello{Protocol: nodewire.ProtocolVersion, Agents: []nodewire.AgentSnapshot{
 		{AgentID: leaderID, ProcessState: nodewire.ProcessStateActive, SessionID: "sess-site", LastAppliedSeq: 0},
 	}})
-	m64WaitDeliveries(t, env, leaderID, "applied", 1)
+	// Wait for the new-site backlog row itself to be applied: when a legitimate
+	// system notice row is pending as well (its seq precedes the backlog), the
+	// notice is delivered first and the backlog follows.
+	backlogID := newPending[0].ID
+	waitUntil(t, "new-site backlog row applied", func() bool {
+		row, found, gerr := env.store.GetDelivery(ctx, backlogID)
+		return gerr == nil && found && row.Status == shared.DeliveryApplied
+	})
 
 	frames := conn.framesOfType(nodewire.TypeAgentDeliver)
-	if len(frames) != 1 || m65DeliverSeqs(frames)[0] != newSeq {
-		t.Fatalf("deliver frames after site change = %v, want only new seq %d", m65DeliverSeqs(frames), newSeq)
+	deliverSeqs := m65DeliverSeqs(frames)
+	// A legitimate system notice delivery (RoomID "system", e.g. the unread
+	// summary pushed by the idle notice check) may be sent together with the
+	// new-site backlog. The old-site row (seq <= oldSeq) must never be re-sent
+	// and the new-site backlog must be delivered exactly once.
+	roomDeliverSeqs := make([]int64, 0, 1)
+	for _, f := range frames {
+		var p nodewire.AgentDeliver
+		if uerr := json.Unmarshal(f.Payload, &p); uerr != nil {
+			t.Fatalf("decode deliver frame: %v", uerr)
+		}
+		if p.Seq <= oldSeq {
+			t.Fatalf("old-site delivery re-sent after site change: seq %d (frames=%v)", p.Seq, deliverSeqs)
+		}
+		row, found, gerr := env.store.GetDelivery(ctx, p.DeliveryID)
+		if gerr != nil || !found {
+			t.Fatalf("deliver frame delivery %q not found (err=%v)", p.DeliveryID, gerr)
+		}
+		if row.RoomID == "system" {
+			continue // legitimate notice delivery
+		}
+		if row.RoomID != roomID {
+			t.Fatalf("deliver frame room = %q, want %q (frames=%v)", row.RoomID, roomID, deliverSeqs)
+		}
+		roomDeliverSeqs = append(roomDeliverSeqs, p.Seq)
+	}
+	if len(roomDeliverSeqs) != 1 || roomDeliverSeqs[0] != newSeq {
+		t.Fatalf("deliver frames after site change = %v (room seqs=%v), want only new seq %d", deliverSeqs, roomDeliverSeqs, newSeq)
 	}
 	if cur, _ := env.store.CursorGet(ctx, leaderID, "room:"+roomID); cur == 0 {
 		t.Fatalf("cursor not advanced after replay of new-site backlog")
