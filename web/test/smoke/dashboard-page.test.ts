@@ -1,6 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Project } from '../../src/api/types'
+import { DASHBOARD_PROJECT_STORAGE_KEY } from '../../src/lib/projectPreference'
 import { useEventsStore } from '../../src/stores/events'
 import { useProjectsStore } from '../../src/stores/projects'
 
@@ -738,6 +739,43 @@ describe('DashboardPage UI language polish (#112 T112-5)', () => {
     const tokens = readFileSync(resolve(process.cwd(), 'src/styles/tokens.css'), 'utf8')
     expect(tokens).toMatch(/--line-height-1-1:\s*1\.1;/)
   })
+
+  it('tokenizes the trend range control and keeps it aligned with the section title (#135)', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const sfc = readFileSync(
+      resolve(process.cwd(), 'src/components/dashboard/DashboardPage.vue'),
+      'utf8',
+    )
+
+    // Both range heads (趋势 / Lead time) let the row own the bottom spacing so
+    // the control centres on the title instead of the title's 12px margin box.
+    expect(sfc.match(/class="dash-section-head dash-section-head--range"/g)).toHaveLength(2)
+    expect(sfc).toMatch(
+      /\.dash-section-head--range\s*\{[^}]*margin-bottom:\s*var\(--space-3\);/,
+    )
+    expect(sfc).toMatch(
+      /\.dash-section-head--range\s+:deep\(\.set-head\)\s*\{[^}]*margin-bottom:\s*0;/,
+    )
+
+    // Container outline matches the other dashboard controls; the active
+    // segment is the copper-soft selected fill, not a solid --ink block.
+    expect(sfc).toMatch(
+      /\.dash-range\s*\{[^}]*border:\s*1px solid var\(--hair-strong\);[^}]*border-radius:\s*var\(--radius-md\);/,
+    )
+    expect(sfc).toMatch(/\.dash-range__btn:hover\s*\{[^}]*background:\s*var\(--sheet-2\);/)
+    expect(sfc).toMatch(
+      /\.dash-range__btn\.is-active\s*\{[^}]*background:\s*var\(--copper-soft\);[^}]*color:\s*var\(--copper-ink\);/,
+    )
+    expect(sfc).not.toMatch(/\.dash-range__btn\.is-active\s*\{[^}]*background:\s*var\(--ink\)/)
+    expect(sfc).not.toMatch(/\.dash-range__btn\s*\{[^}]*font-size:\s*var\(--font-size-xs\)/)
+
+    // Phone hit area: the last sub-44px dashboard control (A-08 leftover);
+    // #136 now expresses it through the shared --control-height token (44px).
+    expect(sfc).toMatch(
+      /@media \(max-width: 720px\)\s*\{\s*\.dash-range__btn\s*\{[^}]*min-height:\s*var\(--control-height\);/,
+    )
+  })
 })
 
 describe('DashboardPage lead time summary (#128 T3)', () => {
@@ -843,5 +881,71 @@ describe('DashboardPage lead time summary (#128 T3)', () => {
     expect(wrapper.get('[data-testid="dash-status-working"]').text()).toContain('2')
     expect(wrapper.find('[data-testid="dash-chart-issue"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="dash-pending-row"]').exists()).toBe(true)
+  })
+})
+
+describe('DashboardPage remembered project filter (#134)', () => {
+  async function pickProject(wrapper: ReturnType<typeof mountPage>, value: string): Promise<void> {
+    await wrapper.get('[data-testid="dash-project-select"]').trigger('click')
+    const option = wrapper
+      .findAll('[role="option"]')
+      .find((node) => node.attributes('data-value') === value)
+    expect(option, `option ${JSON.stringify(value)}`).toBeTruthy()
+    await option!.trigger('click')
+    await flushPromises()
+  }
+
+  it('restores the remembered project on mount and scopes the project-dimensional fetch to it', async () => {
+    localStorage.setItem(DASHBOARD_PROJECT_STORAGE_KEY, 'proj-2')
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="dash-project-select"]').text()).toContain('项目二')
+    expect(mocks.getDashboardLeaders).toHaveBeenCalledWith('proj-2')
+    expect(mocks.getDashboardSeries).toHaveBeenCalledWith('7d', 'proj-2')
+    expect(mocks.getDashboardPending).toHaveBeenCalledWith('proj-2')
+    expect(mocks.fetchLeadTime).toHaveBeenCalledWith({ projectId: 'proj-2', range: '30d' })
+    // The global status summary never takes a project filter.
+    expect(mocks.getDashboardSummary).toHaveBeenCalledTimes(1)
+  })
+
+  it('persists every choice, including 全部项目 as an explicit empty value', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(localStorage.getItem(DASHBOARD_PROJECT_STORAGE_KEY)).toBeNull()
+
+    await pickProject(wrapper, 'proj-1')
+    expect(localStorage.getItem(DASHBOARD_PROJECT_STORAGE_KEY)).toBe('proj-1')
+    expect(mocks.getDashboardLeaders).toHaveBeenLastCalledWith('proj-1')
+
+    await pickProject(wrapper, '')
+    expect(localStorage.getItem(DASHBOARD_PROJECT_STORAGE_KEY)).toBe('')
+    expect(mocks.getDashboardLeaders).toHaveBeenLastCalledWith(undefined)
+  })
+
+  it('falls back to 全部项目 and drops a remembered project that no longer exists', async () => {
+    localStorage.setItem(DASHBOARD_PROJECT_STORAGE_KEY, 'proj-gone')
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="dash-project-select"]').text()).toContain('全部项目')
+    expect(mocks.getDashboardLeaders).toHaveBeenCalledWith(undefined)
+    expect(localStorage.getItem(DASHBOARD_PROJECT_STORAGE_KEY)).toBeNull()
+  })
+
+  it('keeps working (without persisting) when storage throws', async () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('storage disabled')
+    })
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('storage disabled')
+    })
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(mocks.getDashboardLeaders).toHaveBeenCalledWith(undefined)
+
+    await pickProject(wrapper, 'proj-1')
+    expect(wrapper.get('[data-testid="dash-project-select"]').text()).toContain('项目一')
+    expect(mocks.getDashboardLeaders).toHaveBeenLastCalledWith('proj-1')
   })
 })

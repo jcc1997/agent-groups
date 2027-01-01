@@ -416,7 +416,8 @@ describe('issue list empty states and create dialog', () => {
     const { wrapper, router } = await mountProjectPage('/projects/proj-1/issues?priority=high', hub)
     expect(wrapper.find('[data-testid="issues-empty"]').exists()).toBe(false)
     const empty = wrapper.get('[data-testid="issues-filter-empty"]')
-    expect(empty.text()).toContain('当前筛选下没有 issue')
+    expect(empty.text()).toContain('没有匹配的 issue')
+    expect(empty.text()).toContain('换个关键词')
     await empty.get('[data-testid="issues-filter-clear"]').trigger('click')
     await flushPromises()
     await nextTick()
@@ -1146,7 +1147,8 @@ describe('issue list phone layout (T125-3a A-03/A-16)', () => {
     const phoneBlock = filterCss.match(/@media \(max-width: 720px\) \{([\s\S]*)\}\s*$/)
     expect(phoneBlock, 'filter phone media block').toBeTruthy()
     expect(phoneBlock![1]!).toMatch(/\.ui-list-filter \{[^}]*flex-wrap:\s*nowrap;[^}]*overflow-x:\s*auto;/s)
-    expect(phoneBlock![1]!).toMatch(/\.ui-list-filter__select \{[^}]*height:\s*32px;/s)
+    // issue #136: filter selects/clear share the phone control height (44px).
+    expect(phoneBlock![1]!).toMatch(/\.ui-list-filter__select \{[^}]*height:\s*var\(--control-height\);/s)
     // The old 2x2 grid on <=640 is gone.
     expect(filterCss).not.toMatch(/@media \(max-width: 640px\)/)
   })

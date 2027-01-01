@@ -5,6 +5,12 @@ import type { ComposerPayload, CoS } from '../types'
 import { cosStatusOf } from '../lib/leaderView'
 import { projectIdFromUrl } from '../lib/issueRefs'
 import { pageLabelForUrl, pageLabelWithAnchor } from '../lib/pageContext'
+import {
+  COS_CHAT_PROJECT_STORAGE_KEY,
+  clearStoredProjectPreference,
+  readStoredProjectPreference,
+  writeStoredProjectPreference,
+} from '../lib/projectPreference'
 import { useBossRoom } from '../composables/useLeaderRoom'
 import { useCosModelControl } from '../composables/useCosModelControl'
 import { useViewContextSync } from '../composables/useViewContextSync'
@@ -106,8 +112,6 @@ const {
   chooseModel,
 } = useCosModelControl({ resetKeyPrefix: 'cos-chat' })
 
-const conversationRef = ref<InstanceType<typeof BossConversation> | null>(null)
-
 /* -------------------------------------------------------------------------- */
 /* Data readiness gate (feedback 133)                                         */
 /* -------------------------------------------------------------------------- */
@@ -133,20 +137,46 @@ watch(
 const routeProjectId = computed(() => projectIdFromUrl(viewContext.viewUrl))
 
 /* Feedback 236: a small project switcher in the chat header. It starts on the
-   routed project and lets the Boss override it for the next send. */
-const selectedProjectId = ref('')
-watch(
-  routeProjectId,
-  (id) => {
-    selectedProjectId.value = id
-  },
-  { immediate: true },
-)
+   routed project and lets the Boss override it for the next send.
+   #134: the Boss's last choice is remembered in localStorage and wins on a
+   reload, so 「不指定项目」 / a manual pick is not reset by the routed default. */
+const storedProject = readStoredProjectPreference(COS_CHAT_PROJECT_STORAGE_KEY)
+const selectedProjectId = ref(storedProject.present ? storedProject.value : routeProjectId.value)
 const selectedProject = computed(() =>
   projects.projects.find((project) => project.id === selectedProjectId.value),
 )
+
+function rememberProject(id: string): void {
+  writeStoredProjectPreference(COS_CHAT_PROJECT_STORAGE_KEY, id)
+}
+
+// In-app navigation to a project page still follows the route and remembers it;
+// leaving a project page (no routed project) keeps the current choice.
+watch(routeProjectId, (id) => {
+  if (!id || id === selectedProjectId.value) return
+  selectedProjectId.value = id
+  rememberProject(id)
+})
+
+// A remembered project that no longer exists falls back to the routed default
+// (or 不指定项目) and the stale value is dropped; only a loaded list can tell.
+watch(
+  [() => projects.loaded, () => projects.projects],
+  () => {
+    if (!projects.loaded) return
+    const id = selectedProjectId.value
+    if (!id) return
+    if (projects.projects.some((project) => project.id === id)) return
+    clearStoredProjectPreference(COS_CHAT_PROJECT_STORAGE_KEY)
+    selectedProjectId.value = routeProjectId.value || ''
+  },
+  { immediate: true },
+)
+
 function onProjectSelect(event: Event): void {
-  selectedProjectId.value = (event.target as HTMLSelectElement).value
+  const id = (event.target as HTMLSelectElement).value
+  selectedProjectId.value = id
+  rememberProject(id)
 }
 
 function pageFlipLabel(url: string): string {
@@ -269,14 +299,6 @@ watch(
   () => focusComposer(),
 )
 
-/**
- * Feedback 137: outside click with draft content (text, images or a quoted
- * reference) keeps the compact bar; an empty composer hides the whole window.
- */
-function draftHasContent(): boolean {
-  return conversationRef.value?.draftHasContent() ?? false
-}
-
 function onDocumentPointerDown(event: PointerEvent): void {
   if (!chatStore.open) return
   const target = event.target as Element | null
@@ -287,7 +309,9 @@ function onDocumentPointerDown(event: PointerEvent): void {
   // The image viewer is teleported to <body>; pointerdowns inside it belong to
   // the preview (close/overlay/prev/next), not to an outside click (issue 120).
   if (target.closest?.('[data-testid="msg-image-viewer"]')) return
-  chatStore.collapse(draftHasContent())
+  // Feedback #003: outside click always falls back to the persistent input
+  // bar, even with an empty composer. Only the header 「-」 fully closes it.
+  chatStore.collapse()
 }
 
 function onComposerPointerDown(): void {
@@ -396,6 +420,14 @@ onBeforeUnmount(() => {
           :selected="project.id === selectedProjectId"
         >{{ project.name }}</option>
       </select>
+      <button
+        type="button"
+        class="cos-chat-minimize"
+        data-testid="cos-chat-minimize"
+        aria-label="关闭 CoS 对话窗"
+        title="关闭 CoS 对话窗（点外面只收起到输入栏）"
+        @click="chatStore.close()"
+      >-</button>
     </div>
     <div
       v-if="status.state !== 'ok'"
@@ -463,7 +495,6 @@ onBeforeUnmount(() => {
     </div>
 
     <BossConversation
-      ref="conversationRef"
       :cos="conversationCos"
       :room-id="bossRoomId"
       :messages="messages"
@@ -516,8 +547,15 @@ onBeforeUnmount(() => {
   box-shadow: var(--shadow);
   overflow: hidden;
   color: var(--ink);
-  /* Feedback 133/175: opening paints the prepared window on the first frame
-     (no expand animation); the collapse transition lives on .is-collapsed. */
+  /* Feedback #003: expanding and collapsing both animate the window frame
+     (width/position/height); the body still switches instantly. */
+  interpolate-size: allow-keywords;
+  transition:
+    transform .24s var(--ease, cubic-bezier(.22, .61, .36, 1)),
+    width .22s var(--ease, cubic-bezier(.22, .61, .36, 1)),
+    max-width .22s var(--ease, cubic-bezier(.22, .61, .36, 1)),
+    height .24s var(--ease, cubic-bezier(.22, .61, .36, 1)),
+    border-radius .22s var(--ease, cubic-bezier(.22, .61, .36, 1));
 }
 /* Collapsed: a compact input bar resting near the bottom of the viewport,
    leaving a real gap to the bottom edge (feedback 092 — never half cut off). */
@@ -526,12 +564,14 @@ onBeforeUnmount(() => {
   width: 440px;
   height: auto;
   transform: translate(-50%, calc(50dvh - 100% - 24px));
-  /* Feedback 175: only the input bar shrinks + drops; width and transform run
-     together with no delay (the chat body disappears immediately). */
+  /* Feedback 175/#003: only the input bar shrinks + drops; width and transform
+     run together with no delay (the chat body disappears immediately). */
   transition:
     transform .24s var(--ease, cubic-bezier(.22, .61, .36, 1)),
     width .22s var(--ease, cubic-bezier(.22, .61, .36, 1)),
-    max-width .22s var(--ease, cubic-bezier(.22, .61, .36, 1));
+    max-width .22s var(--ease, cubic-bezier(.22, .61, .36, 1)),
+    height .24s var(--ease, cubic-bezier(.22, .61, .36, 1)),
+    border-radius .22s var(--ease, cubic-bezier(.22, .61, .36, 1));
 }
 .cos-chat-project-header {
   flex: 0 0 auto;
@@ -566,6 +606,27 @@ onBeforeUnmount(() => {
 }
 .cos-chat-project-select:hover { border-color: var(--copper); }
 .cos-chat-project-select:focus-visible { outline: 2px solid var(--copper); outline-offset: 1px; }
+/* Feedback #003: the rightmost 「-」 is the only control that fully closes the
+   window; outside clicks just fall back to the input bar. */
+.cos-chat-minimize {
+  flex: 0 0 auto;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: var(--font-size-15);
+  line-height: var(--line-height-1);
+  cursor: pointer;
+}
+.cos-chat-minimize:hover { background: var(--sheet-2); color: var(--ink); }
+.cos-chat-minimize:focus-visible { outline: 2px solid var(--copper); outline-offset: 1px; }
 .cos-chat-error {
   position: relative;
   flex: 0 0 auto;
@@ -641,6 +702,12 @@ onBeforeUnmount(() => {
     border-radius: 14px 14px 0 0;
     border-bottom: 0;
     padding-bottom: var(--safe-bottom, 0px);
+    transition:
+      bottom .24s var(--ease, cubic-bezier(.22, .61, .36, 1)),
+      left .22s var(--ease, cubic-bezier(.22, .61, .36, 1)),
+      right .22s var(--ease, cubic-bezier(.22, .61, .36, 1)),
+      height .24s var(--ease, cubic-bezier(.22, .61, .36, 1)),
+      border-radius .22s var(--ease, cubic-bezier(.22, .61, .36, 1));
   }
   .cos-chat.is-collapsed {
     top: auto;
@@ -653,6 +720,17 @@ onBeforeUnmount(() => {
     transform: none;
     border-radius: 14px;
     padding-bottom: 0;
+    transition:
+      bottom .24s var(--ease, cubic-bezier(.22, .61, .36, 1)),
+      left .22s var(--ease, cubic-bezier(.22, .61, .36, 1)),
+      right .22s var(--ease, cubic-bezier(.22, .61, .36, 1)),
+      height .24s var(--ease, cubic-bezier(.22, .61, .36, 1)),
+      border-radius .22s var(--ease, cubic-bezier(.22, .61, .36, 1));
+  }
+  .cos-chat-minimize {
+    width: 44px;
+    height: 44px;
+    margin-right: calc(-1 * var(--space-2));
   }
 }
 
@@ -663,6 +741,20 @@ onBeforeUnmount(() => {
   .cos-chat-error-action,
   .cos-chat-model-title small {
     font-size: 11px;
+  }
+}
+/* issue #136 (<=720): the CoS project select matches the phone control height. */
+@media (max-width: 720px) {
+  .cos-chat-project-select { min-height: var(--control-height); }
+}
+
+
+/* Feedback #003: expanded/collapsed animation degrades to none when the Boss
+   prefers reduced motion. */
+@media (prefers-reduced-motion: reduce) {
+  .cos-chat,
+  .cos-chat.is-collapsed {
+    transition: none;
   }
 }
 </style>

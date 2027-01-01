@@ -2085,10 +2085,36 @@ pre.md-mermaid-fallback { border-color: var(--hair-strong); }
 }
 /* Feedback 224: a collapsed bubble in the CoS floating chat paints its own
    surface, so the transparent bottom mask reads as a dirty gradient there.
-   Keep the clip + expand control, but drop the mask in the CoS timeline. */
+   Keep the clip + expand control and drop the mask in the CoS timeline, then
+   lay a surface-matched fade overlay (feedback #001 restores the fade) so the
+   text melts into the bubble's own background instead of fading the bubble
+   edge itself. The fade colour/thickness mirror the bubble surface per tone:
+   CoS bubbles are --sheet-2, Boss bubbles are --copper-soft, plain bubbles
+   sit on the floating chat's --sheet. */
 .cos-chat-timeline .msg-collapse.is-collapsed {
   -webkit-mask-image: none;
   mask-image: none;
+  --msg-collapse-fade: var(--sheet);
+  --msg-collapse-fade-radius: 0px;
+}
+.cos-chat-timeline .msg.cos .msg-collapse.is-collapsed {
+  --msg-collapse-fade: var(--sheet-2);
+  --msg-collapse-fade-radius: var(--radius-7);
+}
+.cos-chat-timeline .msg.boss .msg-collapse.is-collapsed {
+  --msg-collapse-fade: var(--copper-soft);
+  --msg-collapse-fade-radius: var(--radius-lg);
+}
+.cos-chat-timeline .msg-collapse.is-collapsed::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3.4em;
+  pointer-events: none;
+  border-radius: 0 0 var(--msg-collapse-fade-radius, 0px) var(--msg-collapse-fade-radius, 0px);
+  background: linear-gradient(to bottom, transparent, var(--msg-collapse-fade, var(--sheet)));
 }
 .msg-expand-btn {
   display: inline-flex;
@@ -2128,10 +2154,16 @@ pre.md-mermaid-fallback { border-color: var(--hair-strong); }
    small (inline text buttons) the hit area grows with transparent padding and
    a matching negative margin so nothing else moves. */
 @media (max-width: 720px) {
-  .icon-btn { width: 44px; height: 44px; }
-  .btn { min-height: 44px; }
-  .btn-sm { min-height: 44px; padding: var(--space-2) var(--space-3); }
-  .input, .select, .textarea { min-height: 44px; }
+  .icon-btn { width: var(--control-height); height: var(--control-height); }
+  .btn { min-height: var(--control-height); }
+  .btn-sm { min-height: var(--control-height); padding: var(--space-2) var(--space-3); }
+  /* issue #136: buttons, selects and inputs share one height on phones. */
+  .input, .select, .textarea { min-height: var(--control-height); }
+  .compact-room-back { min-height: var(--control-height); }
+  /* dialog close (✕) becomes a 44px target box. */
+  .create-close { display: inline-flex; align-items: center; justify-content: center; width: var(--control-height); height: var(--control-height); }
+  /* Toggle switches keep their 20px track but gain a 44px hit area. */
+  .ui-switch::before { content: ''; position: absolute; inset: -12px -4px; }
   /* text keeps its 6px top gap (margin-top 6 - padding 14 = -8); position
      relative keeps the enlarged hit area above the positioned `.msg-collapse`. */
   .msg-expand-btn { position: relative; padding: 14px 10px; margin: -8px -10px -14px; }

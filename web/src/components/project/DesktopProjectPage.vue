@@ -785,7 +785,7 @@ function selectKnowledgeFile(path: string): void {
               <EmptyState
                 v-else
                 class="ui-list-empty issue-filter-empty"
-                title="当前筛选下没有 issue"
+                title="没有匹配的 issue"
                 :description="issueFilteredEmptyCopy"
                 data-testid="issues-filter-empty"
               >
@@ -1270,5 +1270,9 @@ function selectKnowledgeFile(path: string): void {
   .project-settings-list dt {
     font-size: 11px;
   }
+}
+/* issue #136 (<=720): project settings menu button matches the phone control height. */
+@media (max-width: 720px) {
+  .project-menu-button { width: var(--control-height); height: var(--control-height); }
 }
 </style>
