@@ -103,6 +103,8 @@ func TestMakefileGatesCoverContractsHelpersFormattingAndRace(t *testing.T) {
 			"scripts/test-bootstrap-watch.sh",
 			"scripts/test-check-job.py",
 			"scripts/test-heavy-gate.sh",
+			"scripts/test-e2e-shards.mjs",
+			"scripts/test-verify-parallel.sh",
 			"scripts/test-dev-watch.sh",
 			"scripts/test-dev-task-scripts.sh",
 			"test/trials/run-tests.sh",
