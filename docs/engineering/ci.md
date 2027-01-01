@@ -349,6 +349,62 @@ awk -F'\t' 'NR>1{c[$10]++} END{for(k in c) printf "%s=%d\n", k, c[k]}' .dev/evid
 - 补跑必须在记录里写清原因：新 SHA / 证据缺失或矛盾 / 上次 `load-flake` / 改了命令或参数。
 - 轻量（fmt/vet/typecheck/单测）与重型（race/e2e/verify）分开记录，重型走 heavy-gate（见「按改动选测」「机器级重型检查互斥门禁」）。
 
+### Batch002 实测对照（Batch001 → Batch002）
+
+目的：用 Batch002 实测对照 Batch001，核对「review 只做静态 + 证据核对」「同 SHA 同检查只跑一次」「PR gate 次数/耗时下降」。数据源：`gh run list --workflow=ci.yml` 的 `pull_request` runs（`createdAt`→`updatedAt` 作时长，含 GitHub 排队）、本地各 worktree 的 `.dev/evidence/gates/records.tsv`、团队房里的 review 记录。
+
+**窗口与口径**
+
+- **Batch001（基线，门禁重构前）**：pr-gate 固定跑全量 `make check` + `make test-contract`（不看改动）。方案文档实测 `#165` 7m08s / `#166` 6m59s；CI 在 `2026-12-30T02:23Z` / `02:24Z` 的两次旧 pr-gate 各 441s。每个 PR 都跑全量，纯文档 PR 也要 ~7min。
+- **Batch002（实测）**：`2026-12-31T00:00Z` → `2027-01-01T10:00Z`（main 从 `a1ece906` 到 `9db43212`），pr-gate 走 `changed-checks.mjs --json` → `make gate`：325 次 PR gate、154 个合并 PR。
+  - **B2a**（`2026-12-31T00:00Z`–`17:05Z`）：只有 changed-paths 选测 + `make gate`。
+  - **B2b**（`2026-12-31T17:05Z` 起）：`#118` 落地，pr-gate 增加 `-race` / starter-contract / e2e-impact / distributed 选测与 fallback-additive —— **口径变了，耗时不能直接和 Batch001/B2a 比**（`>=600s` 多数是新增 e2e/distributed/race 项，不是回归）。
+
+**PR gate 耗时（`gh run list`，`pull_request`）**
+
+| 窗口 | runs | median | p90 | max | `<120s`（小型/文档） | 120–600s | `>=600s` | 合计 |
+|---|---|---|---|---|---|---|---|---|
+| Batch001 基线（固定全量） | — | ~420–440s | — | — | 0 | — | 0 | 每 PR 固定全量 |
+| B2a（changed-paths + make gate） | 268 | 257s | 333s | 1526s | 96（36%） | 170 | 2 | 905 min |
+| B2b（含 `#118` 选测，口径变大） | 57 | 351s | 1079s | 2921s | 10（18%） | 31 | 16 | 452 min |
+| B2 合计 | 325 | 265s | 353s | 2921s | 106（33%） | 201 | 18 | 1357 min |
+
+- Batch001 每个 PR 都是全量 `make check` + `test-contract`（~7min）；B2a 里 36% 的 PR gate 落在 `<120s`（文档 / 单模块小改走 `make gate` 选测：`arch-test` 1–2s、`helper-selftests`、单包 go test、单文件 vitest + typecheck 等），中位 257s（含多模块 / 安全网回退仍跑 `make check` ~200s + `test-contract` ~80s 的 PR）。B2b 因为新增选测，中位与尾部长上去。
+- 无谓全量：Batch001 为 0%（任何 PR 都跑全量）；B2 `<120s` 占 33%（B2a 36%）。本批多模块/大改 PR 多（回退 full 属预期），「无谓全量跳过率 >=80%」这条在这次样本里无法从时长单独分离，只能报上述分布。
+- `cancelled`（concurrency group 在新 commit 推上来时取消旧 run，不是重跑）：B2 共 32 次（B2a 23 / B2b 9）。
+
+**同 SHA 同检查只跑一次**
+
+- CI：Batch002 的 325 次 `pull_request` pr-gate run 对应 **325 个不同 `headSha`** —— 没有任何 SHA 被 gate 两次（新 commit 产生新 SHA 新 run，旧 SHA 的 run 被 concurrency 取消）。
+- 本地 `records.tsv`（13 个 worktree 共 45 行，`2026-12-30`–`12-31`）：`classify` = `clean` 28 / `product-fail` 15 / `gate-timeout` 2；`load-flake` 0、`baseline-red` 0。
+  - 4 个 SHA 出现过同 SHA `make check` 重复（共 12 行，失败后重跑直至转绿：如 `5056f54d` 5 行 = 4 failed + 1 passed）——**失败驱动的重试**，不是「通过后再跑」；`gate-timeout` 2 次 = heavy-gate 等锁超时 exit 124，已按规则归类（不计 product-fail）。
+
+**Review 只做静态 + 证据核对**
+
+- `2026-12-30` 的 5 条 T67 review（T67b / T0 / T67f / T67g / T67e）均为「静态审查通过 + 证据已核对 + 补跑：无」；`2026-12-31` 团队房可见的 7 条 Leader review（`PR #271` / `#272` / `#280` / `#295` / `#297` / `#300` / `#303`）都是「Review 通过（静态）…证据已核对…」格式，未重跑作者已跑的检查（补跑 0 次）。抽查 2 条：
+  - `PR #295`（p1-f5 锚点）：review 只读 diff + 核对作者给的 `--repeat-each=3`（3 passed）与 CI pr-gate（`e2e-spec` 35s）证据。
+  - `PR #303`（node install drill）：review 读 diff + 核对演练 52 项 ok / arch 5.4s / docs IA 1.2s / pr-gate 5m6s；补跑：无。
+- 对照 Batch001：`2026-12-29` 之前还有「低负载补跑 / `-count=3` 复跑」的补跑记录（如 `#11` 系列 review），Batch002 内为 0。
+
+**基线红项阻塞**
+
+- B2 期间 `classify=baseline-red` 0 次（`#48` / `#49` / `#57` 已修）；本地 `product-fail` 15 行集中在 `make check`（真失败 / load 引起，未标 `load-flake`）。
+- Batch001：每个门禁都会重撞 `#48` / `#49` / `#57` 同一批红项（方案文档 §1.3 的记录），PR 无法在同一批内完成 —— Batch002 无此阻塞。
+
+**复跑命令（只读记录）**
+
+```sh
+# 325 runs / 325 distinct headSha → 0 个同 SHA 重跑
+gh run list --workflow=ci.yml --limit 500 --created 2026-12-31..2027-01-02 \
+  --json event,headSha,createdAt,updatedAt \
+  | python3 -c 'import json,sys,collections; rs=[r for r in json.load(sys.stdin) if r["event"]=="pull_request"]; c=collections.Counter(r["headSha"] for r in rs); print(len(rs), len(c), sum(1 for v in c.values() if v>1))'
+
+# 本地 records.tsv 汇总（classify / 同 SHA 重跑）
+awk -F'\t' 'NR>1{c[$10]++} END{for(k in c) printf "%s=%d\n", k, c[k]}' .dev/evidence/gates/records.tsv
+```
+
+**结论**：Batch002 内 Leader review 一律「静态 + 证据核对」（补跑 0）；CI 325/325 单一 `headSha`（同 SHA 无重复 gate），本地通过后无重跑（只有失败重试，`gate-timeout` 已正确归类）；PR gate 从 Batch001 的每 PR 固定全量 ~7min 降到 B2a 中位 257s、36% 的 PR 降到 `<120s`（B2b 因 `#118` 新增选测口径上升，非回归）；`baseline-red` 阻塞 0。
+
 ## make gate（统一验证入口）
 
 `make gate` 是本地与 CI 共用的统一验证入口：先按改动算出该跑什么，再按序执行并留证据，不重复跑全量。实现是 `scripts/gate.mjs`；dry-run 时的检查计划来自 `scripts/changed-checks.mjs --json`（契约：`{base, changedFiles, modules, fallback, skipped, skipReason, plan:[{id, command, reason}]}`）。

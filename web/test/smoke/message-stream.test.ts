@@ -204,6 +204,25 @@ describe('MessageBubble stream rendering', () => {
     expect(wrapper.find('[data-testid="message-collapse-toggle"]').exists()).toBe(false)
   })
 
+  it('keeps the expand control and removes the collapse clip once expanded (#001)', async () => {
+    const wrapper = mount(MessageBubble, {
+      props: { name: '小周', text: longText(), isLatest: false },
+    })
+    // Collapsed: clipped state + visible 展开全文 control with aria-expanded=false.
+    expect(wrapper.get('.msg-collapse').classes()).toContain('is-collapsed')
+    const toggle = wrapper.get('[data-testid="message-collapse-toggle"]')
+    expect(toggle.text()).toBe('展开全文')
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+
+    // Expanded: the collapse clip/mask/overlay only target .is-collapsed, so
+    // dropping the class unclips the message; the control flips to 收起.
+    await toggle.trigger('click')
+    expect(wrapper.get('.msg-collapse').classes()).not.toContain('is-collapsed')
+    const expandedToggle = wrapper.get('[data-testid="message-collapse-toggle"]')
+    expect(expandedToggle.text()).toBe('收起')
+    expect(expandedToggle.attributes('aria-expanded')).toBe('true')
+  })
+
   it('does not collapse short messages or mark them as continuations', () => {
     const wrapper = mount(MessageBubble, {
       props: { name: '小周', text: '短消息', isLatest: false },
