@@ -91,6 +91,8 @@ test-helpers:
 	python3 scripts/test-check-job.py
 	bash scripts/test-heavy-gate.sh
 	node scripts/test-gate.mjs
+	node scripts/test-e2e-shards.mjs
+	bash scripts/test-verify-parallel.sh
 	bash scripts/test-dev-watch.sh
 	bash test/trials/run-tests.sh
 	bash scripts/test-dev-task-scripts.sh
