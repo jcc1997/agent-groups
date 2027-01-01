@@ -1395,11 +1395,14 @@ onBeforeUnmount(() => {
     font-size: 11px;
   }
 }
-/* T135-1: A-08 leftover — the four range buttons were the last sub-44px
-   dashboard control on a phone (24-25px tall). */
+/* issue #136 (<=720): the range segmented control matches the phone control height. */
 @media (max-width: 720px) {
   .dash-range__btn {
-    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: var(--control-height);
+    padding: 0 var(--space-3);
   }
 }
 </style>

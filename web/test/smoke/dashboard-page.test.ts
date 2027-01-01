@@ -770,9 +770,10 @@ describe('DashboardPage UI language polish (#112 T112-5)', () => {
     expect(sfc).not.toMatch(/\.dash-range__btn\.is-active\s*\{[^}]*background:\s*var\(--ink\)/)
     expect(sfc).not.toMatch(/\.dash-range__btn\s*\{[^}]*font-size:\s*var\(--font-size-xs\)/)
 
-    // Phone hit area: the last sub-44px dashboard control (A-08 leftover).
+    // Phone hit area: the last sub-44px dashboard control (A-08 leftover);
+    // #136 now expresses it through the shared --control-height token (44px).
     expect(sfc).toMatch(
-      /@media \(max-width: 720px\)\s*\{\s*\.dash-range__btn\s*\{[^}]*min-height:\s*44px;/,
+      /@media \(max-width: 720px\)\s*\{\s*\.dash-range__btn\s*\{[^}]*min-height:\s*var\(--control-height\);/,
     )
   })
 })

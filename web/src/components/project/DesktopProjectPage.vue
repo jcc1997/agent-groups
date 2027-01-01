@@ -1271,4 +1271,8 @@ function selectKnowledgeFile(path: string): void {
     font-size: 11px;
   }
 }
+/* issue #136 (<=720): project settings menu button matches the phone control height. */
+@media (max-width: 720px) {
+  .project-menu-button { width: var(--control-height); height: var(--control-height); }
+}
 </style>
