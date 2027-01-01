@@ -1147,7 +1147,8 @@ describe('issue list phone layout (T125-3a A-03/A-16)', () => {
     const phoneBlock = filterCss.match(/@media \(max-width: 720px\) \{([\s\S]*)\}\s*$/)
     expect(phoneBlock, 'filter phone media block').toBeTruthy()
     expect(phoneBlock![1]!).toMatch(/\.ui-list-filter \{[^}]*flex-wrap:\s*nowrap;[^}]*overflow-x:\s*auto;/s)
-    expect(phoneBlock![1]!).toMatch(/\.ui-list-filter__select \{[^}]*height:\s*32px;/s)
+    // issue #136: filter selects/clear share the phone control height (44px).
+    expect(phoneBlock![1]!).toMatch(/\.ui-list-filter__select \{[^}]*height:\s*var\(--control-height\);/s)
     // The old 2x2 grid on <=640 is gone.
     expect(filterCss).not.toMatch(/@media \(max-width: 640px\)/)
   })

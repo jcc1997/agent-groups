@@ -738,6 +738,43 @@ describe('DashboardPage UI language polish (#112 T112-5)', () => {
     const tokens = readFileSync(resolve(process.cwd(), 'src/styles/tokens.css'), 'utf8')
     expect(tokens).toMatch(/--line-height-1-1:\s*1\.1;/)
   })
+
+  it('tokenizes the trend range control and keeps it aligned with the section title (#135)', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const sfc = readFileSync(
+      resolve(process.cwd(), 'src/components/dashboard/DashboardPage.vue'),
+      'utf8',
+    )
+
+    // Both range heads (趋势 / Lead time) let the row own the bottom spacing so
+    // the control centres on the title instead of the title's 12px margin box.
+    expect(sfc.match(/class="dash-section-head dash-section-head--range"/g)).toHaveLength(2)
+    expect(sfc).toMatch(
+      /\.dash-section-head--range\s*\{[^}]*margin-bottom:\s*var\(--space-3\);/,
+    )
+    expect(sfc).toMatch(
+      /\.dash-section-head--range\s+:deep\(\.set-head\)\s*\{[^}]*margin-bottom:\s*0;/,
+    )
+
+    // Container outline matches the other dashboard controls; the active
+    // segment is the copper-soft selected fill, not a solid --ink block.
+    expect(sfc).toMatch(
+      /\.dash-range\s*\{[^}]*border:\s*1px solid var\(--hair-strong\);[^}]*border-radius:\s*var\(--radius-md\);/,
+    )
+    expect(sfc).toMatch(/\.dash-range__btn:hover\s*\{[^}]*background:\s*var\(--sheet-2\);/)
+    expect(sfc).toMatch(
+      /\.dash-range__btn\.is-active\s*\{[^}]*background:\s*var\(--copper-soft\);[^}]*color:\s*var\(--copper-ink\);/,
+    )
+    expect(sfc).not.toMatch(/\.dash-range__btn\.is-active\s*\{[^}]*background:\s*var\(--ink\)/)
+    expect(sfc).not.toMatch(/\.dash-range__btn\s*\{[^}]*font-size:\s*var\(--font-size-xs\)/)
+
+    // Phone hit area: the last sub-44px dashboard control (A-08 leftover);
+    // #136 now expresses it through the shared --control-height token (44px).
+    expect(sfc).toMatch(
+      /@media \(max-width: 720px\)\s*\{\s*\.dash-range__btn\s*\{[^}]*min-height:\s*var\(--control-height\);/,
+    )
+  })
 })
 
 describe('DashboardPage lead time summary (#128 T3)', () => {

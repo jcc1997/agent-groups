@@ -146,13 +146,13 @@ const emit = defineEmits<{
     width: auto;
     min-width: 0;
     max-width: 152px;
-    height: 32px;
+    height: var(--control-height);
     padding-top: 0;
     padding-bottom: 0;
   }
   .ui-list-filter__clear {
     flex: 0 0 auto;
-    height: 32px;
+    height: var(--control-height);
   }
 }
 

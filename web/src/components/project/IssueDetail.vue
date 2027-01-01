@@ -2032,4 +2032,11 @@ onBeforeUnmount(() => {
     font-size: 11px;
   }
 }
+/* issue #136 (<=720): action buttons match the phone control height; inline tag
+   chips stay chip-sized and are documented exceptions. */
+@media (max-width: 720px) {
+  .issue-more-trigger { width: var(--control-height); height: var(--control-height); }
+  .issue-tag-select { height: 22px; }
+  .issue-tag-button { height: 30px; }
+}
 </style>
