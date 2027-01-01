@@ -165,13 +165,14 @@ export function knowledgeAncestorFolderPaths(path: string): string[] {
  * - project home → `<项目名>`
  * - Playbook → `<项目名> - Playbook`
  * - docs → `<项目名> - 文档`
- * - issue → `<项目名> - <issue 名>`
+ * - issue → `<项目名> - #<N> <issue 名>`
  * - settings → `<项目名> - 项目设置`
  */
 export function projectLocatorTitle(input: {
   routeName: string
   projectName?: string
   issueTitle?: string
+  issueNumber?: number
   issueNotFound?: boolean
 }): string {
   const fromTable = projectLocatorTitleForRoute(input.routeName, input)

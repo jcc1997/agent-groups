@@ -37,6 +37,16 @@ export interface RouteMeta {
   backLabel?: string
 }
 
+/** Resolved back control for a route (single source of truth for project pages). */
+export interface RouteBackTarget {
+  /** Destination noun shown under the back arrow (`项目` / `项目列表`). */
+  label: string
+  /** Verb phrase used for `aria-label` / `title` (`返回项目`). */
+  ariaLabel: string
+  /** Deterministic parent route (never `history.back()`). */
+  to: string
+}
+
 export interface PageContextRouteLike {
   name?: string | symbol | null
   path?: string
@@ -69,6 +79,7 @@ type LeaderSurface = 'index' | 'room' | 'config'
 export interface ProjectLocatorInput {
   projectName?: string
   issueTitle?: string
+  issueNumber?: number
   issueNotFound?: boolean
 }
 
@@ -82,7 +93,10 @@ export interface ViewRouteDescriptor<Name extends RouteName> {
   readonly depth: number
   readonly title: string
   readonly back?: {
+    /** Destination noun shown under the back arrow. */
     readonly label: string
+    /** Verb phrase for aria-label/title; defaults to `返回` + label. */
+    readonly ariaLabel?: string
     path(route: RouteOf<Name>): string
   }
   /** Project-shell surface; routes with a projectId have a non-root surface. */
@@ -234,7 +248,7 @@ const routeTable: RouteDescriptorTable = {
     view: 'detail',
     depth: 2,
     title: 'issue',
-    back: { label: '项目', path: (route) => projectIssuesPath(route.projectId) },
+    back: { label: '项目', ariaLabel: '返回项目', path: (route) => projectIssuesPath(route.projectId) },
     projectSurface: 'issue',
     pathLabelFallback: true,
     build: (route) => `${projectIssuesPath(route.projectId)}/${encodePart(route.issueId)}`,
@@ -250,7 +264,9 @@ const routeTable: RouteDescriptorTable = {
     label: (route, sources) => projectIssuePageLabel(route, sources),
     projectLocator: (input) => {
       const title = (input.issueTitle ?? '').trim() || (input.issueNotFound ? 'issue 不存在' : 'issue')
-      return `${projectLocatorName(input)} - ${title}`
+      // #N is part of the issue identity; it is only known once the issue loads.
+      const leaf = typeof input.issueNumber === 'number' ? `#${input.issueNumber} ${title}` : title
+      return `${projectLocatorName(input)} - ${leaf}`
     },
   },
 
@@ -262,7 +278,7 @@ const routeTable: RouteDescriptorTable = {
     view: 'detail',
     depth: 2,
     title: 'Playbook',
-    back: { label: '项目', path: (route) => projectIssuesPath(route.projectId) },
+    back: { label: '项目', ariaLabel: '返回项目', path: (route) => projectIssuesPath(route.projectId) },
     projectSurface: 'playbook',
     pathLabelFallback: true,
     build: (route) => `${projectBasePath(route.projectId)}/playbook`,
@@ -284,7 +300,7 @@ const routeTable: RouteDescriptorTable = {
     view: 'detail',
     depth: 2,
     title: '知识库',
-    back: { label: '项目', path: (route) => projectIssuesPath(route.projectId) },
+    back: { label: '项目', ariaLabel: '返回项目', path: (route) => projectIssuesPath(route.projectId) },
     projectSurface: 'knowledge',
     pathLabelFallback: true,
     build: (route) => {
@@ -314,7 +330,7 @@ const routeTable: RouteDescriptorTable = {
     view: 'detail',
     depth: 2,
     title: '项目设置',
-    back: { label: '项目', path: (route) => projectIssuesPath(route.projectId) },
+    back: { label: '项目', ariaLabel: '返回项目', path: (route) => projectIssuesPath(route.projectId) },
     projectSurface: 'settings',
     // The legacy unnamed-path label fallback never recognized project settings.
     pathLabelFallback: false,
@@ -337,7 +353,7 @@ const routeTable: RouteDescriptorTable = {
     view: 'detail',
     depth: 1,
     title: '项目',
-    back: { label: '项目列表', path: () => routePath({ name: 'projects' }) },
+    back: { label: '项目列表', ariaLabel: '返回项目列表', path: () => routePath({ name: 'projects' }) },
     projectSurface: 'overview',
     pathLabelFallback: true,
     build: (route) => projectIssuesPath(route.projectId),
@@ -524,6 +540,22 @@ export function routeMeta(route: Route): RouteMeta {
     meta.backLabel = descriptor.back.label
   }
   return meta
+}
+
+/**
+ * Back control for a route: one label/aria/target pair derived from the route
+ * descriptor table. Project pages (and every other route with `back`) consume
+ * this instead of hard-coding `返回项目` in the page template.
+ */
+export function routeBack(route: Route): RouteBackTarget | undefined {
+  const descriptor = descriptorOf(route)
+  const back = descriptor.back
+  if (!back) return undefined
+  return {
+    label: back.label,
+    ariaLabel: back.ariaLabel ?? `返回${back.label}`,
+    to: back.path(route as never),
+  }
 }
 
 export function viewRouteFromLocation(location: RouteLocationInput): Route {

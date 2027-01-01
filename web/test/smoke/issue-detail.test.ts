@@ -1013,12 +1013,13 @@ describe('issue detail phone layout (T125-3a A-11/A-13/A-14)', () => {
     return match![1]!
   }
 
-  it('shrinks the phone title to 20px/1.3 and stops the task row spreading apart', () => {
+  it('138 drops the in-content issue title (the page header owns it) and stops the task row spreading apart', () => {
     const block = phoneBlock()
-    expect(block).toMatch(
-      /\.issue-detail-title \{\s*font-size:\s*var\(--font-size-20\);\s*line-height:\s*var\(--line-height-1-3\);/,
-    )
-    expect(block).not.toMatch(/font-size:\s*26px/)
+    // 138: the issue title moved to ProjectHeader; there is no second page-level
+    // heading (nor a phone font-size for it) inside IssueDetail any more.
+    expect(block).not.toMatch(/\.issue-detail-title/)
+    expect(detailCss()).not.toMatch(/\.issue-detail-title/)
+    expect(detailCss()).not.toMatch(/font-size:\s*26px/)
     expect(block).toMatch(/\.task-summary \{\s*justify-content:\s*flex-start;/)
     expect(block).toMatch(/\.task-title \{\s*flex:\s*1 1 auto;\s*text-align:\s*left;/)
     expect(block).toMatch(/\.task-meta \{\s*margin-left:\s*auto;/)

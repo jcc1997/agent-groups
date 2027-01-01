@@ -675,8 +675,10 @@ html[data-theme="dark"] body { background: var(--paper); color: var(--ink); }
   }
 }
 
-/* Compact desktop page header and room chrome. */
-.page-title { font-size: var(--font-size-32); line-height: 1.1; }
+/* Compact desktop room chrome. (138: no .page-title override here — the page
+   title size is `--page-title-size` at the top of this file, with the <=980 /
+   <=720 steps below it; the old unconditional 32px rule silently won over all
+   of them.) */
 .page-head { margin-bottom: var(--space-4); }
 
 @media (min-width: 721px) {

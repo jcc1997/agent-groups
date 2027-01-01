@@ -272,9 +272,10 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="playbook-panel" data-testid="playbook-page" :data-project-id="props.projectId">
-    <div class="playbook-toolbar">
+    <!-- 138: no page-level heading here — the page title lives in the project
+         page header (`<项目名> - Playbook`). This is a content toolbar only. -->
+    <div class="playbook-toolbar" data-testid="playbook-toolbar">
       <div class="playbook-title-wrap">
-        <h2 class="playbook-title">Playbook</h2>
         <span v-if="props.updatedAt" class="playbook-updated" data-testid="playbook-updated-at">
           更新于 {{ formatDateTime(props.updatedAt) }}
         </span>
@@ -413,6 +414,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
+  min-height: 36px;
   padding-bottom: var(--space-2-5);
   border-bottom: 1px solid var(--hair);
 }
@@ -422,12 +424,6 @@ onBeforeUnmount(() => {
   gap: var(--space-2-5);
   min-width: 0;
   flex-wrap: wrap;
-}
-.playbook-title {
-  font-family: var(--serif);
-  font-size: var(--font-size-22);
-  font-weight: var(--font-weight-medium);
-  line-height: var(--line-height-1-2);
 }
 .playbook-updated {
   font-family: var(--mono);
