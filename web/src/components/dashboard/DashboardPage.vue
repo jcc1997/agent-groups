@@ -50,6 +50,12 @@ import {
   tokenDataNote,
 } from '../../lib/dashboard'
 import { formatMeetingTime } from '../../lib/format'
+import {
+  DASHBOARD_PROJECT_STORAGE_KEY,
+  clearStoredProjectPreference,
+  readStoredProjectPreference,
+  writeStoredProjectPreference,
+} from '../../lib/projectPreference'
 import { useEventsStore } from '../../stores/events'
 import { useProjectsStore } from '../../stores/projects'
 import Button from '../ui/Button.vue'
@@ -73,7 +79,10 @@ const events = useEventsStore()
 type DashboardField = 'summary' | 'leaders' | 'series' | 'pending' | 'leadTime'
 type DashboardActivityKind = 'agents' | 'approvals'
 
-const projectId = ref('')
+// #134: the project filter is remembered across reloads. An empty value is
+// 「全部项目」 and is stored too, so switching back to it survives a reload.
+const storedProject = readStoredProjectPreference(DASHBOARD_PROJECT_STORAGE_KEY)
+const projectId = ref(storedProject.present ? storedProject.value : '')
 const range = ref<DashboardRange>(DEFAULT_DASHBOARD_RANGE)
 const leadTimeRange = ref<LeadTimeRange>(DEFAULT_LEAD_TIME_RANGE)
 const summary = ref<DashboardSummary>({ working: 0, idle: 0, error: 0, stalled: 0, byRole: {} })
@@ -121,6 +130,24 @@ const projectOptions = computed(() => [
     label: project.name || project.id,
   })),
 ])
+
+function selectProject(value: string): void {
+  projectId.value = value
+  writeStoredProjectPreference(DASHBOARD_PROJECT_STORAGE_KEY, value)
+}
+
+// A remembered project that no longer exists (deleted) falls back to 全部项目
+// and the stale value is dropped; only a loaded project list can tell.
+watch(
+  [() => projects.loaded, () => projects.projects],
+  () => {
+    if (!projects.loaded || !projectId.value) return
+    if (projects.projects.some((project) => project.id === projectId.value)) return
+    projectId.value = ''
+    clearStoredProjectPreference(DASHBOARD_PROJECT_STORAGE_KEY)
+  },
+  { immediate: true },
+)
 
 const statusCards = computed(() => {
   const roleParts = (key: 'working' | 'idle' | 'error' | 'stalled'): string => {
@@ -467,7 +494,7 @@ onBeforeUnmount(() => {
             :options="projectOptions"
             aria-label="项目筛选"
             data-testid="dash-project-select"
-            @update:model-value="projectId = String($event)"
+            @update:model-value="selectProject(String($event))"
           />
           <Button
             size="sm"

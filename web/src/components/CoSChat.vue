@@ -5,6 +5,12 @@ import type { ComposerPayload, CoS } from '../types'
 import { cosStatusOf } from '../lib/leaderView'
 import { projectIdFromUrl } from '../lib/issueRefs'
 import { pageLabelForUrl, pageLabelWithAnchor } from '../lib/pageContext'
+import {
+  COS_CHAT_PROJECT_STORAGE_KEY,
+  clearStoredProjectPreference,
+  readStoredProjectPreference,
+  writeStoredProjectPreference,
+} from '../lib/projectPreference'
 import { useBossRoom } from '../composables/useLeaderRoom'
 import { useCosModelControl } from '../composables/useCosModelControl'
 import { useViewContextSync } from '../composables/useViewContextSync'
@@ -133,20 +139,46 @@ watch(
 const routeProjectId = computed(() => projectIdFromUrl(viewContext.viewUrl))
 
 /* Feedback 236: a small project switcher in the chat header. It starts on the
-   routed project and lets the Boss override it for the next send. */
-const selectedProjectId = ref('')
-watch(
-  routeProjectId,
-  (id) => {
-    selectedProjectId.value = id
-  },
-  { immediate: true },
-)
+   routed project and lets the Boss override it for the next send.
+   #134: the Boss's last choice is remembered in localStorage and wins on a
+   reload, so 「不指定项目」 / a manual pick is not reset by the routed default. */
+const storedProject = readStoredProjectPreference(COS_CHAT_PROJECT_STORAGE_KEY)
+const selectedProjectId = ref(storedProject.present ? storedProject.value : routeProjectId.value)
 const selectedProject = computed(() =>
   projects.projects.find((project) => project.id === selectedProjectId.value),
 )
+
+function rememberProject(id: string): void {
+  writeStoredProjectPreference(COS_CHAT_PROJECT_STORAGE_KEY, id)
+}
+
+// In-app navigation to a project page still follows the route and remembers it;
+// leaving a project page (no routed project) keeps the current choice.
+watch(routeProjectId, (id) => {
+  if (!id || id === selectedProjectId.value) return
+  selectedProjectId.value = id
+  rememberProject(id)
+})
+
+// A remembered project that no longer exists falls back to the routed default
+// (or 不指定项目) and the stale value is dropped; only a loaded list can tell.
+watch(
+  [() => projects.loaded, () => projects.projects],
+  () => {
+    if (!projects.loaded) return
+    const id = selectedProjectId.value
+    if (!id) return
+    if (projects.projects.some((project) => project.id === id)) return
+    clearStoredProjectPreference(COS_CHAT_PROJECT_STORAGE_KEY)
+    selectedProjectId.value = routeProjectId.value || ''
+  },
+  { immediate: true },
+)
+
 function onProjectSelect(event: Event): void {
-  selectedProjectId.value = (event.target as HTMLSelectElement).value
+  const id = (event.target as HTMLSelectElement).value
+  selectedProjectId.value = id
+  rememberProject(id)
 }
 
 function pageFlipLabel(url: string): string {

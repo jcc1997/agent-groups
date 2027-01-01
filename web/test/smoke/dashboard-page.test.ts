@@ -1,6 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Project } from '../../src/api/types'
+import { DASHBOARD_PROJECT_STORAGE_KEY } from '../../src/lib/projectPreference'
 import { useEventsStore } from '../../src/stores/events'
 import { useProjectsStore } from '../../src/stores/projects'
 
@@ -880,5 +881,71 @@ describe('DashboardPage lead time summary (#128 T3)', () => {
     expect(wrapper.get('[data-testid="dash-status-working"]').text()).toContain('2')
     expect(wrapper.find('[data-testid="dash-chart-issue"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="dash-pending-row"]').exists()).toBe(true)
+  })
+})
+
+describe('DashboardPage remembered project filter (#134)', () => {
+  async function pickProject(wrapper: ReturnType<typeof mountPage>, value: string): Promise<void> {
+    await wrapper.get('[data-testid="dash-project-select"]').trigger('click')
+    const option = wrapper
+      .findAll('[role="option"]')
+      .find((node) => node.attributes('data-value') === value)
+    expect(option, `option ${JSON.stringify(value)}`).toBeTruthy()
+    await option!.trigger('click')
+    await flushPromises()
+  }
+
+  it('restores the remembered project on mount and scopes the project-dimensional fetch to it', async () => {
+    localStorage.setItem(DASHBOARD_PROJECT_STORAGE_KEY, 'proj-2')
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="dash-project-select"]').text()).toContain('项目二')
+    expect(mocks.getDashboardLeaders).toHaveBeenCalledWith('proj-2')
+    expect(mocks.getDashboardSeries).toHaveBeenCalledWith('7d', 'proj-2')
+    expect(mocks.getDashboardPending).toHaveBeenCalledWith('proj-2')
+    expect(mocks.fetchLeadTime).toHaveBeenCalledWith({ projectId: 'proj-2', range: '30d' })
+    // The global status summary never takes a project filter.
+    expect(mocks.getDashboardSummary).toHaveBeenCalledTimes(1)
+  })
+
+  it('persists every choice, including 全部项目 as an explicit empty value', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(localStorage.getItem(DASHBOARD_PROJECT_STORAGE_KEY)).toBeNull()
+
+    await pickProject(wrapper, 'proj-1')
+    expect(localStorage.getItem(DASHBOARD_PROJECT_STORAGE_KEY)).toBe('proj-1')
+    expect(mocks.getDashboardLeaders).toHaveBeenLastCalledWith('proj-1')
+
+    await pickProject(wrapper, '')
+    expect(localStorage.getItem(DASHBOARD_PROJECT_STORAGE_KEY)).toBe('')
+    expect(mocks.getDashboardLeaders).toHaveBeenLastCalledWith(undefined)
+  })
+
+  it('falls back to 全部项目 and drops a remembered project that no longer exists', async () => {
+    localStorage.setItem(DASHBOARD_PROJECT_STORAGE_KEY, 'proj-gone')
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="dash-project-select"]').text()).toContain('全部项目')
+    expect(mocks.getDashboardLeaders).toHaveBeenCalledWith(undefined)
+    expect(localStorage.getItem(DASHBOARD_PROJECT_STORAGE_KEY)).toBeNull()
+  })
+
+  it('keeps working (without persisting) when storage throws', async () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('storage disabled')
+    })
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('storage disabled')
+    })
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(mocks.getDashboardLeaders).toHaveBeenCalledWith(undefined)
+
+    await pickProject(wrapper, 'proj-1')
+    expect(wrapper.get('[data-testid="dash-project-select"]').text()).toContain('项目一')
+    expect(mocks.getDashboardLeaders).toHaveBeenLastCalledWith('proj-1')
   })
 })
