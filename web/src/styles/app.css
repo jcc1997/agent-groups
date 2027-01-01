@@ -2128,10 +2128,16 @@ pre.md-mermaid-fallback { border-color: var(--hair-strong); }
    small (inline text buttons) the hit area grows with transparent padding and
    a matching negative margin so nothing else moves. */
 @media (max-width: 720px) {
-  .icon-btn { width: 44px; height: 44px; }
-  .btn { min-height: 44px; }
-  .btn-sm { min-height: 44px; padding: var(--space-2) var(--space-3); }
-  .input, .select, .textarea { min-height: 44px; }
+  .icon-btn { width: var(--control-height); height: var(--control-height); }
+  .btn { min-height: var(--control-height); }
+  .btn-sm { min-height: var(--control-height); padding: var(--space-2) var(--space-3); }
+  /* issue #136: buttons, selects and inputs share one height on phones. */
+  .input, .select, .textarea { min-height: var(--control-height); }
+  .compact-room-back { min-height: var(--control-height); }
+  /* dialog close (✕) becomes a 44px target box. */
+  .create-close { display: inline-flex; align-items: center; justify-content: center; width: var(--control-height); height: var(--control-height); }
+  /* Toggle switches keep their 20px track but gain a 44px hit area. */
+  .ui-switch::before { content: ''; position: absolute; inset: -12px -4px; }
   /* text keeps its 6px top gap (margin-top 6 - padding 14 = -8); position
      relative keeps the enlarged hit area above the positioned `.msg-collapse`. */
   .msg-expand-btn { position: relative; padding: 14px 10px; margin: -8px -10px -14px; }

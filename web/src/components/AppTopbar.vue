@@ -382,4 +382,8 @@ function goHome(): void {
     font-size: 11px;
   }
 }
+/* issue #136 (<=720): the brand home button matches the phone control height. */
+@media (max-width: 720px) {
+  .brand-home { min-height: var(--control-height); }
+}
 </style>

@@ -122,6 +122,8 @@
     /* mobile safe area (topbar / bottom-anchored dialogs and composers) */
     --safe-top: env(safe-area-inset-top, 0px);
     --safe-bottom: env(safe-area-inset-bottom, 0px);
+    /* mobile form-control height: buttons and selects share one height (44px touch) */
+    --control-height: 44px;
 
     /* shell */
     --layout-topbar: 56px;
