@@ -1649,4 +1649,19 @@ onBeforeUnmount(() => {
   .niuma-row { grid-template-columns: 28px minmax(0, 1fr); }
   .niuma-actions { grid-column: 1 / -1; justify-content: flex-start; }
 }
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .config-inherit-tag,
+  .node-id,
+  .config-now-label,
+  .niuma-slug,
+  .niuma-status,
+  .niuma-meta-line,
+  .niuma-task,
+  .niuma-workspace,
+  .niuma-skill-empty {
+    font-size: 11px;
+  }
+}
 </style>

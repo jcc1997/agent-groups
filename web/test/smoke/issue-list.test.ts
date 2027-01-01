@@ -1078,3 +1078,76 @@ describe('IssueList row accessible name', () => {
     expect(wrapper.emitted('open')![0]).toEqual([pending])
   })
 })
+
+// T125-3a (issue #125 A-03 + A-16): phones get a multi-line issue row that
+// keeps owner / tasks / priority / updated on screen, plus a one-line filter
+// rail and a page-flowing list (no capped inner scroll).
+describe('issue list phone layout (T125-3a A-03/A-16)', () => {
+  const read = (rel: string) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8')
+
+  it('keeps every column in each row DOM (number, title, status, owner, tasks, priority, updated)', async () => {
+    const hub = createProjectHub({
+      projects: [project({ id: 'proj-1', name: '项目一' })],
+      issues: {
+        'proj-1': [
+          issue('iss-a', 'discussing', 'A', { projectId: 'proj-1', number: 1, ownerAgentId: 'leader-a', priority: 'high' }),
+        ],
+      },
+      agents: [agent({ id: 'leader-a', name: '小周' })],
+    })
+    const { wrapper } = await mountProjectPage('/projects/proj-1/issues?status=all', hub)
+    await flushPromises()
+    await nextTick()
+    const row = wrapper.get('[data-testid="issue-row"][data-issue-id="iss-a"]')
+    for (const id of [
+      'issue-row-number',
+      'issue-row-title',
+      'issue-row-status',
+      'issue-row-leader',
+      'issue-row-tasks',
+      'issue-row-priority',
+      'issue-row-updated',
+    ]) {
+      expect(row.find(`[data-testid="${id}"]`).exists(), id).toBe(true)
+    }
+    // The row is still the single clickable button.
+    expect(row.element.tagName).toBe('BUTTON')
+  })
+
+  it('defines a <=720 row layout that drops the fixed 760px width and hides the column head', () => {
+    const list = read('src/components/project/IssueList.vue')
+    const css = list.slice(list.indexOf('<style scoped>'), list.lastIndexOf('</style>'))
+    const phone = css.match(/@media \(max-width: 720px\) \{([\s\S]*)\}\s*$/)
+    expect(phone, 'phone media block').toBeTruthy()
+    const block = phone![1]!
+    // Head is hidden on phones; rows use grid areas and may shrink below 760px.
+    expect(block).toMatch(/\.issue-list-head\s*\{\s*display:\s*none;\s*\}/)
+    expect(block).toMatch(/grid-template-areas:/)
+    expect(block).toMatch(/min-width:\s*0;/)
+    // All 7 cells are placed in the phone grid.
+    for (const area of ['num title title', 'status status leader', 'priority tasks updated']) {
+      expect(block.replace(/\s+/g, ' ')).toContain(area)
+    }
+    // Desktop keeps the 7-column, 760px-min table.
+    expect(css).toMatch(/min-width:\s*760px/)
+    expect(css).toMatch(/grid-template-columns:\s*40px/)
+  })
+
+  it('lets the list flow with the page and keeps the filter rail on one scrollable line at <=720', () => {
+    const surface = read('src/components/ui/ListSurface.vue')
+    const surfaceCss = surface.slice(surface.indexOf('<style scoped>'), surface.lastIndexOf('</style>'))
+    expect(surfaceCss).toMatch(/\.ui-list-surface--scroll\s*\{\s*max-height:\s*min\(46vh, 460px\);\s*overflow:\s*auto;/)
+    expect(surfaceCss).toMatch(
+      /@media \(max-width: 720px\) \{\s*\.ui-list-surface--scroll \{\s*max-height:\s*none;\s*overflow:\s*hidden;/,
+    )
+
+    const filter = read('src/components/ui/ListFilterBar.vue')
+    const filterCss = filter.slice(filter.indexOf('<style scoped>'), filter.lastIndexOf('</style>'))
+    const phoneBlock = filterCss.match(/@media \(max-width: 720px\) \{([\s\S]*)\}\s*$/)
+    expect(phoneBlock, 'filter phone media block').toBeTruthy()
+    expect(phoneBlock![1]!).toMatch(/\.ui-list-filter \{[^}]*flex-wrap:\s*nowrap;[^}]*overflow-x:\s*auto;/s)
+    expect(phoneBlock![1]!).toMatch(/\.ui-list-filter__select \{[^}]*height:\s*32px;/s)
+    // The old 2x2 grid on <=640 is gone.
+    expect(filterCss).not.toMatch(/@media \(max-width: 640px\)/)
+  })
+})

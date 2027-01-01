@@ -21,6 +21,7 @@ import ConnectionBanner from './ConnectionBanner.vue'
 import CoSChat from './CoSChat.vue'
 import CosAlert from './CosAlert.vue'
 import GlobalNav from './GlobalNav.vue'
+import MobileNav from './MobileNav.vue'
 
 const props = defineProps<{
   detail: boolean
@@ -110,6 +111,7 @@ useEventListener(window, 'blur', onPointerUp)
       ></button>
       <main class="main"><slot /></main>
     </div>
+    <MobileNav :active="props.active" :on-navigate="props.onNavigate" />
     <CoSChat :on-navigate="props.onNavigate" />
   </div>
 </template>

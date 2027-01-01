@@ -82,4 +82,11 @@ const tone = computed(() => {
   font-size: var(--font-size-8-5);
   line-height: var(--line-height-base);
 }
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .agent-status-retry {
+    font-size: 11px;
+  }
+}
 </style>

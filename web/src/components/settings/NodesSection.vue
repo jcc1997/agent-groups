@@ -848,4 +848,17 @@ onBeforeUnmount(() => {
   letter-spacing: 0.02em;
   white-space: nowrap;
 }
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .nodes-revoked-head,
+  .nodes-revoked-meta,
+  .node-runtime-error,
+  .node-runtime-empty,
+  .node-model-chip,
+  .node-model-more,
+  .node-runtime-source {
+    font-size: 11px;
+  }
+}
 </style>

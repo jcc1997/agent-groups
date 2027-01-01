@@ -42,4 +42,11 @@ const label = computed(() => props.runtime || 'runtime 未知')
 .runtime-badge--leader { color: var(--ink-2); }
 .runtime-badge--niuma { background: var(--sheet-2); }
 .runtime-badge-model { color: var(--muted); }
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .runtime-badge {
+    font-size: 11px;
+  }
+}
 </style>

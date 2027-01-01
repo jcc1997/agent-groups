@@ -1,6 +1,6 @@
 import { nextTick } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Agent, Room, RoomMember } from '../../src/api/types'
 import type { ExecutionNode } from '../../src/api/nodes'
 import { listRooms } from '../../src/api/rooms'
@@ -1239,5 +1239,88 @@ describe('room sidebar width and expansion persistence (issue #43)', () => {
     expect(style).toMatch(
       /:global\(\.leader-layout:not\(\.is-narrow\) \.leader-index-resizer\)\s*\{\s*display:\s*none;\s*\}/,
     )
+  })
+})
+
+describe('phone (<=720) room pane — T125-2a (M0/M3/M4)', () => {
+  const originalWidth = window.innerWidth
+  const setWidth = (value: number) =>
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value })
+
+  afterEach(() => {
+    setWidth(originalWidth)
+  })
+
+  it('opens /rooms/:id in the single pane: SplitLayout is collapsed, header hidden, back bar shown (M0/M3)', async () => {
+    setWidth(390)
+    const { wrapper, onNavigate } = mountPage({ name: 'leader', leaderId: 'room-leader-1', room: 'direct' })
+    await waitFor(() => wrapper.find('[data-testid="message-item"]').exists())
+
+    // Desktop rail rules must not hide the room: the layout is collapsed and
+    // the room + composer are rendered next to it (M0).
+    const layout = wrapper.get('.leader-layout')
+    expect(layout.classes()).toContain('is-open')
+    expect(layout.classes()).toContain('collapsed')
+    expect(layout.classes()).not.toContain('is-compact')
+    expect(wrapper.find('[data-testid="room-head-row"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="chat-composer"]').exists()).toBe(true)
+    expect(wrapper.find('section.room').exists()).toBe(true)
+
+    // Compact phone shell: no page header, back-to-list bar instead (M3).
+    expect(wrapper.find('.page-title').exists()).toBe(false)
+    expect(wrapper.find('.compact-room-bar').exists()).toBe(true)
+    await wrapper.get('.compact-room-back').trigger('click')
+    expect(onNavigate).toHaveBeenLastCalledWith('/rooms')
+  })
+
+  it('keeps the phone list page on the list: no collapsed pane, page header visible (M0/M3)', async () => {
+    setWidth(390)
+    const { wrapper } = mountPage({ name: 'leaders' })
+    await waitFor(() => wrapper.find('[data-testid="leader-row"]').exists())
+    expect(wrapper.get('.leader-layout').classes()).not.toContain('collapsed')
+    expect(wrapper.get('.page-title').text()).toBe('房间')
+    expect(wrapper.find('.compact-room-bar').exists()).toBe(false)
+  })
+
+  it('gives the phone room head its own name row, a title and the same meta order (M4)', async () => {
+    setWidth(390)
+    const { wrapper } = mountPage({ name: 'leader', leaderId: 'room-leader-1', room: 'direct' })
+    await waitFor(() => wrapper.find('[data-testid="room-head-row"]').exists())
+
+    const row = wrapper.get('[data-testid="room-head-row"]')
+    const name = row.get('[data-testid="room-name"]')
+    expect(name.text()).toBe('小周')
+    // Truncation never loses the full name.
+    expect(name.attributes('title')).toBe('小周')
+    expect(row.find('.room-head-break').exists()).toBe(true)
+    // Order stays name -> status -> node -> runtime -> model.
+    const html = row.html()
+    const positions = ['room-name', 'room-status', 'room-head-node', 'room-head-runtime', 'room-head-model'].map(
+      (id) => html.indexOf(`data-testid="${id}"`),
+    )
+    expect(positions.every((pos) => pos >= 0)).toBe(true)
+    expect([...positions].sort((a, b) => a - b)).toEqual(positions)
+    // The settings entry is still there for Leader rooms.
+    expect(wrapper.find('[data-testid="room-info"]').exists()).toBe(true)
+  })
+
+  it('keeps the desktop rail rules desktop-only and the phone overrides inside <=720 (source contract)', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const appCss = readFileSync(resolve(process.cwd(), 'src/styles/app.css'), 'utf8')
+    const pageSfc = readFileSync(resolve(process.cwd(), 'src/components/leader/DesktopLeaderPage.vue'), 'utf8')
+
+    // .leader-layout.is-open .leader-main{display:none} must sit inside a
+    // min-width:721px block so it never hides phone rows/rooms.
+    expect(appCss).toMatch(/@media \(min-width: 721px\) \{\s*\.leader-layout\.is-closed \{/)
+    expect(appCss).not.toMatch(/(?:^|\n)\.leader-layout\.is-open \.leader-main \{ display: none; \}/)
+    expect(appCss).toMatch(/\n  \.leader-layout\.is-open \.leader-main \{ display: none; \}/)
+    // SplitLayout gets the same collapsed binding as the index rail.
+    expect(pageSfc).toMatch(
+      /<SplitLayout[\s\S]*?:collapsed="paneState === 'open' && !isCompact"[\s\S]*?>/,
+    )
+    // Phone room-head layout lives in its own <=720 block.
+    expect(pageSfc).toMatch(/@media \(max-width: 720px\) \{\s*\.room-head-row \{\s*flex-wrap: wrap;/)
+    expect(pageSfc).toMatch(/\.room-head-break \{ display: block; flex: 0 0 100%; height: 0; \}/)
   })
 })
