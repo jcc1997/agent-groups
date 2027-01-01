@@ -100,6 +100,8 @@ export interface Agent {
   provider?: string
   status: AgentStatus
   statusRaw: string
+  /** Set when the agent was archived (backend `archivedAt`); archived agents are excluded from node counts. */
+  archivedAt?: string
   /** Direct (boss↔leader) room id, when the hub reports it. */
   directRoomId?: string
   /** Parent leader for role=niuma agents (team UI). */
