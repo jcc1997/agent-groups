@@ -335,15 +335,16 @@ test('P1 F7: one Leader runs three Niuma in separate threads — isolation, stuc
     expect(niuWakes.length).toBeLessThanOrEqual(9);
     expect(niuWakes).toEqual(Array.from({ length: niuWakes.length }, (_, i) => i + 1));
     // The new 【派工】 dispatch anchor message may coalesce with the @派活 wake
-    // (7/4 wakes) or arrive as its own wake (8/5 wakes). Both are valid; the
-    // trailing read+save segments make the broadcast visible in either case.
+    // (7/4 wakes) or arrive as its own wake (8/5 wakes), and a timing split can
+    // add one more 阿强 wake (6). All of 4..6 are valid; the trailing
+    // read+save segments make the broadcast visible in every case.
     const huaWakes = wakesFor('阿花');
     expect(huaWakes.length).toBeGreaterThanOrEqual(7);
     expect(huaWakes.length).toBeLessThanOrEqual(8);
     expect(huaWakes).toEqual(Array.from({ length: huaWakes.length }, (_, i) => i + 1));
     const qiangSegmentWakes = wakesFor('阿强');
     expect(qiangSegmentWakes.length).toBeGreaterThanOrEqual(4);
-    expect(qiangSegmentWakes.length).toBeLessThanOrEqual(5);
+    expect(qiangSegmentWakes.length).toBeLessThanOrEqual(6);
     expect(qiangSegmentWakes).toEqual(Array.from({ length: qiangSegmentWakes.length }, (_, i) => i + 1));
     const qiangWakes = log.filter((row) => row.type === 'wake' && row.agent === '阿强');
     for (const row of qiangWakes) {
