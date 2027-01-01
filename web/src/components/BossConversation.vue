@@ -463,23 +463,6 @@ function onComposerFocusIn(): void {
 function openSettings(): void {
   props.onOpenSettings?.()
 }
-
-/**
- * Feedback 137: outside click with draft content (text, images or a quoted
- * reference) keeps the compact bar; an empty composer hides the whole window.
- */
-function draftHasContent(): boolean {
-  if (composerRef.value?.hasContent) return composerRef.value.hasContent()
-  const current = draft.value
-  const text = String(current.html ?? '')
-    .replace(/<[^>]*>/g, '')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/\u200b/g, '')
-    .trim()
-  return Boolean(text) || (current.images?.length ?? 0) > 0 || current.reference != null
-}
-
-defineExpose({ draftHasContent })
 </script>
 
 <template>
