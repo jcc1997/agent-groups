@@ -1340,4 +1340,14 @@ onBeforeUnmount(() => {
     font-size: 11px;
   }
 }
+/* issue #136 (<=720): the range segmented control matches the phone control height. */
+@media (max-width: 720px) {
+  .dash-range__btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: var(--control-height);
+    padding: 0 var(--space-3);
+  }
+}
 </style>

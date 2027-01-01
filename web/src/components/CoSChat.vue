@@ -665,4 +665,8 @@ onBeforeUnmount(() => {
     font-size: 11px;
   }
 }
+/* issue #136 (<=720): the CoS project select matches the phone control height. */
+@media (max-width: 720px) {
+  .cos-chat-project-select { min-height: var(--control-height); }
+}
 </style>
