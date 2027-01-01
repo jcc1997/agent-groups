@@ -42,7 +42,7 @@
 
 - [ ] **版本与范围**：版本标签 `<version>`（只允许 `[A-Za-z0-9._-]`）、候选完整 SHA `<sha>`、目标环境/主机 `<host>`、上一稳定版本 `<prev-version>`、操作者、**回退人**（明确到人）。
 - [ ] **授权**：Boss 已同意版本、环境和回退边界（记录时间/渠道）；没有用正式标签做流程演练。
-- [ ] **同 SHA 验证证据**：在 `<sha>` 的干净检出上跑 `make verify`（`umask 022`）全绿；记录确切 SHA、命令、通过/失败/跳过数、耗时、日志 sha256 与保存位置（不能只在 `/tmp`，按 [ci.md](ci.md)「持久证据约定」保存）。首跑失败/同 SHA 重跑/flake 分开记录，不把未验证项算作通过。
+- [ ] **同 SHA 验证证据**：在 `<sha>` 的干净检出上跑 `make verify`（`umask 022`；实现是 `scripts/verify-parallel.sh`：阶段 1 并行，阶段 2 `build` → `test-distributed` → `e2e` 串行）全绿；记录确切 SHA、命令、通过/失败/跳过数、耗时、日志 sha256 与保存位置（不能只在 `/tmp`，按 [ci.md](ci.md)「持久证据约定」保存）。证据目录为 `.dev/evidence/verify-<shortsha>-<UTC>/`（各阶段 `<stage>.log` + `started.json` + `summary.json`，全绿打印 `VERIFY OK`；详见 [ci.md](ci.md)「make verify」）；e2e 分片按 `test/e2e/shard-weights.json` 的实测权重做 LPT（见 [ci.md](ci.md)「E2E 分片权重」）。首跑失败/同 SHA 重跑/flake 分开记录，不把未验证项算作通过。
 - [ ] **改动范围**：列出本候选是否改了 runtime/adapter、内置提示词/skills、权限映射、DB schema（`internal/infra/sqlite/schema.sql` 或 `db.go` 的 migrations）、部署脚本/unit；有 DB 迁移时明确「旧二进制不能直接读新数据」。
 - [ ] **真实 runtime 证据**（规则见下节「真实 runtime 证据检查点」）：受影响 runtime 的真实两轮+重启恢复记录已附，或未做项逐条列出并经授权人（Boss）确认；fake runtime 的通过不计入。
 - [ ] **备份与退路**：确认 Hub 主机已装 `sqlite3` CLI（缺失会被 `deploy.sh` preflight 阻断，见 [runbook §2/§4](runbook.md#2-主机前置)）；确认部署前一致备份已生成（`deploy.sh` 在切换前自动生成 `/var/backups/agent-groups/data-<UTC>.tgz` + `.tgz.sha256`，目录 0700/文件 0600，保留最近 10 对；或手工 `scripts/backup-data.sh` 另做一份）；记录备份路径、sha256 与 `schema_user_version`，按 [runbook §7.3](runbook.md#73-校验不改生产数据) 校验可读/可用 `scripts/restore-backup.sh` 做隔离恢复演练；明确数据兼容判断与回滚方案：schema 未变时 `deploy.sh` 健康检查失败会自动回滚二进制并验证健康，schema 已变（已迁移）时**不自动回滚**、停止服务并交 Boss 决定（向前修复或 `scripts/restore-backup.sh` 恢复备份后再切回旧 release，见 [runbook §6.3](runbook.md#63-回滚决策树)）。

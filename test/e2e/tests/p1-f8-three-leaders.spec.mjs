@@ -17,6 +17,7 @@ import {
   mcpToolError,
   openApp,
   readFakeScriptLog,
+  showCosChat,
   sleep,
   startIsolatedHub,
   waitForFakeScriptLog,
@@ -84,10 +85,9 @@ function cosWakes(nodeDataDir) {
 
 async function sendInCosChat(page, text) {
   const cosChat = page.locator('[data-testid="cos-chat"]');
-  if (!(await cosChat.isVisible().catch(() => false))) {
-    await page.getByTestId('cos-chat-toggle').click();
-  }
-  await expect(cosChat).toBeVisible({ timeout: 20_000 });
+  // Feedback #003: the collapsed input bar is always visible; expand to the
+  // full dialog so sent/received messages are readable.
+  await showCosChat(page);
   const composer = cosChat.locator('[data-testid="chat-composer"]');
   const send = cosChat.locator('[data-testid="chat-send"]');
   await expect(composer).toBeVisible();
