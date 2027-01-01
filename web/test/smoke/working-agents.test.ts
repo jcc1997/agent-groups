@@ -290,3 +290,128 @@ describe('GlobalNav working agents pill mount', () => {
     expect(onNavigate).toHaveBeenCalledWith('/rooms/room-a')
   })
 })
+
+describe('WorkingAgentsPill compact flyout (#141)', () => {
+  beforeEach(() => {
+    useWorkingStore().reset()
+    useAgentsStore().reset()
+    useNodesStore().reset()
+  })
+
+  function seed() {
+    const working = useWorkingStore()
+    startWorking(working, { agentId: 'leader-1', agentName: 'Leader One', role: 'leader', roomId: 'room-a' })
+    startWorking(working, { agentId: 'niuma-1', agentName: 'Niuma One', role: 'niuma', roomId: 'room-b' })
+    useAgentsStore().upsert(agent({ id: 'leader-1', name: 'Leader One', role: 'leader' }))
+    useAgentsStore().upsert(agent({ id: 'niuma-1', name: 'Niuma One', role: 'niuma' }))
+  }
+
+  function rect(top: number) {
+    return {
+      x: 8,
+      y: top,
+      top,
+      bottom: top + 30,
+      left: 8,
+      right: 48,
+      width: 40,
+      height: 30,
+      toJSON: () => ({}),
+    } as DOMRect
+  }
+
+  async function openFlyout(compact = true, top = 300) {
+    const wrapper = mount(WorkingAgentsPill, {
+      props: { onNavigate: vi.fn(), compact },
+      attachTo: document.body,
+    })
+    const button = wrapper.get('[data-testid="working-agents-pill"]').element as HTMLButtonElement
+    button.getBoundingClientRect = () => rect(top)
+    await wrapper.get('[data-testid="working-agents-pill"]').trigger('click')
+    await nextTick()
+    await nextTick()
+    return wrapper
+  }
+
+  it('flies the list out (fixed, 232px, clamped) in the icon-only sidebar', async () => {
+    seed()
+    const wrapper = await openFlyout(true, 300)
+    const list = wrapper.get('[data-testid="working-agents-list"]')
+    expect(list.classes()).toContain('working-pill__list--flyout')
+    const style = list.attributes('style') ?? ''
+    // Anchored 6px right of the pill (48 + 6), aligned with its top.
+    expect(style).toContain('left: 54px')
+    expect(style).toContain('top: 300px')
+    expect(style).toContain('width: 232px')
+    expect(style).toContain('max-height: 320px')
+    // Rows keep a readable width instead of the 39px sidebar column.
+    expect(list.findAll('[data-testid="working-agent-item"]')).toHaveLength(2)
+    expect(wrapper.get('[data-testid="working-agents-pill"]').attributes('aria-haspopup')).toBe('true')
+  })
+
+  it('clamps the flyout into the viewport near the bottom edge', async () => {
+    seed()
+    const wrapper = await openFlyout(true, 700)
+    const style = wrapper.get('[data-testid="working-agents-list"]').attributes('style') ?? ''
+    // 768 (jsdom innerHeight) - 8 margin - 96 minimum height = 664.
+    expect(style).toContain('top: 664px')
+    expect(style).toContain('max-height: 96px')
+  })
+
+  it('keeps the current inline list in the wide sidebar (no flyout)', async () => {
+    seed()
+    const wrapper = await openFlyout(false, 300)
+    const list = wrapper.get('[data-testid="working-agents-list"]')
+    expect(list.classes()).not.toContain('working-pill__list--flyout')
+    expect(list.attributes('style')).toBeUndefined()
+    expect(wrapper.get('[data-testid="working-agents-pill"]').attributes('aria-haspopup')).toBeUndefined()
+  })
+
+  it('closes on an outside pointerdown but stays open for clicks inside', async () => {
+    seed()
+    const wrapper = await openFlyout(true, 300)
+    const list = wrapper.get('[data-testid="working-agents-list"]')
+
+    list.element.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    await nextTick()
+    expect(wrapper.find('[data-testid="working-agents-list"]').exists()).toBe(true)
+
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    await nextTick()
+    expect(wrapper.find('[data-testid="working-agents-list"]').exists()).toBe(false)
+  })
+
+  it('closes on Escape and returns focus to the pill button', async () => {
+    seed()
+    const wrapper = await openFlyout(true, 300)
+    const button = wrapper.get('[data-testid="working-agents-pill"]').element as HTMLButtonElement
+    const first = wrapper.get('[data-testid="working-agent-item"]').element as HTMLButtonElement
+    first.focus()
+    await wrapper.get('[data-testid="working-agent-item"]').trigger('keydown', { key: 'Escape' })
+    await nextTick()
+    expect(wrapper.find('[data-testid="working-agents-list"]').exists()).toBe(false)
+    expect(document.activeElement).toBe(button)
+  })
+
+  it('moves focus through the list with the arrow, Home and End keys', async () => {
+    seed()
+    const wrapper = await openFlyout(true, 300)
+    const pill = wrapper.get('[data-testid="working-agents-pill"]')
+    const names = () =>
+      wrapper.findAll('[data-testid="working-agent-item"]').map((item) => item.get('.working-pill__name').text())
+    const order = names()
+
+    await pill.trigger('keydown', { key: 'ArrowDown' })
+    expect((document.activeElement as HTMLElement).textContent).toContain(order[0]!)
+    await pill.trigger('keydown', { key: 'ArrowDown' })
+    expect((document.activeElement as HTMLElement).textContent).toContain(order[1]!)
+    await pill.trigger('keydown', { key: 'ArrowDown' })
+    expect((document.activeElement as HTMLElement).textContent).toContain(order[0]!)
+    await pill.trigger('keydown', { key: 'ArrowUp' })
+    expect((document.activeElement as HTMLElement).textContent).toContain(order[1]!)
+    await pill.trigger('keydown', { key: 'Home' })
+    expect((document.activeElement as HTMLElement).textContent).toContain(order[0]!)
+    await pill.trigger('keydown', { key: 'End' })
+    expect((document.activeElement as HTMLElement).textContent).toContain(order[1]!)
+  })
+})
