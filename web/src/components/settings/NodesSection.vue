@@ -14,6 +14,7 @@ import {
   type NodeRuntimeCapability,
   type NodeStatus,
 } from '../../api/nodes'
+import type { Agent } from '../../api/types'
 import { formatShortTime } from '../../lib/settingsView'
 import { useAgentsStore } from '../../stores/agents'
 import { useEventsStore } from '../../stores/events'
@@ -102,8 +103,15 @@ function nodeTone(node: ExecutionNode): string {
   return `tone-${nodeStatus(node).tone}`
 }
 
+// #144: archived agents stay in GET /api/v1/agents (admin filters rely on it)
+// but must not inflate the node card count; same rule as the Dashboard
+// (archivedAt set or status archived).
+function isArchivedAgent(agent: Agent): boolean {
+  return (agent.statusRaw ?? '').toLowerCase() === 'archived' || Boolean(agent.archivedAt)
+}
+
 function nodeAgentCount(nodeId: string): number {
-  return agents.agents.filter((agent) => agent.nodeId === nodeId).length
+  return agents.agents.filter((agent) => agent.nodeId === nodeId && !isArchivedAgent(agent)).length
 }
 
 function heartbeatLabel(node: ExecutionNode): string {
@@ -528,7 +536,7 @@ onBeforeUnmount(() => {
           <span v-if="node.compatRange" class="node-meta-item" data-testid="node-compat-range">
             <span class="node-meta-k">兼容范围</span><span class="mono">{{ node.compatRange }}</span>
           </span>
-          <span class="node-meta-item">
+          <span class="node-meta-item" data-testid="node-agent-count">
             <span class="node-meta-k">agents</span>{{ nodeAgentCount(node.id) }}
           </span>
         </div>
