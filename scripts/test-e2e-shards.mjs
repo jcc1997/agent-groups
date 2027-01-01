@@ -161,15 +161,22 @@ check('discoverSpecFiles filters *.spec.* and sorts by name', () => {
   });
 });
 
-check('real shard-weights.json covers every spec and balances 4/2 shards', () => {
+check('real shard-weights.json balances 4/2 shards (unweighted specs use defaultSeconds)', () => {
   const realSpecs = discoverSpecFiles(REAL_TESTS);
   assert.ok(realSpecs.length > 0, 'no specs discovered under test/e2e/tests');
   const weights = loadShardWeights(REAL_WEIGHTS);
   assert.ok(weights, 'test/e2e/shard-weights.json is missing');
   assert.ok(weights.source.length > 0, 'weights source should name its baseline');
+  // ci.md「E2E 分片权重」: an unlisted spec still runs at defaultSeconds, so a
+  // new spec without a weight must not turn main red — warn only; the plan
+  // below still has to balance and assign every spec exactly once.
   const listed = new Set(Object.keys(weights.specs));
   const unlisted = realSpecs.filter((s) => !listed.has(s.name)).map((s) => s.name);
-  assert.deepEqual(unlisted, [], `specs without a recorded weight: ${unlisted.join(', ')}`);
+  if (unlisted.length > 0) {
+    console.warn(
+      `warn: ${unlisted.length} spec(s) have no recorded weight (using defaultSeconds=${weights.defaultSeconds}s): ${unlisted.join(', ')}`,
+    );
+  }
   for (const shardCount of [4, 2]) {
     const plan = planShards(realSpecs, weights, shardCount);
     const avg = plan.reduce((sum, s) => sum + s.weight, 0) / shardCount;
