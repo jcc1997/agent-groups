@@ -37,6 +37,9 @@ describe('mobile batch 2c residuals (issue #125)', () => {
     // Desktop rules remain the source of truth above 720px.
     expect(css).toMatch(/\.md-table > table \{ min-width: 100%; border-collapse: collapse; \}/)
     expect(css).toMatch(/\.topbar \{ height: var\(--layout-topbar\); flex: 0 0 var\(--layout-topbar\);/)
-    expect(css).toMatch(/\.page-title \{ font-size: var\(--font-size-32\); line-height: 1\.1; \}/)
+    // 138: one page-title size ladder (40 -> 32 @980 -> 28 @720); the old
+    // unconditional 32px override in app.css silently beat all of them.
+    expect(css).toMatch(/\.page-title \{ font-family: var\(--serif\); font-size: 40px; line-height: 1\.05;/)
+    expect(css).not.toMatch(/\.page-title \{ font-size: var\(--font-size-32\); line-height: 1\.1; \}/)
   })
 })

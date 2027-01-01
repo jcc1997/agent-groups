@@ -698,7 +698,7 @@ describe('project navigation hierarchy (feedback 067/091)', () => {
     expect(backs(home.wrapper)).toHaveLength(1)
     expect(home.wrapper.get('[data-testid="project-back"]').exists()).toBe(true)
     expect(home.wrapper.find('[data-testid="project-back-to-list"]').exists()).toBe(false)
-    expect(home.wrapper.get('[data-testid="project-back-caption"]').text()).toBe('返回项目')
+    expect(home.wrapper.get('[data-testid="project-back-caption"]').text()).toBe('项目')
     expect(home.wrapper.find('[data-testid="projects-create"]').exists()).toBe(false)
     expect(home.wrapper.get('[data-testid="project-menu"]').exists()).toBe(true)
     expect(home.wrapper.find('[data-testid="project-tab-playbook"]').exists()).toBe(false)
@@ -711,7 +711,7 @@ describe('project navigation hierarchy (feedback 067/091)', () => {
     await flushPromises()
     expect(home.router.currentRoute.value.path).toBe('/projects/proj-1/docs')
     expect(home.wrapper.get('[data-testid="project-locator"]').text()).toBe('记账本 - 文档')
-    expect(home.wrapper.get('[data-testid="project-back-caption"]').text()).toBe('返回项目')
+    expect(home.wrapper.get('[data-testid="project-back-caption"]').text()).toBe('项目')
     expect(backs(home.wrapper)).toHaveLength(1)
     expect(home.wrapper.find('[data-testid="projects-create"]').exists()).toBe(false)
     expect(home.wrapper.get('[data-testid="project-menu"]').exists()).toBe(true)
@@ -728,7 +728,7 @@ describe('project navigation hierarchy (feedback 067/091)', () => {
 
     // Issue page: unified header on top (back + caption + locator + settings), no create button.
     const issuePage = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
-    expect(issuePage.wrapper.get('[data-testid="project-locator"]').text()).toBe('记账本 - 同步不重复')
+    expect(issuePage.wrapper.get('[data-testid="project-locator"]').text()).toBe('记账本 - #2 同步不重复')
     expect(issuePage.wrapper.find('.issue-crumb').exists()).toBe(false)
     expect(issuePage.wrapper.find('[data-testid="issue-track-source-hint"]').exists()).toBe(false)
     expect(issuePage.wrapper.find('.project-locator-row').exists()).toBe(true)
@@ -740,7 +740,7 @@ describe('project navigation hierarchy (feedback 067/091)', () => {
     expect(issueBack.exists()).toBe(true)
     expect(issuePage.wrapper.find('[data-testid="project-back-to-list"]').exists()).toBe(false)
     expect(issuePage.wrapper.find('[data-testid="project-location"]').exists()).toBe(false)
-    expect(issuePage.wrapper.get('[data-testid="project-back-caption"]').text()).toBe('返回项目')
+    expect(issuePage.wrapper.get('[data-testid="project-back-caption"]').text()).toBe('项目')
     expect(issuePage.wrapper.find('[data-testid="projects-create"]').exists()).toBe(false)
     expect(issuePage.wrapper.get('[data-testid="project-menu"]').exists()).toBe(true)
     expect(issueBack.attributes('title')).toBe('返回项目')
@@ -763,13 +763,14 @@ describe('project navigation hierarchy (feedback 067/091)', () => {
       },
       knowledge: { 'proj-1': [{ path: 'docs/guide.md', content: '# 指南' }] },
     })
-    const routes: Array<{ path: string; title: string; titleTestId: string; backTestId?: string; backLabel?: string }> = [
+    // 138: back caption is the destination noun; aria-label/title is the verb phrase.
+    const routes: Array<{ path: string; title: string; titleTestId: string; backTestId?: string; backLabel?: string; backAria?: string }> = [
       { path: '/projects', title: '项目', titleTestId: 'projects-title' },
-      { path: '/projects/proj-1/issues', title: '记账本', titleTestId: 'project-title', backTestId: 'project-back-to-list', backLabel: '项目列表' },
-      { path: '/projects/proj-1/issues/iss-1', title: '记账本 - 同步不重复', titleTestId: 'project-locator', backTestId: 'project-back', backLabel: '返回项目' },
-      { path: '/projects/proj-1/playbook', title: '记账本 - Playbook', titleTestId: 'project-locator', backTestId: 'project-back', backLabel: '返回项目' },
-      { path: '/projects/proj-1/docs', title: '记账本 - 文档', titleTestId: 'project-locator', backTestId: 'project-back', backLabel: '返回项目' },
-      { path: '/projects/proj-1/settings', title: '记账本 - 项目设置', titleTestId: 'project-locator', backTestId: 'project-back', backLabel: '返回项目' },
+      { path: '/projects/proj-1/issues', title: '记账本', titleTestId: 'project-title', backTestId: 'project-back-to-list', backLabel: '项目列表', backAria: '返回项目列表' },
+      { path: '/projects/proj-1/issues/iss-1', title: '记账本 - #2 同步不重复', titleTestId: 'project-locator', backTestId: 'project-back', backLabel: '项目', backAria: '返回项目' },
+      { path: '/projects/proj-1/playbook', title: '记账本 - Playbook', titleTestId: 'project-locator', backTestId: 'project-back', backLabel: '项目', backAria: '返回项目' },
+      { path: '/projects/proj-1/docs', title: '记账本 - 文档', titleTestId: 'project-locator', backTestId: 'project-back', backLabel: '项目', backAria: '返回项目' },
+      { path: '/projects/proj-1/settings', title: '记账本 - 项目设置', titleTestId: 'project-locator', backTestId: 'project-back', backLabel: '项目', backAria: '返回项目' },
     ]
     for (const item of routes) {
       const { wrapper } = await mountProjectPage(item.path, hub)
@@ -783,7 +784,8 @@ describe('project navigation hierarchy (feedback 067/091)', () => {
         const back = header.get(`[data-testid="${item.backTestId}"]`)
         const caption = header.get('[data-testid="project-back-caption"]')
         expect(caption.text()).toBe(item.backLabel)
-        expect(back.attributes('title')).toBe(item.backLabel === '项目列表' ? '返回项目列表' : '返回项目')
+        expect(back.attributes('title')).toBe(item.backAria)
+        expect(back.attributes('aria-label')).toBe(item.backAria)
         // Left → right order: back arrow, caption, current page title; both on the left.
         expect(
           back.element.compareDocumentPosition(caption.element) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -796,6 +798,10 @@ describe('project navigation hierarchy (feedback 067/091)', () => {
         const actions = header.get('[data-testid="project-locator-actions"]')
         expect(actions.element.contains(back.element)).toBe(false)
       } else {
+        // 138: the back column is still rendered on /projects (empty rail) so the
+        // title starts at the same x on every project page.
+        expect(header.find('.project-page-head-back').exists()).toBe(true)
+        expect(header.find('.project-page-head-back.is-empty').exists()).toBe(true)
         expect(header.find('[data-testid="project-back-caption"]').exists()).toBe(false)
       }
       // Project pages never offer the create-project button; every project page
@@ -816,14 +822,16 @@ describe('project navigation hierarchy (feedback 067/091)', () => {
 
     // The header is one shared component with the same dimensions on every page.
     const headerSource = fs.readFileSync(
-      path.join(process.cwd(), 'src/components/project/ProjectPageHeader.vue'),
+      path.join(process.cwd(), 'src/components/project/ProjectHeader.vue'),
       'utf8',
     )
     const css = headerSource.slice(headerSource.indexOf('<style scoped>'))
-    // 208: the far-right actions (gear) centre vertically against the whole
-    // header; back and title copy stay top-aligned inside the main column.
+    // 138: the header is a fixed-height rail (72/60 ≤720); every inner column
+    // keeps a constant size so route switches cannot move anything.
+    expect(css).toMatch(/\.project-page-head\s*\{[^}]*height:\s*var\(--project-header-h\)/s)
     expect(css).toMatch(/\.project-page-head\s*\{[^}]*align-items:\s*center/s)
-    expect(css).toMatch(/\.project-page-head-main\s*\{[^}]*align-items:\s*flex-start/s)
+    expect(css).toMatch(/\.project-page-head-back\s*\{[^}]*width:\s*var\(--project-header-back-w\)/s)
+    expect(css).toMatch(/\.project-desc\s*\{[^}]*height:\s*var\(--project-header-sub-h\)/s)
     expect(css).toMatch(/\.project-locator-actions\s*\{[^}]*align-items:\s*center/s)
     expect(css).not.toMatch(/align-items:\s*flex-end/)
     // 208: rounded ghost back column: arrow on top, caption below; no border/background until hover.
@@ -858,7 +866,7 @@ describe('project navigation hierarchy (feedback 067/091)', () => {
       path.join(process.cwd(), 'src/components/project/DesktopProjectPage.vue'),
       'utf8',
     )
-    expect(pageSource).toContain("import ProjectPageHeader from './ProjectPageHeader.vue'")
+    expect(pageSource).toContain("import ProjectHeader from './ProjectHeader.vue'")
     expect(pageSource).toMatch(/<ListToolbar title="列表"[\s\S]*?<Button[\s\S]*?projects-create[\s\S]*?<\/ListToolbar>/)
   })
 
@@ -893,20 +901,22 @@ describe('project navigation hierarchy (feedback 067/091)', () => {
     wrapper.unmount()
   })
 
-  it('193 top-aligns back/title/actions across routes with and without a description so the header does not jump', async () => {
+  it('138 reserves a constant subtitle slot: a description never changes the header height or the rows around it', async () => {
     const hub = createProjectHub({
       projects: [project({ id: 'proj-1', name: '记账本', description: '断网也能记账' })],
       issues: {
         'proj-1': [issue('iss-1', 'open', '同步不重复', { projectId: 'proj-1', number: 2 })],
       },
     })
-    // Overview carries a description; issue detail does not. The same header
-    // component/structure renders the back row and actions identically on both.
+    // Overview carries a description; issue detail does not. The subtitle slot is
+    // rendered on both (same height) and only the test hook differs.
     const overview = await mountProjectPage('/projects/proj-1/issues', hub)
     expect(overview.wrapper.get('[data-testid="project-description"]').text()).toBe('断网也能记账')
     const detail = await mountProjectPage('/projects/proj-1/issues/iss-1', hub)
     expect(detail.wrapper.find('[data-testid="project-description"]').exists()).toBe(false)
     for (const page of [overview, detail]) {
+      // The slot exists on every surface, empty or not (fixed `--project-header-sub-h`).
+      expect(page.wrapper.find('.project-desc').exists()).toBe(true)
       const header = page.wrapper.get('[data-testid="project-locator-head"]')
       const mainEl = header.get('.project-page-head-main').element
       const actionsEl = header.get('[data-testid="project-locator-actions"]').element
@@ -930,16 +940,18 @@ describe('project navigation hierarchy (feedback 067/091)', () => {
     overview.wrapper.unmount()
     detail.wrapper.unmount()
 
-    // Fixed min-height on the main column reserves the description line so the
-    // content below also keeps its place across routes.
+    // The header box has a fixed height (not min-height) and the subtitle slot a
+    // fixed height; a one-line / two-line / missing description cannot resize it.
     const headerSource = fs.readFileSync(
-      path.join(process.cwd(), 'src/components/project/ProjectPageHeader.vue'),
+      path.join(process.cwd(), 'src/components/project/ProjectHeader.vue'),
       'utf8',
     )
     const css = headerSource.slice(headerSource.indexOf('<style scoped>'))
-    expect(css).toMatch(/\.project-page-head\s*\{[^}]*align-items:\s*center/s)
-    expect(css).toMatch(/\.project-page-head-main\s*\{[^}]*align-items:\s*flex-start/s)
-    expect(css).toMatch(/\.project-page-head-main\s*\{[^}]*min-height:/s)
+    expect(css).toMatch(/\.project-page-head\s*\{[^}]*height:\s*var\(--project-header-h\)/s)
+    expect(css).not.toMatch(/\.project-page-head-main\s*\{[^}]*min-height:/s)
+    expect(css).toMatch(/\.project-desc\s*\{[^}]*height:\s*var\(--project-header-sub-h\)/s)
+    expect(css).toMatch(/\.project-desc\s*\{[^}]*text-overflow:\s*ellipsis/s)
+    expect(css).toMatch(/\.project-desc\s*\{[^}]*white-space:\s*nowrap/s)
     expect(css).toMatch(/\.project-locator-actions\s*\{[^}]*align-items:\s*center/s)
   })
 
@@ -982,26 +994,28 @@ describe('project navigation hierarchy (feedback 067/091)', () => {
     expect(actions.get('svg[data-icon="settings"]').exists()).toBe(true)
     overview.wrapper.unmount()
 
-    // `/projects` has no back column; the title still renders in the main column.
+    // `/projects` keeps the back column as an empty rail (138): no button, same width.
     const root = await mountProjectPage('/projects', hub)
     const rootHeader = root.wrapper.get('[data-testid="project-locator-head"]')
-    expect(rootHeader.find('.project-page-head-back').exists()).toBe(false)
+    expect(rootHeader.find('.project-page-head-back').exists()).toBe(true)
+    expect(rootHeader.find('.project-page-head-back.is-empty').exists()).toBe(true)
     expect(rootHeader.find('[data-testid="project-back-caption"]').exists()).toBe(false)
     expect(rootHeader.get('.project-page-head-copy [data-testid="projects-title"]').exists()).toBe(true)
     root.wrapper.unmount()
 
     const headerSource = fs.readFileSync(
-      path.join(process.cwd(), 'src/components/project/ProjectPageHeader.vue'),
+      path.join(process.cwd(), 'src/components/project/ProjectHeader.vue'),
       'utf8',
     )
     const css = headerSource.slice(headerSource.indexOf('<style scoped>'))
     const headRule = css.match(/\.project-page-head\s*\{([^}]*)\}/)
     expect(headRule?.[1]).toMatch(/align-items:\s*center/)
-    const mainRule = css.match(/\.project-page-head-main\s*\{([^}]*)\}/)
-    expect(mainRule?.[1]).toMatch(/align-items:\s*flex-start/)
-    expect(Number(mainRule?.[1]!.match(/min-height:\s*([\d.]+)px/)?.[1] ?? 0)).toBeGreaterThanOrEqual(60)
+    expect(headRule?.[1]).toMatch(/height:\s*var\(--project-header-h\)/)
+    const backColRule = css.match(/\.project-page-head-back\s*\{([^}]*)\}/)
+    expect(backColRule?.[1]).toMatch(/width:\s*var\(--project-header-back-w\)/)
     const actionsRule = css.match(/\.project-locator-actions\s*\{([^}]*)\}/)
     expect(actionsRule?.[1]).toMatch(/align-items:\s*center/)
+    expect(actionsRule?.[1]).toMatch(/min-width:\s*40px/)
   })
 
   it('221 enlarges and left-shifts the back arrow, shrinks the caption and keeps actions on the title row', async () => {
@@ -1022,7 +1036,7 @@ describe('project navigation hierarchy (feedback 067/091)', () => {
     overview.wrapper.unmount()
 
     const headerSource = fs.readFileSync(
-      path.join(process.cwd(), 'src/components/project/ProjectPageHeader.vue'),
+      path.join(process.cwd(), 'src/components/project/ProjectHeader.vue'),
       'utf8',
     )
     const css = headerSource.slice(headerSource.indexOf('<style scoped>'))
@@ -1040,7 +1054,8 @@ describe('project navigation hierarchy (feedback 067/091)', () => {
     expect(captionRule![1]).toMatch(/font-size:\s*var\(--font-size-xs\)/)
     const copyRule = css.match(/\.project-page-head-copy\s*\{([^}]*)\}/)
     expect(copyRule, '.project-page-head-copy rule').toBeTruthy()
-    expect(copyRule![1]).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\)/)
+    expect(copyRule![1]).toMatch(/flex-direction:\s*column/)
+    expect(copyRule![1]).toMatch(/justify-content:\s*center/)
     expect(css).not.toMatch(/flex-wrap:\s*wrap/)
   })
 

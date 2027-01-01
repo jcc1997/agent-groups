@@ -177,6 +177,9 @@ Agent Groups Web UI 的设计 token 用 CSS 自定义属性表达。**唯一权�
 | `--page-sub-mt` | `9px` | 副标题上边距 | 标题下方 |
 | `--page-sub-size` | `13px` | 副标题字号 | 标题下方说明 |
 | `--page-sub-lh` | `1.55` | 副标题行高 | 与副标题字号成对使用 |
+| `--project-header-h` | `72px` | 项目区页头固定高度 | 项目区页头外盒（≤720 覆盖为 `60px`） |
+| `--project-header-sub-h` | `20px` | 项目区页头副标题槽高度 | 副标题行：有无说明都占位，切换页面高度不变 |
+| `--project-header-back-w` | `48px` | 项目区页头返回列宽度 | 返回列：`/projects` 留空也保留，标题左起点不横移 |
 
 ## 房间与对话
 

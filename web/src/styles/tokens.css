@@ -146,6 +146,11 @@
     --page-sub-mt: 9px;
     --page-sub-size: 13px;
     --page-sub-lh: 1.55;
+    /* project page header: fixed height + reserved subtitle slot + back rail
+       (see docs/ui/page-header.md; geometry must not depend on page data) */
+    --project-header-h: 72px;
+    --project-header-sub-h: 20px;
+    --project-header-back-w: 48px;
 
     /* room */
     --room-head-px: 28px;
@@ -232,5 +237,12 @@
     --list-pill-size: 11px;
     --list-badge-size: 11px;
     --list-meta-size: 11px;
+  }
+}
+
+/* 138: the project page header is shorter on phones (60px vs 72px). */
+@media (max-width: 720px) {
+  :root {
+    --project-header-h: 60px;
   }
 }

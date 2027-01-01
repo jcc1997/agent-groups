@@ -11,7 +11,7 @@ Agent Groups 的 Web UI 是一个工作台，不是营销页：信息要能被�
 
 ## 层级与密度
 
-- 每个页面固定一个页面头：左侧主标题（`--serif`，`--page-title-size`）+ 一行副标题（`--muted`，`--page-sub-size`），右侧同级操作。跨页面尺寸和位置一致。
+- 每个页面固定一个页面头：左侧主标题（`--serif`，`--page-title-size`）+ 一行副标题（`--muted`，`--page-sub-size`），右侧同级操作。跨页面尺寸和位置一致。页面内不再有第二个页面级标题；项目区域的页头分级、插槽与返回语义见 [页头与页面骨架](page-header.md)。
 - 信息密度偏高是可接受的：工作台里一屏多看几条比大留白更重要。行高紧凑（列表行 44px 起、正文 13–14px），区块之间用 `--space-4`–`--space-6` 分隔。
 - 列表用整行背景表达 hover / selected；选中态是圆角填充或着色底（例 `color-mix(in srgb, var(--copper) 12%, var(--sheet))`），**禁止只用左侧一条 border** 作为选中态。
 - 聊天与正文有可读宽度上限：房间内容 `--room-inner-max`（900px）、对话列 `--chat-measure`（760px）、消息 `--message-max`（76%）；让内容居中留白，不贴着窗口边缘拉伸。

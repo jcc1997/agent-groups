@@ -338,7 +338,8 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
     await expect(observer.getByTestId('issue-goal')).toContainText('背景：');
     await expect(observer.getByTestId('issue-goal')).toContainText('想要的结果：');
     // Feedback 172: issue detail uses the same unified project header; no crumb/Track hint.
-    await expect(observer.getByTestId('project-locator')).toHaveText('记账本 - 断网也能记账');
+    // 138: the page header carries the issue number too (single title, no h2).
+    await expect(observer.getByTestId('project-locator')).toHaveText('记账本 - #1 断网也能记账');
     await expect(observer.getByTestId('issue-track-source-hint')).toHaveCount(0);
     await expect(observer.getByTestId('project-location')).toHaveCount(0);
     // Leader's Frame shows up on the open issue detail through SSE.
