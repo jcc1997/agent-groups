@@ -1,8 +1,9 @@
 # p1-f19-recovery.yaml —— PRD 7.3 P1 F19：干到一半断线、重启。
 # 剧本按时间顺序演：
 #   第 1 段（CoS 首次设置完成 kickoff）：建项目「记账本」、issue「断网也能记账」、
-#     Leader 小周，并派给 小周；小周叫来 Niuma 阿牛、建 task 并派活；
-#     阿牛开工后停在 wait（测试在这期间杀掉本机 node，模拟机器断线再恢复）。
+#     Leader 小周，并派给 小周；小周叫来 Niuma 阿牛、建 task 并派给阿牛
+#     （task_create(ownerAgentId) 自动在阿牛 office 房插【派工】锚点消息 = thread 根）；
+#     阿牛被锚点叫醒后开工、停在 wait（测试在这期间杀掉本机 node，模拟机器断线再恢复）。
 #   第 2 段（CoS）：Boss 在 CoS Chat 问进度，CoS 回一句（Boss 和 CoS 聊到一半）。
 #   第 3 段（CoS）：机器恢复后 Boss 在断线期间发的消息，Hub 重启后补投送到；
 #     CoS 让小周安排阿牛接着做。
@@ -85,7 +86,8 @@ CoS:
     - no_reply: { reason: 收尾通知，不需要回复 }
 
 小周:
-  # 第 1 段：CoS 派了 issue。叫阿牛、建 task、派活。
+  # 第 1 段：CoS 派了 issue。叫阿牛、建 task 并派给阿牛：Hub 自动在阿牛 office 房发
+  # 【派工】锚点消息（thread 根），阿牛被锚点叫醒；小周不再另发手工派活消息。
   - - issue_read: { issueId: $议题.id }
     - worker_spawn:
         name: 阿牛
@@ -113,16 +115,7 @@ CoS:
           - 在 thread 里发 Handback：对照 Brief 写明做到没有、在哪里看、哪些没验证。
         ownerAgentId: $阿牛.agent.id
       save: 任务
-    - room_say:
-        roomId: $阿牛.roomId
-        mentions: [$阿牛.agent.id]
-        messages:
-          - kind: text
-            content:
-              - "@阿牛 做这个 task「实现本地存储与断网写入」，Brief 在任务里，做完在 thread 里交回 Handback。"
-              - type: link
-                url: "/projects/$项目.id/issues/$议题.id#task-$任务.number"
-      save: 派活消息
+    - no_reply: { reason: task 已经派给阿牛（【派工】锚点消息就是 thread 根），等他在 thread 里交 Handback }
 
   # 第 2 段：Hub 重启后 CoS 让安排阿牛接着做（断线前没做完）。
   - - room_read: { roomId: $阿牛.roomId }
@@ -186,7 +179,7 @@ CoS:
   - - task_note: { taskId: $任务.id, text: 已完成本地存储与断网写入；验证通过。 }
     - room_say:
         roomId: $阿牛.roomId
-        reply_to: $派活消息.messages.0.id
+        reply_to: $任务.threadRootId
         messages:
           - kind: text
             content:
