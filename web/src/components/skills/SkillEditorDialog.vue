@@ -717,4 +717,11 @@ function showEditor(): void {
 }
 .doc-owner { font-family: var(--mono); font-size: var(--font-size-2xs); color: var(--ink-2); border: 1px solid var(--hair); border-radius: var(--radius-xs); padding: var(--space-0-25) var(--space-1-25); white-space: nowrap; }
 .doc-owner-note { margin: 0; padding: var(--space-1-5) var(--space-6); font-size: var(--font-size-xs); line-height: var(--line-height-1-55); color: var(--muted); }
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .md-mode {
+    font-size: 11px;
+  }
+}
 </style>

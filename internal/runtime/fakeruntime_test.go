@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // ----- pure echo-detection tests -----
@@ -529,5 +530,99 @@ func TestFakeEnvelopeMessagesIncludesThreadLines(t *testing.T) {
 	ordinaryThread := "#15 ag_niuma 在 #12「root」的 thread 里：好，改完了\n"
 	if fakeReplyIsEcho("[agent-groups delivery]\nroom: room-1 latest_seq=15 unread=1\n"+ordinaryThread, "收到: {text}") {
 		t.Fatalf("ordinary thread reply misclassified as echo")
+	}
+}
+
+// ----- long-delivery bounded echo reply (#131) -----
+
+func TestTruncateFakeReplyRuneSafeAndBounded(t *testing.T) {
+	// A reply far past the bound is cut on a rune boundary, keeps its front and
+	// is marked as truncated.
+	long := "收到: " + strings.Repeat("中", 6000)
+	got := truncateFakeReply(long, fakeReplyMaxBytes)
+	if len(got) > fakeReplyMaxBytes {
+		t.Fatalf("len = %d, want <= %d", len(got), fakeReplyMaxBytes)
+	}
+	if !utf8.ValidString(got) {
+		t.Fatalf("truncated reply is not valid UTF-8")
+	}
+	if !strings.HasPrefix(got, "收到: ") {
+		t.Fatalf("truncated reply lost its prefix: %q", got[:min(len(got), 40)])
+	}
+	if !strings.HasSuffix(got, "…") {
+		t.Fatalf("truncated reply missing ellipsis tail")
+	}
+	// A reply already within the bound is untouched.
+	if got := truncateFakeReply("收到: hi", fakeReplyMaxBytes); got != "收到: hi" {
+		t.Fatalf("short reply changed: %q", got)
+	}
+	// ASCII + multi-byte mix: the cut must still land on a rune boundary.
+	mixed := "收到: " + strings.Repeat("a", 100) + strings.Repeat("中", 6000)
+	got = truncateFakeReply(mixed, fakeReplyMaxBytes)
+	if len(got) > fakeReplyMaxBytes || !utf8.ValidString(got) {
+		t.Fatalf("mixed truncate len=%d valid=%v", len(got), utf8.ValidString(got))
+	}
+}
+
+// TestFakeRuntimeLongDeliveryEchoReplyBounded guards the #131 F8 regression:
+// an instruction-refresh delivery can push the envelope past the Hub's message
+// text limit; the fake echo reply must be bounded so the room_say still
+// succeeds and stays an echo for the loop guard.
+func TestFakeRuntimeLongDeliveryEchoReplyBounded(t *testing.T) {
+	t.Setenv("AG_FAKE_REPLY_TEMPLATE", "")
+	rec := &fakeMCPRecorder{}
+	srv := httptest.NewServer(rec.handler(t))
+	defer srv.Close()
+
+	m := newTestManager(t, nil)
+	sink := newEventSink(m)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	spec := specFor("fake", "ag-fake1")
+	spec.MCPURL = srv.URL
+	spec.Env["AG_FAKE_ROOM_ID"] = "room-1"
+	if err := m.Spawn(ctx, spec); err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	sink.waitFor(t, 3*time.Second, func(ev Event) bool { return ev.Type == EventReady && ev.AgentID == "ag-fake1" })
+
+	// Delivery with a large instruction-refresh block (like F8 after #122).
+	refresh := "## instruction refresh\n" +
+		strings.Repeat("instruction line — 保持精简 ", 800) +
+		"\nEND-OF-REFRESH-SENTINEL\n"
+	longDelivery := "[agent-groups delivery]\nroom: room-1 latest_seq=1 unread=1\n#1 [text] boss: 请继续\n" +
+		refresh + "note: 回复必须用 room_say；无需回复调用 no_reply。\n"
+	if len(longDelivery) <= fakeReplyMaxBytes {
+		t.Fatalf("fixture delivery len = %d, want > %d", len(longDelivery), fakeReplyMaxBytes)
+	}
+
+	if _, err := m.Send(ctx, "ag-fake1", longDelivery, ModeFollowup); err != nil {
+		t.Fatalf("Send long delivery: %v", err)
+	}
+	says := rec.snapshot()
+	if len(says) != 1 {
+		t.Fatalf("long delivery room_say count = %d, want 1", len(says))
+	}
+	reply := says[0]
+	if len(reply) > fakeReplyMaxBytes || len(reply) > 16384 {
+		t.Fatalf("reply len = %d, want <= %d (and <= rooms.MaxTextBytes 16384)", len(reply), fakeReplyMaxBytes)
+	}
+	if !utf8.ValidString(reply) {
+		t.Fatalf("reply is not valid UTF-8")
+	}
+	if !strings.HasPrefix(reply, "收到: "+fakeDeliveryMarker) {
+		t.Fatalf("reply lost the template prefix + delivery marker: %q", reply[:min(len(reply), 60)])
+	}
+	if !strings.HasSuffix(reply, "…") {
+		t.Fatalf("reply was not marked as truncated")
+	}
+	if strings.Contains(reply, "END-OF-REFRESH-SENTINEL") {
+		t.Fatalf("reply kept the instruction-refresh tail instead of dropping it")
+	}
+	// The bounded reply still reads as an echo to the loop guard.
+	next := "[agent-groups delivery]\nroom: room-1 latest_seq=2 unread=1\n#2 [text] leader-a: " + reply + "\n"
+	if !fakeReplyIsEcho(next, fakeReplyTemplate()) {
+		t.Fatalf("bounded reply not detected as echo")
 	}
 }

@@ -1876,7 +1876,17 @@ onBeforeUnmount(() => {
 .issue-related-doc-link {
   font-size: var(--font-size-13-5);
   font-weight: var(--font-weight-medium);
+  color: var(--copper-ink);
   overflow-wrap: anywhere;
+}
+.issue-related-doc-link:hover {
+  color: var(--copper);
+  text-decoration: underline;
+}
+.issue-related-doc-link:focus-visible {
+  outline: 2px solid var(--copper);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
 }
 .issue-related-doc-path {
   color: var(--muted);
@@ -1986,7 +1996,8 @@ onBeforeUnmount(() => {
 }
 @media (max-width: 720px) {
   .issue-detail-title {
-    font-size: var(--font-size-26);
+    font-size: var(--font-size-20);
+    line-height: var(--line-height-1-3);
   }
   .issue-detail-head {
     padding-bottom: var(--space-3-5);
@@ -1998,6 +2009,27 @@ onBeforeUnmount(() => {
   .task-field {
     grid-template-columns: 1fr;
     gap: var(--space-0-5);
+  }
+  /* Task row: keep number + title left-aligned and push the meta right instead
+     of spreading three blocks across the full width (space-between). */
+  .task-summary {
+    justify-content: flex-start;
+  }
+  .task-title {
+    flex: 1 1 auto;
+    text-align: left;
+  }
+  .task-meta {
+    margin-left: auto;
+  }
+}
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .issue-change-role,
+  .issue-change-time,
+  .issue-change-message {
+    font-size: 11px;
   }
 }
 </style>

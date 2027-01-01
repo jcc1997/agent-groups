@@ -391,4 +391,12 @@ function updateSkills(ids: string[]): void {
 @media (max-width: 720px) {
   .niuma-runtime-grid { grid-template-columns: 1fr; }
 }
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .niuma-skill-hint,
+  .dialog-hint {
+    font-size: 11px;
+  }
+}
 </style>

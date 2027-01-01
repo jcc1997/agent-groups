@@ -83,6 +83,8 @@ const ui = useUiStore()
 const { width, size: viewportSize } = useViewport()
 /** 721–900 is a compact page stack: the list page OR the room page, never both. */
 const isCompact = computed(() => width.value > 720 && width.value <= 900)
+/** One pane at a time: the 721–900 compact stack and the <=720 phone layout. */
+const singlePane = computed(() => isCompact.value || width.value <= 720)
 /** Thread panel occupies the conversation area at <= 720px (or via forceFull). */
 const THREAD_FULLSCREEN_MAX_WIDTH = 720
 
@@ -213,10 +215,12 @@ const paneMode = ref<'closed' | 'narrow' | 'open'>(
 )
 const roomRoute = computed(() => isLeaderDetailRoute(props.route))
 const viewState = computed<'closed' | 'narrow' | 'open'>(() => {
-  if (isCompact.value) return roomRoute.value ? 'open' : 'closed'
+  if (singlePane.value) return roomRoute.value ? 'open' : 'closed'
   return paneMode.value
 })
-const compactRoom = computed(() => isCompact.value && roomRoute.value)
+// The compact room shell (no page header, back-to-list bar) also applies on
+// phones (<=720): there the list page and the room are a single pane too.
+const compactRoom = computed(() => roomRoute.value && width.value <= 900)
 // The route wins over the local selection: a deep link or an archive refresh
 // must never make the open leader unresolvable.
 const selectedId = computed(() => routeLeaderId.value || activeId.value)
@@ -258,7 +262,7 @@ watch(
     if (isLeaderDetailRoute(next)) {
       activeId.value = routeLeaderId.value || next.leaderId
       const pending = consumeListFocusPending()
-      paneMode.value = isCompact.value ? 'open' : pending ? 'narrow' : 'open'
+      paneMode.value = singlePane.value ? 'open' : pending ? 'narrow' : 'open'
     } else if (isRoomsIndexRoute(next)) {
       // Desktop keeps the selected room as a narrow pane while the list regains focus.
       paneMode.value = activeId.value ? 'narrow' : 'closed'
@@ -277,15 +281,17 @@ onMounted(() => {
 })
 
 function focusList(): void {
-  if (isCompact.value || paneMode.value !== 'open') return
+  // Phones/compact are single-pane: the list is a separate route, so focusing
+  // the list must not flip the open room away on a reload or restore.
+  if (singlePane.value || paneMode.value !== 'open') return
   paneMode.value = 'narrow'
 }
 function onListPointerDown(): void {
-  if (isCompact.value || paneMode.value !== 'open') return
+  if (singlePane.value || paneMode.value !== 'open') return
   paneMode.value = 'narrow'
 }
 function clickIndex(event: MouseEvent): void {
-  if (isCompact.value || paneMode.value !== 'open') return
+  if (singlePane.value || paneMode.value !== 'open') return
   const target = event.target as HTMLElement | null
   if (target?.closest('.leader-row')) return
   paneMode.value = 'narrow'
@@ -299,7 +305,7 @@ function focusRoom(): void {
 }
 function selectRoom(row: RoomListRow): void {
   activeId.value = row.leaderId
-  if (isCompact.value) {
+  if (singlePane.value) {
     if (isRoomRoute(props.route) && props.route.leaderId === row.roomId) return
     props.onNavigate(routePath({ name: 'leader', leaderId: row.roomId, room: 'direct' }))
     return
@@ -772,7 +778,12 @@ function roleOfMessage(message: LeaderMessage): string {
       test-id="leader-page-error"
     />
 
-    <SplitLayout variant="leader" :state="paneState" :class="{ 'is-compact': isCompact }">
+    <SplitLayout
+      variant="leader"
+      :state="paneState"
+      :collapsed="paneState === 'open' && !isCompact"
+      :class="{ 'is-compact': isCompact }"
+    >
       <template #index>
         <DesktopLeaderIndex
           :rooms="roomList"
@@ -823,7 +834,9 @@ function roleOfMessage(message: LeaderMessage): string {
                 :title="roomTitle"
                 size="lg"
               />
-              <span class="room-name" data-testid="room-name">{{ roomTitle }}</span>
+              <span class="room-name" data-testid="room-name" :title="roomTitle">{{ roomTitle }}</span>
+              <!-- Phone-only line break: name on its own readable row, meta below. -->
+              <span class="room-head-break" aria-hidden="true"></span>
               <!-- Office rooms are not agents with a running status: only the
                    Leader room shows the status icon. -->
               <span
@@ -1176,4 +1189,38 @@ function roleOfMessage(message: LeaderMessage): string {
 .room-head-runtime,
 .room-head-model { flex: 0 0 auto; }
 .room-head-model { color: var(--ink-2); }
+.room-head-break { display: none; }
+
+/* Phones (<=720): the room name gets its own readable row, the node/runtime/
+   model meta wraps below it instead of squeezing the name to one character. */
+@media (max-width: 720px) {
+  .room-head-row {
+    flex-wrap: wrap;
+    white-space: normal;
+    overflow: visible;
+    row-gap: var(--space-0-5);
+  }
+  .room-head-break { display: block; flex: 0 0 100%; height: 0; }
+  .room-head-row .room-name {
+    flex: 1 1 auto;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+    font-size: var(--font-size-2xl);
+    line-height: var(--line-height-snug);
+  }
+  .room-head-node,
+  .room-head-runtime,
+  .room-head-model { white-space: nowrap; }
+  .room-head-inner--with-entry .room-head-row { padding-right: var(--space-12); }
+  .room-head-inner .room-config-entry { width: 44px; height: 44px; }
+}
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .leader-msg-fail {
+    font-size: 11px;
+  }
+}
 </style>

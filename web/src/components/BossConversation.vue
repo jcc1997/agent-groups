@@ -836,4 +836,15 @@ defineExpose({ draftHasContent })
 .cos-chat-composer :deep(.composer) { padding: 0; border: 0; background: none; }
 .cos-chat-composer :deep(.composer-box) { padding: 0; }
 .cos-chat-body :deep(.ui-message__body) { min-width: 0; }
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .cos-chat-load-more,
+  .cos-chat-msg-context,
+  .cos-chat-page-flip,
+  .cos-chat-msg-fail,
+  .cos-chat-msg-retry {
+    font-size: 11px;
+  }
+}
 </style>

@@ -3587,4 +3587,11 @@ onBeforeUnmount(() => {
     max-height: 180px;
   }
 }
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .docs-board-context-head {
+    font-size: 11px;
+  }
+}
 </style>

@@ -995,3 +995,39 @@ describe('issue tags feedback 148', () => {
     )
   })
 })
+
+// T125-3a (issue #125 A-11/A-13/A-14): phone issue detail — smaller title,
+// left-aligned task rows, copper related-doc links.
+describe('issue detail phone layout (T125-3a A-11/A-13/A-14)', () => {
+  const detailCss = () => {
+    const source = fs.readFileSync(
+      path.join(process.cwd(), 'src/components/project/IssueDetail.vue'),
+      'utf8',
+    )
+    return source.slice(source.indexOf('<style scoped>'), source.lastIndexOf('</style>'))
+  }
+  const phoneBlock = () => {
+    const css = detailCss()
+    const match = css.match(/@media \(max-width: 720px\) \{([\s\S]*)\}\s*$/)
+    expect(match, 'phone media block').toBeTruthy()
+    return match![1]!
+  }
+
+  it('shrinks the phone title to 20px/1.3 and stops the task row spreading apart', () => {
+    const block = phoneBlock()
+    expect(block).toMatch(
+      /\.issue-detail-title \{\s*font-size:\s*var\(--font-size-20\);\s*line-height:\s*var\(--line-height-1-3\);/,
+    )
+    expect(block).not.toMatch(/font-size:\s*26px/)
+    expect(block).toMatch(/\.task-summary \{\s*justify-content:\s*flex-start;/)
+    expect(block).toMatch(/\.task-title \{\s*flex:\s*1 1 auto;\s*text-align:\s*left;/)
+    expect(block).toMatch(/\.task-meta \{\s*margin-left:\s*auto;/)
+  })
+
+  it('paints related-doc links with the copper token instead of the UA blue', () => {
+    const css = detailCss()
+    expect(css).toMatch(/\.issue-related-doc-link \{[^}]*color:\s*var\(--copper-ink\);/s)
+    expect(css).toMatch(/\.issue-related-doc-link:hover \{[^}]*color:\s*var\(--copper\);/s)
+    expect(css).not.toMatch(/\.issue-related-doc-link \{[^}]*color:\s*(blue|#00f|rgb\()/s)
+  })
+})

@@ -119,7 +119,8 @@
     --space-11-5: 46px; --space-13-5: 54px;
     --space-16: 64px; --space-18: 72px;
 
-    /* mobile safe area (bottom-anchored dialogs and composers) */
+    /* mobile safe area (topbar / bottom-anchored dialogs and composers) */
+    --safe-top: env(safe-area-inset-top, 0px);
     --safe-bottom: env(safe-area-inset-bottom, 0px);
 
     /* shell */
@@ -214,5 +215,20 @@
     /* copper stays light in dark mode, so its foreground flips to dark ink */
     --on-copper: #1a1916;
     --cover-fg: #1a1916;
+  }
+}
+
+/* #125 M13: on phones the two sub-11px meta font sizes floor at 11px.
+   Unlayered on purpose so it wins over the @layer tokens :root declarations
+   above; desktop (>720px) keeps the original 9/10px steps. */
+@media (max-width: 720px) {
+  :root {
+    --font-size-2xs: 11px;
+    --font-size-xs: 11px;
+    /* Literal/token meta sizes that also sit below 11px. */
+    --room-meta-size: 11px;
+    --list-pill-size: 11px;
+    --list-badge-size: 11px;
+    --list-meta-size: 11px;
   }
 }

@@ -363,3 +363,22 @@
   font-size: var(--font-size-md);
   line-height: var(--line-height-snug);
 }
+
+/* issue #125 T125-3d (M7): phone composer controls get a 44px hit area. */
+@media (max-width: 720px) {
+  .composer-attach,
+  .composer-send { width: 44px; height: 44px; }
+}
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .composer-attachment-name,
+  .composer-attachment-error,
+  .composer-attachment .composer-attachment-error,
+  .composer-reply-chip,
+  .composer-reply-label,
+  .composer-reference-label,
+  .composer-token-kind {
+    font-size: 11px;
+  }
+}

@@ -493,6 +493,13 @@ const deliveryFailureTitle = computed(() =>
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .msg-project-chip {
+    font-size: 11px;
+  }
+}
 /* Delivery failure marker (#93 T2): the message was sent but a recipient did
    not receive it (SSE delivery.failed). Keep it under the bubble, red-tinted,
    expandable for recipient status + reason + next-step hint. */

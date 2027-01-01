@@ -137,6 +137,9 @@ func TestMakefileGatesCoverContractsHelpersFormattingAndRace(t *testing.T) {
 		if !strings.Contains(race.recipe, " -race ") {
 			t.Errorf("Makefile test-race recipe = %q, want the -race detector", race.recipe)
 		}
+		if !strings.Contains(race.recipe, "-timeout=20m") {
+			t.Errorf("Makefile test-race recipe = %q, want -timeout=20m (the default 10m panic fired under verify load, #131)", race.recipe)
+		}
 		for _, pkg := range []string{
 			"./internal/node",
 			"./internal/runtime/...",
@@ -213,6 +216,21 @@ func TestMakefileGatesVerifyParallelOrchestration(t *testing.T) {
 		if !strings.Contains(s, want) {
 			t.Errorf("scripts/verify-parallel.sh missing %q (verify gate coverage)", want)
 		}
+	}
+	// The orchestrator inlines the test-race command instead of calling the
+	// Makefile target, so its timeout must match: go test's default 10m panic
+	// killed internal/app under verify load (alpha.17, #131).
+	raceLine := ""
+	for _, line := range strings.Split(s, "\n") {
+		if strings.Contains(line, "go test -race") {
+			raceLine = strings.TrimSpace(line)
+			break
+		}
+	}
+	if raceLine == "" {
+		t.Errorf("scripts/verify-parallel.sh has no inlined `go test -race` command")
+	} else if !strings.Contains(raceLine, "-timeout=20m") {
+		t.Errorf("scripts/verify-parallel.sh test-race CMD = %q, want -timeout=20m (Makefile test-race parity, #131)", raceLine)
 	}
 
 	// Stage 2 builds once, then runs distributed through its -only target and

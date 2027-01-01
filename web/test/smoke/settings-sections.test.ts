@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { nextTick } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
@@ -174,6 +176,12 @@ function cosFixture(workspace?: string): CoSInfo {
 }
 
 let scrolledIds: string[] = []
+interface ScrollCall {
+  id: string
+  section?: string
+  options?: ScrollIntoViewOptions
+}
+let scrolledCalls: ScrollCall[] = []
 
 async function mountSettings(
   section?: string,
@@ -243,11 +251,13 @@ async function mountSettings(
 beforeEach(() => {
   vi.clearAllMocks()
   scrolledIds = []
+  scrolledCalls = []
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
     configurable: true,
     writable: true,
-    value: vi.fn(function (this: HTMLElement) {
+    value: vi.fn(function (this: HTMLElement, options?: ScrollIntoViewOptions) {
       scrolledIds.push(this.id)
+      scrolledCalls.push({ id: this.id, section: this.dataset?.section, options })
     }),
   })
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
@@ -813,5 +823,34 @@ describe('Settings 反馈 154–163：CoS 控件与分区细节', () => {
     await flushPromises()
     expect(mocks.suggestAgentName).toHaveBeenCalledTimes(1)
     expect((wrapper.get('[data-testid="cos-name"]').element as HTMLInputElement).value).toBe('Noble Kayla')
+  })
+})
+
+describe('Settings 目录移动端横滚 (issue #125 M5)', () => {
+  it('centres the active directory link in the horizontal strip on mount and on section change', async () => {
+    const { wrapper } = await mountSettings('nodes')
+    const onMount = scrolledCalls.find((call) => call.section === 'nodes')
+    expect(onMount, 'active link scrollIntoView on mount').toBeTruthy()
+    expect(onMount!.options).toMatchObject({ inline: 'center', block: 'nearest' })
+
+    scrolledCalls = []
+    await wrapper.get('[data-testid="settings-link-cos"]').trigger('click')
+    await nextTick()
+    await flushPromises()
+    const afterSelect = scrolledCalls.find((call) => call.section === 'cos')
+    expect(afterSelect, 'active link scrollIntoView after selecting a section').toBeTruthy()
+    expect(afterSelect!.options).toMatchObject({ inline: 'center', block: 'nearest' })
+  })
+
+  it('<=720 CSS sizes directory links to their content with a 44px touch target', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/styles/settings.css'), 'utf8')
+    const block =
+      /@media \(max-width: 720px\) \{\s*\.settings-shell \.settings-link \{([^}]*)\}/.exec(css)?.[1] ?? ''
+    expect(block).toMatch(/width:\s*auto/)
+    expect(block).toMatch(/flex:\s*0 0 auto/)
+    expect(block).toMatch(/min-height:\s*44px/)
+    expect(block).toMatch(/white-space:\s*nowrap/)
+    // Desktop rule (full-width column item) is untouched; the override is <=720 only.
+    expect(css).toMatch(/\.settings-shell \.settings-link \{[^}]*width:\s*100%/)
   })
 })
