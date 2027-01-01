@@ -9,6 +9,7 @@ import MessageImages from '../../src/components/ui/MessageImages.vue'
 import { createTokenElement } from '../../src/lib/composerTokens'
 import { resetDraftCacheForTests, readRoomDraft } from '../../src/lib/drafts'
 import { clearPageSettled, reportPageSettled } from '../../src/lib/pageSettled'
+import { COS_CHAT_PROJECT_STORAGE_KEY } from '../../src/lib/projectPreference'
 import appRouter from '../../src/router'
 import { useAgentsStore } from '../../src/stores/agents'
 import { useChatQuoteStore } from '../../src/stores/chatQuotes'
@@ -1658,5 +1659,89 @@ describe('CoS chat <=720 bottom sheet (issue #125 M6)', () => {
     expect(css).toMatch(
       /body:has\(\.cos-chat\[data-cos-chat-state="collapsed"\]\) \.leader-page:has\(\.room\) \{\s*padding-bottom: 44px;/,
     )
+  })
+})
+
+describe('CoSChat remembered project switcher (#134)', () => {
+  const projects = [
+    testProject({ id: 'p1', name: 'Agent Groups' }),
+    testProject({ id: 'p2', name: 'Other Project' }),
+  ]
+  const selectedValue = (wrapper: VueWrapper): string =>
+    (wrapper.get('[data-testid="cos-chat-project-select"]').element as HTMLSelectElement).value
+
+  it('restores the remembered project on mount, overriding the routed default', async () => {
+    localStorage.setItem(COS_CHAT_PROJECT_STORAGE_KEY, 'p2')
+    const { wrapper } = await mountChat({ withRouter: true, path: '/projects/p1/playbook', projects })
+    expect(selectedValue(wrapper)).toBe('p2')
+  })
+
+  it('restores 「不指定项目」 as a real choice even on a project route', async () => {
+    localStorage.setItem(COS_CHAT_PROJECT_STORAGE_KEY, '')
+    const { wrapper } = await mountChat({ withRouter: true, path: '/projects/p1/playbook', projects })
+    expect(selectedValue(wrapper)).toBe('')
+  })
+
+  it('keeps the routed default when nothing is remembered and remembers every pick', async () => {
+    const { wrapper } = await mountChat({ withRouter: true, path: '/projects/p1/playbook', projects })
+    const select = wrapper.get('[data-testid="cos-chat-project-select"]')
+    expect(selectedValue(wrapper)).toBe('p1')
+    expect(localStorage.getItem(COS_CHAT_PROJECT_STORAGE_KEY)).toBeNull()
+
+    await select.setValue('p2')
+    await nextTick()
+    expect(localStorage.getItem(COS_CHAT_PROJECT_STORAGE_KEY)).toBe('p2')
+
+    await select.setValue('')
+    await nextTick()
+    expect(localStorage.getItem(COS_CHAT_PROJECT_STORAGE_KEY)).toBe('')
+  })
+
+  it('a remembered manual pick survives a remount on a page with no routed project', async () => {
+    const first = await mountChat({ withRouter: true, path: '/rooms', projects })
+    await first.wrapper.get('[data-testid="cos-chat-project-select"]').setValue('p2')
+    await nextTick()
+    first.wrapper.unmount()
+
+    const second = await mountChat({ withRouter: true, path: '/rooms', projects })
+    expect(selectedValue(second.wrapper)).toBe('p2')
+  })
+
+  it('follows an in-app route change and remembers it, but keeps the choice when leaving', async () => {
+    const { wrapper, router } = await mountChat({ withRouter: true, path: '/rooms', projects })
+    expect(selectedValue(wrapper)).toBe('')
+
+    await router!.push('/projects/p2/playbook')
+    await flushPromises()
+    await nextTick()
+    expect(selectedValue(wrapper)).toBe('p2')
+    expect(localStorage.getItem(COS_CHAT_PROJECT_STORAGE_KEY)).toBe('p2')
+
+    await router!.push('/rooms')
+    await flushPromises()
+    await nextTick()
+    expect(selectedValue(wrapper)).toBe('p2')
+  })
+
+  it('falls back to the routed default and drops a remembered project that no longer exists', async () => {
+    localStorage.setItem(COS_CHAT_PROJECT_STORAGE_KEY, 'p-gone')
+    const { wrapper } = await mountChat({ withRouter: true, path: '/projects/p1/playbook', projects })
+    expect(selectedValue(wrapper)).toBe('p1')
+    expect(localStorage.getItem(COS_CHAT_PROJECT_STORAGE_KEY)).toBeNull()
+  })
+
+  it('keeps working (without persisting) when storage throws', async () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('storage disabled')
+    })
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('storage disabled')
+    })
+    const { wrapper } = await mountChat({ withRouter: true, path: '/projects/p1/playbook', projects })
+    const select = wrapper.get('[data-testid="cos-chat-project-select"]')
+    expect(selectedValue(wrapper)).toBe('p1')
+    await select.setValue('p2')
+    await nextTick()
+    expect(selectedValue(wrapper)).toBe('p2')
   })
 })
