@@ -135,7 +135,7 @@ go test ./internal/runtime -run TestRuntimeConformance -count=3
 
 - **缺失 / 未知**：`specs` 里没有的 spec 用 `defaultSeconds`（当前 30s）；权重文件不存在时退回旧行为（Playwright `--shard=i/N` 按文件数切）；权重文件损坏（非法 JSON / 非正数）直接报错退出，不静默降级。
 - **维护**：跑一次完整 `make verify`（或 `make e2e`）→ 从各 shard 的 JSON 报告（`test/e2e/.tmp/shards-<stamp>-<pid>/shard-<i>.json`，Playwright JSON reporter 里每个 spec 有 `duration` 毫秒）按 spec 名汇总出实测秒数 → 写回 `specs`，同时更新 `source`（写明 SHA / 用例数 / shard 数 / 那次运行）与 `defaultSeconds`。新增或改名 spec 时顺手补权重（不补也能跑，只是按 30s 估）。
-- **自测**：`node scripts/test-e2e-shards.mjs`（4/2 shard 均衡、输入顺序无关的确定性、未列 spec 用 `defaultSeconds`、缺权重退回 `--shard`、权重解析与校验、spec 发现；纯 Node 几秒，已接入 `make test-helpers`）。
+- **自测**：`node scripts/test-e2e-shards.mjs`（4/2 shard 均衡、输入顺序无关的确定性、未列 spec 用 `defaultSeconds`、缺权重退回 `--shard`、权重解析与校验、spec 发现；纯 Node 几秒，已接入 `make test-helpers`）。未列权重的 spec 只打 `warn` 不 fail（新 spec 不补权重也能合入、不会弄红 main）；均衡（4/2 shard max/avg ≤1.3）、每个 spec 恰分一次、确定性、非法权重报错这些断言仍保留。
 
 ```bash
 cd test/e2e

@@ -1,5 +1,5 @@
 {
-  "source": "job-d30leqsf main 2d150c92 (65 tests, 4 shards, VERIFY OK); +issue31/issue32 measured on a 2-shard make e2e run (issue31 80.3s, issue32 57.2s); 42-dashboard and issue108-cos-hash-issue-search not measured yet (defaultSeconds placeholder)",
+  "source": "job-d30leqsf main 2d150c92 (65 tests, 4 shards, VERIFY OK); +issue31/issue32 measured on a 2-shard make e2e run (issue31 80.3s, issue32 57.2s); 42-dashboard, issue108-cos-hash-issue-search and issue142-cos-window-minimize not measured yet (defaultSeconds placeholder)",
   "defaultSeconds": 30,
   "specs": {
     "01-setup-onboarding.spec.mjs": 117.0,
@@ -34,6 +34,7 @@
     "41-script-error.spec.mjs": 28.3,
     "42-dashboard.spec.mjs": 30.0,
     "issue108-cos-hash-issue-search.spec.mjs": 30.0,
+    "issue142-cos-window-minimize.spec.mjs": 30.0,
     "issue31-whiteboard-drag.spec.mjs": 80.3,
     "issue32-whiteboard-save-state.spec.mjs": 57.2,
     "m7-02-mentions.spec.mjs": 22.6,
