@@ -139,6 +139,11 @@ type App struct {
 	// watchdogTickInterval is the #70 watchdog scheduler cadence (0 = default).
 	watchdogTickInterval time.Duration
 
+	// patrolMu guards patrolLastTickAt, the last automatic patrol tick time
+	// (RFC3339, "" until the first tick) surfaced by patrol_status (#148).
+	patrolMu         sync.Mutex
+	patrolLastTickAt string
+
 	dispatcher *deliveryDispatcher
 	inbox      Inbox
 
@@ -443,6 +448,12 @@ func (a *App) Start(ctx context.Context) {
 	go func() {
 		defer a.wg.Done()
 		a.watchdogLoop(runCtx)
+	}()
+	// #148: automatic patrol loop (read-only checks → patrol.reminder notices + audit).
+	a.wg.Add(1)
+	go func() {
+		defer a.wg.Done()
+		a.patrolLoop(runCtx)
 	}()
 	a.wg.Add(1)
 	go func() {
