@@ -260,6 +260,23 @@ type Queries interface {
 	// fire_count. It reports whether this call won.
 	ExpireWatchdog(ctx context.Context, id, expectedNextFireAt, now string) (bool, error)
 
+	// ----- patrol (#148, schema v109) -----
+	// ListPatrolStates returns every patrol dedup/cooldown row ordered by key.
+	ListPatrolStates(ctx context.Context) ([]shared.PatrolState, error)
+	// UpsertPatrolState inserts or replaces one patrol state row by key.
+	UpsertPatrolState(ctx context.Context, s shared.PatrolState) error
+	// DeletePatrolStates removes the given keys; an empty list is a no-op.
+	DeletePatrolStates(ctx context.Context, keys []string) error
+	// CreatePatrolRun inserts one release/verify run (id is the primary key).
+	CreatePatrolRun(ctx context.Context, r shared.PatrolRun) error
+	// GetPatrolRun returns one run; ok=false when the id does not exist.
+	GetPatrolRun(ctx context.Context, id string) (shared.PatrolRun, bool, error)
+	// UpdatePatrolRun replaces the mutable fields of an existing run row.
+	UpdatePatrolRun(ctx context.Context, r shared.PatrolRun) error
+	// ListPatrolRuns returns runs ordered by (started_at DESC, id). A non-empty
+	// status filters to that status; "" returns every run.
+	ListPatrolRuns(ctx context.Context, status string) ([]shared.PatrolRun, error)
+
 	// ----- audit -----
 	InsertAudit(ctx context.Context, actorID, action, target, detail, createdAt string) error
 	InsertAuditEntry(ctx context.Context, e shared.AuditEntry) error

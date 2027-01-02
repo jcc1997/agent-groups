@@ -139,7 +139,8 @@ const BaseVersion = 100
 // anchors migration (#85); v104 is the issue related docs migration (#73);
 // v105 is the watchdogs migration (#70).
 // v106 is the agent token usage events (#99); v107 adds the authoritative task
-// done_at (#99); v108 adds the agent runtime start time (#99).
+// done_at (#99); v108 adds the agent runtime start time (#99); v109 is the
+// patrol migration (#148): patrol_state + patrol_runs.
 var migrations = []migration{
 	{
 		version: 101,
@@ -260,6 +261,35 @@ UPDATE tasks SET done_source = 'audit' WHERE done_at IS NOT NULL AND done_source
 		// by the status writers; no backfill, so pre-existing agents stay NULL
 		// (unknown) rather than borrowing updated_at.
 		sql: `ALTER TABLE agents ADD COLUMN runtime_started_at TEXT;`,
+	},
+	{
+		version: 109,
+		name:    "patrol state and runs",
+		// Automatic patrol loop (#148): per-finding dedup/cooldown state and
+		// release/verify runs registered by patrol_run_start/end.
+		sql: `CREATE TABLE patrol_state (
+  key TEXT PRIMARY KEY,
+  rule TEXT NOT NULL DEFAULT '',
+  subject_id TEXT NOT NULL DEFAULT '',
+  target_agent_id TEXT NOT NULL DEFAULT '',
+  first_seen_at TEXT NOT NULL DEFAULT '',
+  last_notified_at TEXT NOT NULL DEFAULT '',
+  notify_count INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX idx_patrol_state_target ON patrol_state(target_agent_id);
+CREATE TABLE patrol_runs (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL DEFAULT '',
+  name TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'running',
+  note TEXT NOT NULL DEFAULT '',
+  url TEXT NOT NULL DEFAULT '',
+  started_at TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL DEFAULT '',
+  finished_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX idx_patrol_runs_status ON patrol_runs(status, started_at);`,
 	},
 }
 

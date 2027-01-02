@@ -1967,3 +1967,37 @@ type Envelope struct {
 	Unread       int      `json:"unread"`
 	PendingNotes []Notice `json:"pendingNotices,omitempty"`
 }
+
+// PatrolState is the per-finding dedup/cooldown state for the automatic patrol
+// loop (#148). Key is rule + subject; rows disappear when the finding clears.
+type PatrolState struct {
+	Key            string `json:"key"`
+	Rule           string `json:"rule"`
+	SubjectID      string `json:"subjectId,omitempty"`
+	TargetAgentID  string `json:"targetAgentId,omitempty"`
+	FirstSeenAt    string `json:"firstSeenAt,omitempty"`
+	LastNotifiedAt string `json:"lastNotifiedAt,omitempty"`
+	NotifyCount    int    `json:"notifyCount"`
+	UpdatedAt      string `json:"updatedAt,omitempty"`
+}
+
+// PatrolRun records a release/verify run registered by patrol_run_start/end so
+// the patrol loop can flag stalled or failed runs (#148).
+type PatrolRun struct {
+	ID         string `json:"id"`
+	Kind       string `json:"kind"`
+	Name       string `json:"name"`
+	Status     string `json:"status"` // running|passed|failed
+	Note       string `json:"note,omitempty"`
+	URL        string `json:"url,omitempty"`
+	StartedAt  string `json:"startedAt,omitempty"`
+	UpdatedAt  string `json:"updatedAt,omitempty"`
+	FinishedAt string `json:"finishedAt,omitempty"`
+}
+
+// Patrol run statuses.
+const (
+	PatrolRunRunning = "running"
+	PatrolRunPassed  = "passed"
+	PatrolRunFailed  = "failed"
+)
