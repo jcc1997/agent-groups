@@ -16,7 +16,8 @@
 // fixture/data files (fixtures/, testdata/, snapshots/ + a data extension) do
 // not count toward the >6 threshold so a single-module fixture batch stays on
 // its small plan; source files (even under testdata/) still count. Docs-only
-// changes (docs/** or root *.md) are skipped with a skipReason and an empty plan.
+// changes (docs/** or root *.md) run the docs IA boundary contract (TestDocsIA)
+// instead of skipping; an empty change set is still skipped.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -809,6 +810,32 @@ export function planDistributedChecks(rawFiles) {
   ];
 }
 
+// --- issue #153: docs IA boundary contracts for any docs change ------------
+//
+// TestDocsIA* (internal/domain/agents/docs_ia_test.go: no internal markers,
+// repo-relative links, skill list, internal docs not in repo, rule anchors)
+// only ran in full make check/verify, so docs-only PRs (#405, #411) could
+// merge green and turn main red. Every docs change (docs/** or root *.md) now
+// schedules the suite (a few seconds).
+export const DOCS_IA_COMMAND = "go test ./internal/domain/agents -run 'TestDocsIA' -count=1";
+
+export function isDocsPath(file) {
+  return /^docs\//.test(file) || (!file.includes('/') && file.endsWith('.md'));
+}
+
+export function planDocsIaChecks(rawFiles) {
+  const files = rawFiles.map(normalize).filter(Boolean).sort();
+  const docs = files.filter(isDocsPath);
+  if (docs.length === 0) return [];
+  return [
+    {
+      id: 'docs-ia',
+      command: DOCS_IA_COMMAND,
+      reason: `docs changed (${docs.join(', ')}): docs IA boundary contracts`,
+    },
+  ];
+}
+
 // buildPlan turns a list of changed repo-relative paths into the check plan.
 // Pure and deterministic: output depends only on the (order-independent) set
 // of paths.
@@ -831,9 +858,15 @@ export function buildPlan(rawChangedFiles, context = {}) {
       changedFiles,
       modules: [DOCS_MODULE],
       fallback: null,
-      skipped: true,
-      skipReason: 'docs-only change (docs/** or root *.md)',
-      plan: [],
+      skipped: false,
+      skipReason: '',
+      plan: [
+        {
+          id: 'docs-ia',
+          command: DOCS_IA_COMMAND,
+          reason: 'docs-only change: docs IA boundary contracts',
+        },
+      ],
     };
   }
   const unknown = classified.filter((c) => c.module === 'unknown').map((c) => c.file);
@@ -861,6 +894,7 @@ export function buildPlan(rawChangedFiles, context = {}) {
       ...planStarterContractChecks(changedFiles),
       ...planE2eImpactChecks(changedFiles, context, fallbackPlan),
       ...planDistributedChecks(changedFiles),
+      ...planDocsIaChecks(changedFiles),
     ];
     return {
       changedFiles,
@@ -883,6 +917,7 @@ export function buildPlan(rawChangedFiles, context = {}) {
   plan.push(...planStarterContractChecks(changedFiles));
   plan.push(...planE2eImpactChecks(changedFiles, context, plan));
   plan.push(...planDistributedChecks(changedFiles));
+  plan.push(...planDocsIaChecks(changedFiles));
   return {
     changedFiles,
     modules,
