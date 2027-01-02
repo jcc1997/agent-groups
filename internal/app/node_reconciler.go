@@ -419,7 +419,7 @@ func agentRecoveryAction(agent shared.Agent, h *shared.ChannelHealth, digest nod
 	// silent window => health reason agent_silent). This only derives intent:
 	// reconcileAgentRecovery gates the cancel behind the opt-in
 	// [health] agent_silent_auto_cancel setting; default is warn-only.
-	if h.Inbound == channelDown && h.Reason == reasonAgentSilent && hasDigestEntry && digest.TurnActive {
+	if h.Inbound == channelDown && h.Reason == reasonAgentSilent && hasDigestEntry && DigestTurnQuery(digest).Active {
 		return "cancel", reasonAgentSilent
 	}
 	if !autoWakeStatus(agent.Status) {
@@ -446,12 +446,12 @@ func agentRecoveryAction(agent shared.Agent, h *shared.ChannelHealth, digest nod
 // digest first, with the broker projection as the old-node fallback.
 func recoveryWakeState(digest nodewire.AgentDigest, hasDigestEntry bool, proj nodeAgentProjection, hasProj bool) string {
 	if hasDigestEntry {
-		if state := strings.TrimSpace(digest.ProcessState); state != "" {
+		if state := DigestTurnQuery(digest).ProcessState; state != "" {
 			return state
 		}
 	}
 	if hasProj {
-		return strings.TrimSpace(proj.ProcessState)
+		return proj.Query().ProcessState
 	}
 	return ""
 }
@@ -463,10 +463,10 @@ func hasRealWork(digest nodewire.AgentDigest, hasDigestEntry bool, proj nodeAgen
 	if hasPendingDelivery {
 		return true
 	}
-	if hasDigestEntry && (digest.QueueDepth > 0 || digest.TurnActive) {
+	if hasDigestEntry && (digest.QueueDepth > 0 || DigestTurnQuery(digest).Active) {
 		return true
 	}
-	if hasProj && proj.TurnActive != nil && *proj.TurnActive {
+	if hasProj && proj.Query().Active {
 		return true
 	}
 	return false
@@ -627,10 +627,11 @@ func reconcilerCancelToken(digest nodewire.AgentDigest, hasDigest bool, proj nod
 		return "", "missing_turn_token"
 	}
 	if hasProj {
-		if proj.TurnActive != nil && !*proj.TurnActive {
+		inactive, changed := proj.TurnTokenConflict(token)
+		if inactive {
 			return "", "turn_inactive"
 		}
-		if pt := strings.TrimSpace(proj.TurnToken); pt != "" && pt != token {
+		if changed {
 			return "", "turn_changed"
 		}
 	}

@@ -150,19 +150,48 @@ func (v *NodeTurnView) ApplySnapshot(snap nodewire.AgentSnapshot) bool {
 // evidence (no turn-active type, TurnRev <= 0 and no BootID) are ignored and
 // return false; process state and ack freshness are never touched by events.
 func (v *NodeTurnView) ApplyEvent(ev nodewire.AgentEvent) bool {
-	var active *bool
-	switch ev.Type {
-	case protocol.EventTurnStarted:
-		active = boolPtrFlag(true)
-	case protocol.EventTurnFinished:
-		active = boolPtrFlag(false)
-	}
-	bootID := strings.TrimSpace(ev.BootID)
-	if active == nil && ev.TurnRev <= 0 && bootID == "" {
+	if !eventCarriesTurnEvidence(ev) {
 		return false
 	}
-	v.observeBoot(bootID)
-	return v.applyTurnActive(active, ev.TurnToken, ev.TurnRev, ev.EventSeq)
+	v.observeBoot(ev.BootID)
+	return v.applyTurnActive(eventTurnActive(ev), ev.TurnToken, ev.TurnRev, ev.EventSeq)
+}
+
+// eventTurnActive maps an agent event type to its active-turn transition:
+// turn.started -> true, turn.finished -> false, any other event -> nil.
+func eventTurnActive(ev nodewire.AgentEvent) *bool {
+	switch ev.Type {
+	case protocol.EventTurnStarted:
+		return boolPtrFlag(true)
+	case protocol.EventTurnFinished:
+		return boolPtrFlag(false)
+	}
+	return nil
+}
+
+// eventCarriesTurnEvidence reports whether an agent event carries turn/order
+// evidence a NodeTurnView folds: a turn transition, a TurnRev or a BootID.
+// Events without it must not create or reset a projection.
+func eventCarriesTurnEvidence(ev nodewire.AgentEvent) bool {
+	return eventTurnActive(ev) != nil || ev.TurnRev > 0 || strings.TrimSpace(ev.BootID) != ""
+}
+
+// AckProcessState resolves the process state a node.ack reports: the explicit
+// ProcessState, or the legacy command-kind default when an old node omits it
+// (start/deliver -> active, stop -> stopped, any other command -> "" meaning
+// "unchanged").
+func AckProcessState(ack nodewire.Ack, frameType string) string {
+	state := strings.TrimSpace(ack.ProcessState)
+	if state != "" {
+		return state
+	}
+	switch frameType {
+	case nodewire.TypeAgentStart, nodewire.TypeAgentDeliver:
+		return nodewire.ProcessStateActive
+	case nodewire.TypeAgentStop:
+		return nodewire.ProcessStateStopped
+	}
+	return ""
 }
 
 // ApplyAck folds one successful node.ack into the view and reports whether it
@@ -175,16 +204,7 @@ func (v *NodeTurnView) ApplyAck(ack nodewire.Ack, frameType string, at time.Time
 		return false
 	}
 	v.observeBoot(ack.BootID)
-	state := strings.TrimSpace(ack.ProcessState)
-	if state == "" {
-		switch frameType {
-		case nodewire.TypeAgentStart, nodewire.TypeAgentDeliver:
-			state = nodewire.ProcessStateActive
-		case nodewire.TypeAgentStop:
-			state = nodewire.ProcessStateStopped
-		}
-	}
-	if state != "" {
+	if state := AckProcessState(ack, frameType); state != "" {
 		v.ProcessState = state
 	}
 	// A successful ack echoes the applied seq (duplicate-seq acks echo the row
@@ -200,6 +220,42 @@ func (v *NodeTurnView) ApplyAck(ack nodewire.Ack, frameType string, at time.Time
 	v.applyTurnActive(ack.TurnActive, ack.TurnToken, ack.TurnRev, ack.EventSeq)
 	v.LastAckedAt = at
 	return true
+}
+
+// DigestTurnQuery projects one node heartbeat digest's turn/process facts onto
+// the same query shape a NodeTurnView answers. A digest carries no BootID and
+// reports TurnActive as a plain bool (old nodes omit it): an active digest is
+// authoritative active evidence (Known=true), while an inactive digest is only
+// "not active" (Known=false) and never an explicit inactive report.
+func DigestTurnQuery(digest nodewire.AgentDigest) NodeTurnQuery {
+	q := NodeTurnQuery{ProcessState: strings.TrimSpace(digest.ProcessState)}
+	if digest.TurnActive {
+		q.Known = true
+		q.Active = true
+		q.Token = strings.TrimSpace(digest.TurnToken)
+	}
+	return q
+}
+
+// StoredToken returns the view's stored turn token (trimmed) regardless of
+// Known/Active. It exists for the ack-result fallback, which reports the
+// projection's token when the ack itself carried none.
+func (v NodeTurnView) StoredToken() string {
+	return strings.TrimSpace(v.TurnToken)
+}
+
+// TurnTokenConflict reports whether a conditional cancel bound to token must
+// be skipped: inactive is true when the view is explicitly inactive (the turn
+// already ended), changed is true when the view's stored token proves a
+// different (newer) turn has started.
+func (v NodeTurnView) TurnTokenConflict(token string) (inactive, changed bool) {
+	if v.TurnActive != nil && !*v.TurnActive {
+		return true, false
+	}
+	if pt := strings.TrimSpace(v.TurnToken); pt != "" && pt != strings.TrimSpace(token) {
+		return false, true
+	}
+	return false, false
 }
 
 // applyTurnActive applies one turn-active update with (TurnRev, TurnSeq)
