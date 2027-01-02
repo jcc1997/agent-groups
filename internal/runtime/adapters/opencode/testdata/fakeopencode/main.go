@@ -295,6 +295,8 @@ func (s *fakeServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.handlePrompt(w, r, parts[1])
 	case len(parts) == 3 && parts[0] == "session" && parts[2] == "interrupt" && r.Method == http.MethodPost:
 		s.handleInterrupt(w, r, parts[1])
+	case len(parts) == 3 && parts[0] == "session" && parts[2] == "compact" && r.Method == http.MethodPost:
+		s.handleCompact(w, r, parts[1])
 	case len(parts) == 5 && parts[0] == "session" && parts[2] == "permission" && parts[4] == "reply" && r.Method == http.MethodPost:
 		s.handlePermissionReply(w, r, parts[1], parts[3])
 	default:
@@ -489,6 +491,62 @@ func (s *fakeServer) handleInterrupt(w http.ResponseWriter, r *http.Request, sid
 		rt.once.Do(func() { close(rt.interrupt) })
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{"sessionID": sid}})
+}
+
+// handleCompact mirrors POST /api/session/{id}/compact (session.compact): it
+// accepts a Session.Inbox.Compaction item (200) and then reports the
+// summarisation over SSE as session.compaction.started / .delta / .ended, or
+// session.compaction.failed.
+//
+// Env knobs:
+//
+//	FAKE_OPENCODE_COMPACT_ERROR=1      reject the request with HTTP 500
+//	FAKE_OPENCODE_COMPACT_FAIL=1       emit session.compaction.failed
+//	FAKE_OPENCODE_COMPACT_HANG=1       accept but never emit ended/failed
+//	FAKE_OPENCODE_COMPACT_HOLD_MS=<n>  delay before emitting the compaction events
+func (s *fakeServer) handleCompact(w http.ResponseWriter, r *http.Request, sid string) {
+	s.record(record{"type": "session_compact", "sessionID": sid})
+	s.mu.Lock()
+	_, sessionOK := s.state.Sessions[sid]
+	s.mu.Unlock()
+	if !sessionOK {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"_tag":"SessionNotFoundError","message":"session not found"}`))
+		return
+	}
+	if os.Getenv("FAKE_OPENCODE_COMPACT_ERROR") == "1" {
+		s.record(record{"type": "session_compact_rejected", "sessionID": sid})
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"_tag":"InternalError","message":"compact rejected"}`))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": map[string]any{
+		"id": "msg_compact_fake", "sessionID": sid, "type": "compaction",
+		"payload": map[string]any{}, "delivery": "steer",
+	}})
+	go func() {
+		if ms := envInt("FAKE_OPENCODE_COMPACT_HOLD_MS"); ms > 0 {
+			time.Sleep(time.Duration(ms) * time.Millisecond)
+		}
+		s.emit(sid, "session.compaction.started", map[string]any{
+			"sessionID": sid, "reason": "manual", "inputID": "msg_compact_fake",
+		})
+		if os.Getenv("FAKE_OPENCODE_COMPACT_HANG") == "1" {
+			return
+		}
+		if os.Getenv("FAKE_OPENCODE_COMPACT_FAIL") == "1" {
+			s.emit(sid, "session.compaction.failed", map[string]any{
+				"sessionID": sid, "reason": "manual",
+				"error": map[string]any{"type": "compaction.failed", "message": "summarisation failed"},
+			})
+			return
+		}
+		s.emit(sid, "session.compaction.delta", map[string]any{"sessionID": sid, "text": "## summary"})
+		s.emit(sid, "session.compaction.ended", map[string]any{
+			"sessionID": sid, "reason": "manual", "model": map[string]any{"providerID": "opencode", "id": "fake"},
+			"text": "## summary",
+		})
+	}()
 }
 
 func (s *fakeServer) handlePermissionReply(w http.ResponseWriter, r *http.Request, sid, requestID string) {
