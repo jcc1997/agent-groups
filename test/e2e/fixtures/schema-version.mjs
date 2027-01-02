@@ -1,2 +1,4 @@
 // Independent contract for both /meta and SQLite PRAGMA user_version.
-export const EXPECTED_SCHEMA_VERSION = 108;
+// Bump this together with the migration (guarded by
+// internal/infra/sqlite/schema_version_fixture_test.go).
+export const EXPECTED_SCHEMA_VERSION = 109;
