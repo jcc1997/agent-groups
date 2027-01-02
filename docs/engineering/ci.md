@@ -290,6 +290,7 @@ Review 结论固定写三句，并保留未验证项：
 | `scripts/**`、`Makefile`、`test/architecture/**`、`.github/workflows/**` | `go test ./test/architecture -count=1`；helper 自测：`bash scripts/test-<name>.sh`（`test-bootstrap-watch.sh`、`test-dev-watch.sh`、`test-deploy-backup.sh`、`test-dev-task-scripts.sh`） | 改门禁语义：候选版本门禁 跑 `make check` 与对应 `make verify` 阶段；CI/workflow 改动按上方「CI 和发布」做隔离演练 |
 | `scripts/preview/**`、`deploy/preview/**`、`test/preview/**` | `bash test/preview/preview_test.sh` | 需在 preview 宿主验证的 → 候选版本门禁 |
 | `test/e2e/**`（harness/helpers/单 spec） | 改到的单条 spec + `node --check <改过的 .mjs>`；`helpers.mjs`/`playwright.config.ts` 改动跑 1–2 条代表 spec | 全量 `make e2e` → 候选版本门禁 一次 |
+| `docs/**`、根 `*.md`（文档） | `go test ./internal/domain/agents -run 'TestDocsIA' -count=1`（docs IA 边界契约：不得出现内部标记/日期、仓库相对链接不悬空、skill 列表一致、内部文档不入库、规则锚点）；`make gate` 对 docs-only 自动跑 `docs-ia`，混合改动也会追加这一步 | 整包 `make check` / `make verify` → 候选版本门禁 |
 
 - **轻量**（task 内必跑）：对应包的 `gofmt`/`go vet`、`pnpm typecheck`、单包/单文件单测、单条 e2e spec、helper 自测脚本。
 - **重型**（不在 task 里跑）：`go test ./...`、整包 `go test ./internal/app`、`make test-race`、`make test-contract`、`make test-distributed`、`make e2e`、`make check`、`make verify`——放行后由 gate owner 在唯一集成分支跑一次，日志留 SHA/命令/结果/耗时；同 SHA 同命令直接复用，不重复跑。
@@ -441,7 +442,7 @@ awk -F'\t' 'NR>1{c[$10]++} END{for(k in c) printf "%s=%d\n", k, c[k]}' .dev/evid
 
 行为与证据：
 
-- **跳过**：`plan.skipped=true` 或 `plan` 为空时打印 `skipReason` 并退出 0（例如只改文档且无对应检查）。
+- **跳过**：`plan.skipped=true` 或 `plan` 为空时打印 `skipReason` 并退出 0（例如没有任何改动文件）。只改文档（`docs/**` 或根 `*.md`）**不再跳过**：`plan` 里是 `docs-ia`（`go test ./internal/domain/agents -run 'TestDocsIA' -count=1`，几秒）；文档与代码混合改动也会在原有 plan 后追加 `docs-ia`。
 - **执行**：按 `plan` 顺序逐条跑；每条命令都经 `bash scripts/heavy-gate.sh run --owner <owner> --label gate -- bash -c '<command>'` 走机器级互斥门禁（本地与 CI 一致；`owner` 取 `AG_AGENT_ID`，默认 `gate`）。用非 login shell `bash -c` 保留调用方 PATH（login shell 的 `/etc/profile` `path_helper` 会把 `/opt/homebrew/bin` 排到前面、丢掉 fnm/Node 24）；本地 macOS 先 `. .dev/env.sh` 再 `make gate`。某条失败立即停止并原样返回非零（fail-fast），不再启动后续检查。
 - **记录**：每条检查结束后向 `.dev/evidence/gates/records.tsv` 追加一行 TSV（列顺序见「门禁记录与度量」：`time sha layer gate command result duration_s owner load classify evidence`；`layer=pr`，通过 `classify=clean`；失败按退出码分类：heavy-gate 排队超时 exit 124 → `gate-timeout`、`--no-wait` 被拒 exit 75 → `gate-busy`、其它非 0 → `product-fail`，`result` 仍记 `passed`/`failed`），同时把输出写到 `.dev/evidence/gates/<YYYYMMDDTHHMMSSZ>-<sha12>-<gate>.log`（`sha` 为 `git rev-parse HEAD` 的 40 位值，`load` 为开始时的 1 分钟 load average）。
 - **汇总**：结束时打印 `check / result / duration_s` 汇总表与总耗时（失败时打印已跑项后以非零退出）。
