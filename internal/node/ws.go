@@ -306,7 +306,7 @@ func (c *Client) readLoop(ctx context.Context, cfg Config, conn *websocket.Conn,
 			continue
 		}
 		switch frame.Type {
-		case nodewire.TypeAgentStart, nodewire.TypeAgentDeliver, nodewire.TypeAgentStop, nodewire.TypeAgentCancel, nodewire.TypeToolOutputWrite:
+		case nodewire.TypeAgentStart, nodewire.TypeAgentDeliver, nodewire.TypeAgentStop, nodewire.TypeAgentCancel, nodewire.TypeAgentCompact, nodewire.TypeToolOutputWrite:
 			reply := func(f nodewire.Frame) error { return writer.write(ctx, f) }
 			if exec == nil {
 				payload, _ := json.Marshal(nodewire.Ack{
@@ -388,6 +388,13 @@ func (c *Client) readLoop(ctx context.Context, cfg Config, conn *websocket.Conn,
 
 		case nodewire.TypeNodeWelcome:
 			// Already consumed before the read loop started; ignore duplicates.
+
+		default:
+			// Forward compatibility: an unknown (or newer-hub) frame is ignored
+			// rather than killing the connection, but surface it so a dropped
+			// command is diagnosable instead of silently timing out at the Hub
+			// (#149: hub.agent.compact was dropped here before it was wired).
+			slog.Warn("node ignoring unsupported hub frame", "type", frame.Type, "frameId", frame.ID)
 		}
 	}
 }
