@@ -49,13 +49,16 @@ const withTempDir = (fn) => {
   }
 };
 
-check('docs-only change is skipped with empty plan', () => {
+check('docs-only change runs the docs IA boundary contract', () => {
   const out = buildPlan(['docs/engineering/ci.md', 'README.md', 'docs/README.md']);
-  assert.equal(out.skipped, true);
+  assert.equal(out.skipped, false);
   assert.deepEqual(out.modules, [DOCS_MODULE]);
   assert.equal(out.fallback, null);
-  assert.ok(out.skipReason.length > 0, 'skipReason should be set');
-  assert.deepEqual(out.plan, []);
+  assert.equal(out.skipReason, '');
+  assert.deepEqual(planIds(out.plan), ['docs-ia']);
+  const step = out.plan[0];
+  assert.equal(step.command, "go test ./internal/domain/agents -run 'TestDocsIA' -count=1");
+  assert.ok(step.reason.includes('docs-only'), step.reason);
 });
 
 check('empty change set is skipped', () => {
@@ -68,7 +71,7 @@ check('docs + code mix is not skipped and docs do not add a module', () => {
   const out = buildPlan(['docs/engineering/ci.md', 'internal/hub/x.go']);
   assert.equal(out.skipped, false);
   assert.deepEqual(out.modules, ['hub']);
-  assert.deepEqual(planIds(out.plan), ['go-test-hub', 'go-test-race-hub']);
+  assert.deepEqual(planIds(out.plan), ['go-test-hub', 'go-test-race-hub', 'docs-ia']);
 });
 
 check('single web component test: single-file vitest + typecheck', () => {
@@ -270,10 +273,27 @@ check('no race/starter contract on unrelated web, sqlite or scripts changes', ()
   );
 });
 
-check('docs-only change still skips (no race/starter checks)', () => {
+check('docs-only change schedules only docs-ia (no race/starter/e2e/distributed)', () => {
   const out = buildPlan(['docs/engineering/ci.md']);
-  assert.equal(out.skipped, true);
-  assert.deepEqual(out.plan, []);
+  assert.equal(out.skipped, false);
+  assert.deepEqual(planIds(out.plan), ['docs-ia']);
+});
+
+check('docs IA contract: #405 / #411 docs-only replays schedule docs-ia', () => {
+  // #405 (docs/compact.md) and #411 (docs/engineering/frontend-test-strategy.md)
+  // both merged with an empty plan and turned main's TestDocsIA red.
+  for (const files of [['docs/compact.md'], ['docs/engineering/frontend-test-strategy.md']]) {
+    const out = buildPlan(files);
+    assert.equal(out.skipped, false, files.join(','));
+    assert.deepEqual(out.modules, [DOCS_MODULE], files.join(','));
+    assert.deepEqual(planIds(out.plan), ['docs-ia'], files.join(','));
+    const step = out.plan[0];
+    assert.equal(step.command, "go test ./internal/domain/agents -run 'TestDocsIA' -count=1");
+    assert.ok(step.reason.includes('docs-only'), step.reason);
+  }
+  // root markdown goes the same way; unrelated code never adds docs-ia
+  assert.deepEqual(planIds(buildPlan(['SECURITY.md']).plan), ['docs-ia']);
+  assert.equal(planFor(buildPlan(['internal/hub/x.go']).plan, 'docs-ia'), undefined);
 });
 
 const e2eImpactStep = (plan) => planFor(plan, 'e2e-impact');
