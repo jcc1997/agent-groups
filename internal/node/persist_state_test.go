@@ -48,7 +48,7 @@ func newPersistTestExecutor(t *testing.T) (*Executor, string, *lockedBuffer) {
 
 func seedAgentState(exec *Executor, agentID string, seq int64, sessionID string) {
 	exec.mu.Lock()
-	exec.agents[agentID] = &agentRuntimeState{
+	exec.agents[agentID] = &AgentRuntimeState{
 		processState:   nodewire.ProcessStateActive,
 		sessionID:      sessionID,
 		lastAppliedSeq: seq,

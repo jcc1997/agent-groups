@@ -541,8 +541,8 @@ func TestAgentRecoveryActionRequiresRealWork(t *testing.T) {
 	active := nodewire.AgentDigest{AgentID: "ag-1", ProcessState: nodewire.ProcessStateActive}
 	queued := nodewire.AgentDigest{AgentID: "ag-1", ProcessState: nodewire.ProcessStateSleeping, QueueDepth: 2}
 	activeTurn := nodewire.AgentDigest{AgentID: "ag-1", ProcessState: nodewire.ProcessStateSleeping, TurnActive: true, TurnToken: "turn-1"}
-	projSleeping := nodeAgentProjection{ProcessState: nodewire.ProcessStateSleeping}
-	projStopped := nodeAgentProjection{ProcessState: nodewire.ProcessStateStopped}
+	projSleeping := nodeAgentProjection{NodeTurnView: NodeTurnView{ProcessState: nodewire.ProcessStateSleeping}}
+	projStopped := nodeAgentProjection{NodeTurnView: NodeTurnView{ProcessState: nodewire.ProcessStateStopped}}
 
 	cases := []struct {
 		name      string
