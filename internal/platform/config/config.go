@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/BurntSushi/toml"
 )
@@ -25,6 +26,8 @@ type Config struct {
 	Onboarding Onboarding `toml:"onboarding" json:"onboarding"`
 	// Prompts holds global prompt-layer overrides; empty = built-in text.
 	Prompts Prompts `toml:"prompts" json:"prompts"`
+	// Patrol holds the automatic patrol loop settings (#148).
+	Patrol Patrol `toml:"patrol" json:"patrol"`
 }
 
 // Prompts holds instance-wide overrides for the platform/role prompt layers.
@@ -89,6 +92,22 @@ type Health struct {
 	AgentSilentAutoCancel bool `toml:"agent_silent_auto_cancel" json:"agentSilentAutoCancel"`
 }
 
+// Patrol holds the automatic patrol (auto-watch) settings (#148).
+type Patrol struct {
+	Enabled                   bool   `toml:"enabled" json:"enabled"`
+	IntervalSeconds           int    `toml:"interval_seconds" json:"intervalSeconds"`
+	CooldownSeconds           int    `toml:"cooldown_seconds" json:"cooldownSeconds"`
+	QuietWindow               string `toml:"quiet_window" json:"quietWindow"`
+	ReadyAfterSeconds         int    `toml:"ready_after_seconds" json:"readyAfterSeconds"`
+	TaskIdleAfterSeconds      int    `toml:"task_idle_after_seconds" json:"taskIdleAfterSeconds"`
+	TaskStaleAfterSeconds     int    `toml:"task_stale_after_seconds" json:"taskStaleAfterSeconds"`
+	PendingAfterSeconds       int    `toml:"pending_after_seconds" json:"pendingAfterSeconds"`
+	AgentAfterSeconds         int    `toml:"agent_after_seconds" json:"agentAfterSeconds"`
+	NoticeBacklogCount        int    `toml:"notice_backlog_count" json:"noticeBacklogCount"`
+	NoticeBacklogAfterSeconds int    `toml:"notice_backlog_after_seconds" json:"noticeBacklogAfterSeconds"`
+	ReleaseAfterSeconds       int    `toml:"release_after_seconds" json:"releaseAfterSeconds"`
+}
+
 // Default returns the default configuration.
 func Default() Config {
 	return Config{
@@ -105,6 +124,20 @@ func Default() Config {
 		Autogit:    Autogit{Enabled: true, DebounceMs: 5000},
 		Health:     Health{AgentSilentAutoCancel: false},
 		Onboarding: Onboarding{Completed: false},
+		Patrol: Patrol{
+			Enabled:                   true,
+			IntervalSeconds:           300,
+			CooldownSeconds:           3600,
+			QuietWindow:               "",
+			ReadyAfterSeconds:         1800,
+			TaskIdleAfterSeconds:      900,
+			TaskStaleAfterSeconds:     7200,
+			PendingAfterSeconds:       1800,
+			AgentAfterSeconds:         600,
+			NoticeBacklogCount:        5,
+			NoticeBacklogAfterSeconds: 1800,
+			ReleaseAfterSeconds:       1800,
+		},
 	}
 }
 
@@ -150,6 +183,20 @@ completed = false
 role_leader = ""
 role_niuma = ""
 role_cos = ""
+
+[patrol]
+enabled = true
+interval_seconds = 300
+cooldown_seconds = 3600
+quiet_window = ""
+ready_after_seconds = 1800
+task_idle_after_seconds = 900
+task_stale_after_seconds = 7200
+pending_after_seconds = 1800
+agent_after_seconds = 600
+notice_backlog_count = 5
+notice_backlog_after_seconds = 1800
+release_after_seconds = 1800
 `
 
 // WriteDefault writes the default config template to path (0600).
@@ -260,5 +307,90 @@ func (c *Config) Validate() error {
 	if c.Tmp.MaxPerAgentMB < 1 {
 		return fmt.Errorf("tmp.max_per_agent_mb must be >= 1")
 	}
+	if err := c.Patrol.Validate(); err != nil {
+		return err
+	}
 	return nil
+}
+
+// Validate checks the patrol thresholds and the quiet window format.
+func (p Patrol) Validate() error {
+	if p.IntervalSeconds < 1 {
+		return fmt.Errorf("patrol.interval_seconds must be >= 1")
+	}
+	if p.CooldownSeconds < 0 {
+		return fmt.Errorf("patrol.cooldown_seconds must be >= 0")
+	}
+	if p.ReadyAfterSeconds < 1 {
+		return fmt.Errorf("patrol.ready_after_seconds must be >= 1")
+	}
+	if p.TaskIdleAfterSeconds < 1 {
+		return fmt.Errorf("patrol.task_idle_after_seconds must be >= 1")
+	}
+	if p.TaskStaleAfterSeconds < 1 {
+		return fmt.Errorf("patrol.task_stale_after_seconds must be >= 1")
+	}
+	if p.PendingAfterSeconds < 1 {
+		return fmt.Errorf("patrol.pending_after_seconds must be >= 1")
+	}
+	if p.AgentAfterSeconds < 1 {
+		return fmt.Errorf("patrol.agent_after_seconds must be >= 1")
+	}
+	if p.NoticeBacklogCount < 1 {
+		return fmt.Errorf("patrol.notice_backlog_count must be >= 1")
+	}
+	if p.NoticeBacklogAfterSeconds < 1 {
+		return fmt.Errorf("patrol.notice_backlog_after_seconds must be >= 1")
+	}
+	if p.ReleaseAfterSeconds < 1 {
+		return fmt.Errorf("patrol.release_after_seconds must be >= 1")
+	}
+	if err := validateQuietWindow(p.QuietWindow); err != nil {
+		return fmt.Errorf("patrol.quiet_window: %w", err)
+	}
+	return nil
+}
+
+// validateQuietWindow accepts "" (disabled) or "HH:MM-HH:MM" within a single
+// day where the start and end differ (an end before the start means the window
+// crosses midnight and is valid).
+func validateQuietWindow(v string) error {
+	if v == "" {
+		return nil
+	}
+	start, end, ok := strings.Cut(v, "-")
+	if !ok {
+		return fmt.Errorf("must be empty or HH:MM-HH:MM, got %q", v)
+	}
+	startAt, err := parseClock(start)
+	if err != nil {
+		return fmt.Errorf("invalid start time %q", start)
+	}
+	endAt, err := parseClock(end)
+	if err != nil {
+		return fmt.Errorf("invalid end time %q", end)
+	}
+	if startAt == endAt {
+		return fmt.Errorf("start and end must differ, got %q", v)
+	}
+	return nil
+}
+
+// parseClock parses a strict HH:MM (two digits each, 00:00–23:59) into minutes
+// since midnight.
+func parseClock(s string) (int, error) {
+	if len(s) != 5 || s[2] != ':' {
+		return 0, fmt.Errorf("not HH:MM")
+	}
+	for _, i := range []int{0, 1, 3, 4} {
+		if s[i] < '0' || s[i] > '9' {
+			return 0, fmt.Errorf("not HH:MM")
+		}
+	}
+	hour := int(s[0]-'0')*10 + int(s[1]-'0')
+	minute := int(s[3]-'0')*10 + int(s[4]-'0')
+	if hour > 23 || minute > 59 {
+		return 0, fmt.Errorf("out of range")
+	}
+	return hour*60 + minute, nil
 }

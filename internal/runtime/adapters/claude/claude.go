@@ -475,6 +475,7 @@ var fallbackPlatformTools = []string{
 	"knowledge_append", "knowledge_delete", "knowledge_list",
 	"knowledge_read", "knowledge_search", "knowledge_write",
 	"lead_time", "metrics_query", "no_reply", "node_list", "notice_list", "page_router",
+	"patrol_run_end", "patrol_run_start", "patrol_status",
 	"platform_skills_resync", "playbook_read", "playbook_update",
 	"project_create", "project_list", "project_read", "project_update",
 	"request_withdraw",

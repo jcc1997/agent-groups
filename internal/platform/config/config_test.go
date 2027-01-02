@@ -184,3 +184,114 @@ func TestPromptsDefaultsAndSave(t *testing.T) {
 		t.Fatalf("loaded prompts = %+v unknown=%v", loaded.Prompts, unknown)
 	}
 }
+
+func TestPatrolDefaults(t *testing.T) {
+	p := Default().Patrol
+	want := Patrol{
+		Enabled:                   true,
+		IntervalSeconds:           300,
+		CooldownSeconds:           3600,
+		QuietWindow:               "",
+		ReadyAfterSeconds:         1800,
+		TaskIdleAfterSeconds:      900,
+		TaskStaleAfterSeconds:     7200,
+		PendingAfterSeconds:       1800,
+		AgentAfterSeconds:         600,
+		NoticeBacklogCount:        5,
+		NoticeBacklogAfterSeconds: 1800,
+		ReleaseAfterSeconds:       1800,
+	}
+	if p != want {
+		t.Fatalf("patrol defaults = %+v, want %+v", p, want)
+	}
+	if !strings.Contains(DefaultTOML, "[patrol]") {
+		t.Fatalf("DefaultTOML missing [patrol] block")
+	}
+}
+
+func TestPatrolLoadMissingSectionFallsBackToDefaults(t *testing.T) {
+	// A config file without a [patrol] section must load the defaults (enabled=true).
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(path, []byte("[server]\nhost = \"127.0.0.1\"\nport = 4517\n"), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	cfg, _, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !cfg.Patrol.Enabled {
+		t.Fatalf("missing [patrol] section: enabled = false, want true")
+	}
+	if cfg.Patrol != Default().Patrol {
+		t.Fatalf("missing [patrol] section = %+v, want defaults %+v", cfg.Patrol, Default().Patrol)
+	}
+}
+
+func TestPatrolLoadRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	if err := WriteDefault(path); err != nil {
+		t.Fatalf("WriteDefault: %v", err)
+	}
+	cfg, unknown, err := Load(path)
+	if err != nil || len(unknown) != 0 {
+		t.Fatalf("Load default: err=%v unknown=%v", err, unknown)
+	}
+	cfg.Patrol.Enabled = false
+	cfg.Patrol.IntervalSeconds = 60
+	cfg.Patrol.CooldownSeconds = 0
+	cfg.Patrol.QuietWindow = "22:30-07:15"
+	cfg.Patrol.NoticeBacklogCount = 3
+	if err := Save(path, cfg); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	reloaded, unknown, err := Load(path)
+	if err != nil || len(unknown) != 0 {
+		t.Fatalf("reload: err=%v unknown=%v", err, unknown)
+	}
+	if reloaded.Patrol != cfg.Patrol {
+		t.Fatalf("reloaded patrol = %+v, want %+v", reloaded.Patrol, cfg.Patrol)
+	}
+}
+
+func TestPatrolValidateRejectsBadValues(t *testing.T) {
+	cases := map[string]func(*Config){
+		"interval 0":        func(c *Config) { c.Patrol.IntervalSeconds = 0 },
+		"interval negative": func(c *Config) { c.Patrol.IntervalSeconds = -5 },
+		"cooldown negative": func(c *Config) { c.Patrol.CooldownSeconds = -1 },
+		"ready_after 0":     func(c *Config) { c.Patrol.ReadyAfterSeconds = 0 },
+		"task_idle 0":       func(c *Config) { c.Patrol.TaskIdleAfterSeconds = 0 },
+		"task_stale 0":      func(c *Config) { c.Patrol.TaskStaleAfterSeconds = 0 },
+		"pending 0":         func(c *Config) { c.Patrol.PendingAfterSeconds = 0 },
+		"agent 0":           func(c *Config) { c.Patrol.AgentAfterSeconds = 0 },
+		"backlog after 0":   func(c *Config) { c.Patrol.NoticeBacklogAfterSeconds = 0 },
+		"release 0":         func(c *Config) { c.Patrol.ReleaseAfterSeconds = 0 },
+		"backlog count 0":   func(c *Config) { c.Patrol.NoticeBacklogCount = 0 },
+		"quiet no dash":     func(c *Config) { c.Patrol.QuietWindow = "22:00" },
+		"quiet bad hour":    func(c *Config) { c.Patrol.QuietWindow = "24:00-07:00" },
+		"quiet bad shape":   func(c *Config) { c.Patrol.QuietWindow = "22:00-7:00" },
+		"quiet equal":       func(c *Config) { c.Patrol.QuietWindow = "08:00-08:00" },
+		"quiet empty side":  func(c *Config) { c.Patrol.QuietWindow = "-07:00" },
+		"quiet no minutes":  func(c *Config) { c.Patrol.QuietWindow = "22-07" },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			cfg := Default()
+			mutate(&cfg)
+			if err := cfg.Validate(); err == nil {
+				t.Fatalf("Validate() = nil, want error")
+			}
+		})
+	}
+}
+
+func TestPatrolValidateAcceptsQuietWindows(t *testing.T) {
+	for _, window := range []string{"", "00:00-23:59", "22:00-07:00", "07:00-22:00", "23:59-00:00"} {
+		cfg := Default()
+		cfg.Patrol.QuietWindow = window
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("Validate(quiet_window=%q) = %v, want nil", window, err)
+		}
+	}
+}

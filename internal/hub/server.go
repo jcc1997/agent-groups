@@ -189,6 +189,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/watchdogs", s.requireBoss(http.HandlerFunc(s.handleCreateWatchdog)))
 	mux.Handle("PATCH /api/v1/watchdogs/{id}", s.requireBoss(http.HandlerFunc(s.handlePatchWatchdog)))
 	mux.Handle("DELETE /api/v1/watchdogs/{id}", s.requireBoss(http.HandlerFunc(s.handleDeleteWatchdog)))
+	// #148 automatic patrol status (requireBoss; same read model as the
+	// CoS-only patrol_status MCP tool).
+	mux.Handle("GET /api/v1/patrol/status", s.requireBoss(http.HandlerFunc(s.handlePatrolStatus)))
 	mux.Handle("GET /api/v1/events", s.requireBoss(http.HandlerFunc(s.handleEvents)))
 	mux.Handle("POST /api/v1/ui/commands/{commandId}/result", s.requireBoss(http.HandlerFunc(s.handlePageCommandResult)))
 

@@ -158,7 +158,7 @@ check('race check: internal/app adds a bounded -race run (same -run prefix)', ()
   assert.deepEqual(out.modules, ['app']);
   const race = planFor(out.plan, 'go-test-race-app');
   assert.ok(race, `missing go-test-race-app in ${planIds(out.plan)}`);
-  assert.equal(race.command, "go test -race ./internal/app -run 'TestDelivery|TestM65|TestT4' -count=1");
+  assert.equal(race.command, "go test -race ./internal/app -run 'TestDelivery|TestM65|TestT4' -timeout 20m -count=1");
   // the plain (non-race) app check stays
   assert.ok(planFor(out.plan, 'go-test-app'), `missing go-test-app in ${planIds(out.plan)}`);
 });
@@ -184,10 +184,10 @@ check('race check: internal/app _test.go narrows to the Test funcs it defines', 
   const out = buildPlan(['internal/app/team_test.go'], { appTestNames: names });
   const race = planFor(out.plan, 'go-test-race-app');
   assert.ok(race, `missing go-test-race-app in ${planIds(out.plan)}`);
-  assert.equal(race.command, "go test -race ./internal/app -run '^(TestAlpha|TestBeta)$' -count=1");
+  assert.equal(race.command, "go test -race ./internal/app -run '^(TestAlpha|TestBeta)$' -timeout 20m -count=1");
   // without discovered names the appTestPrefix heuristic is the fallback
   const fallback = planFor(buildPlan(['internal/app/team_test.go']).plan, 'go-test-race-app');
-  assert.equal(fallback.command, "go test -race ./internal/app -run 'Test' -count=1");
+  assert.equal(fallback.command, "go test -race ./internal/app -run 'Test' -timeout 20m -count=1");
 });
 
 check('race check: mixed app source + _test.go unions prefix and test funcs', () => {
@@ -198,34 +198,34 @@ check('race check: mixed app source + _test.go unions prefix and test funcs', ()
   assert.ok(race, `missing go-test-race-app in ${planIds(out.plan)}`);
   assert.equal(
     race.command,
-    "go test -race ./internal/app -run 'TestDelivery|TestM65|TestT4|^(TestAlpha)$' -count=1",
+    "go test -race ./internal/app -run 'TestDelivery|TestM65|TestT4|^(TestAlpha)$' -timeout 20m -count=1",
   );
 });
 
 check('race check: node/hub add their package race run', () => {
   const node = buildPlan(['internal/node/ws.go']);
   assert.deepEqual(planIds(node.plan), ['go-test-node', 'go-test-race-node', 'test-distributed']);
-  assert.equal(planFor(node.plan, 'go-test-race-node').command, 'go test -race ./internal/node -count=1');
+  assert.equal(planFor(node.plan, 'go-test-race-node').command, 'go test -race ./internal/node -timeout 20m -count=1');
   const hub = buildPlan(['internal/hub/room_members_test.go']);
   assert.deepEqual(planIds(hub.plan), ['go-test-hub', 'go-test-race-hub']);
-  assert.equal(planFor(hub.plan, 'go-test-race-hub').command, 'go test -race ./internal/hub -count=1');
+  assert.equal(planFor(hub.plan, 'go-test-race-hub').command, 'go test -race ./internal/hub -timeout 20m -count=1');
 });
 
 check('race check: runtime narrows to touched adapter, shared files widen to internal/runtime', () => {
   const claude = buildPlan(['internal/runtime/adapters/claude/claude.go']);
   assert.equal(
     planFor(claude.plan, 'go-test-race-runtime').command,
-    'go test -race ./internal/runtime/adapters/claude -count=1',
+    'go test -race ./internal/runtime/adapters/claude -timeout 20m -count=1',
   );
   const shared = buildPlan(['internal/runtime/compact.go']);
   assert.equal(
     planFor(shared.plan, 'go-test-race-runtime').command,
-    'go test -race ./internal/runtime -count=1',
+    'go test -race ./internal/runtime -timeout 20m -count=1',
   );
   const util = buildPlan(['internal/runtime/adapters/adapterutil/turn_engine.go']);
   assert.equal(
     planFor(util.plan, 'go-test-race-runtime').command,
-    'go test -race ./internal/runtime -count=1',
+    'go test -race ./internal/runtime -timeout 20m -count=1',
   );
 });
 
@@ -896,7 +896,7 @@ check('CLI --json contract against a temp git repo', () => {
       { id: 'go-test-hub', command: 'go test ./internal/hub -count=1', reason: 'internal/hub changed' },
       {
         id: 'go-test-race-hub',
-        command: 'go test -race ./internal/hub -count=1',
+        command: 'go test -race ./internal/hub -timeout 20m -count=1',
         reason: 'internal/hub changed: package race run',
       },
     ]);

@@ -475,9 +475,11 @@ export function extractGoTestFuncNames(source) {
 
 // racePackages reports the bounded `go test -race` targets for changed
 // concurrency-sensitive packages. app is narrowed by the same -run prefixes
-// as the normal app check (full `-race ./internal/app` is ~6 min); changed
-// app *_test.go files are narrowed to the Test funcs they define. node and
-// hub run their own package; runtime runs the touched adapter package(s) or
+// as the normal app check (full `-race ./internal/app` is now ~10 min, right
+// at go test's default 10m timeout, so every race command below passes
+// `-timeout 20m` like the Makefile's test-race target); changed app *_test.go
+// files are narrowed to the Test funcs they define. node and hub run their
+// own package; runtime runs the touched adapter package(s) or
 // `./internal/runtime` when shared runtime files changed.
 export function planRaceChecks(rawFiles, context = {}) {
   const files = rawFiles.map(normalize).filter(Boolean).sort();
@@ -498,21 +500,21 @@ export function planRaceChecks(rawFiles, context = {}) {
     const prefixes = [...parts].sort().join('|');
     out.push({
       id: 'go-test-race-app',
-      command: `go test -race ./internal/app -run '${prefixes}' -count=1`,
+      command: `go test -race ./internal/app -run '${prefixes}' -timeout 20m -count=1`,
       reason: `internal/app changed (${appFiles.join(', ')}): affected app tests under -race`,
     });
   }
   if (files.some((f) => /^internal\/node\//.test(f))) {
     out.push({
       id: 'go-test-race-node',
-      command: 'go test -race ./internal/node -count=1',
+      command: 'go test -race ./internal/node -timeout 20m -count=1',
       reason: 'internal/node changed: package race run',
     });
   }
   if (files.some((f) => /^internal\/hub\//.test(f))) {
     out.push({
       id: 'go-test-race-hub',
-      command: 'go test -race ./internal/hub -count=1',
+      command: 'go test -race ./internal/hub -timeout 20m -count=1',
       reason: 'internal/hub changed: package race run',
     });
   }
@@ -528,7 +530,7 @@ export function planRaceChecks(rawFiles, context = {}) {
     const targets = shared || pkgs.size === 0 ? ['./internal/runtime'] : [...pkgs].sort();
     out.push({
       id: 'go-test-race-runtime',
-      command: `go test -race ${targets.join(' ')} -count=1`,
+      command: `go test -race ${targets.join(' ')} -timeout 20m -count=1`,
       reason: `internal/runtime changed (${runtimeFiles.join(', ')}): race run (${targets.join(' ')})`,
     });
   }
