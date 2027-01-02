@@ -26,7 +26,7 @@ func newToolOutputExecutor(t *testing.T, agentIDs ...string) (*Executor, string)
 	t.Cleanup(func() { _ = exec.Close() })
 	exec.mu.Lock()
 	for _, id := range agentIDs {
-		exec.agents[id] = &agentRuntimeState{}
+		exec.agents[id] = &AgentRuntimeState{}
 	}
 	exec.mu.Unlock()
 	return exec, root

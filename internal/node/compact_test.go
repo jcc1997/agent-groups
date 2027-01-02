@@ -129,7 +129,7 @@ func TestExecutorCompactWakesSleepingAgent(t *testing.T) {
 	stub.sessions[agentID] = "sess-sleeper"
 	stub.stubBackend.mu.Unlock()
 	exec.mu.Lock()
-	exec.agents[agentID] = &agentRuntimeState{
+	exec.agents[agentID] = &AgentRuntimeState{
 		processState: nodewire.ProcessStateSleeping,
 		hasSpec:      true,
 		sessionID:    "sess-sleeper",
@@ -163,7 +163,7 @@ func TestExecutorCompactRejectsStoppedAgent(t *testing.T) {
 	exec := newCompactExecutor(t, stub)
 	const agentID = "agent-compact-stopped"
 	exec.mu.Lock()
-	exec.agents[agentID] = &agentRuntimeState{processState: nodewire.ProcessStateStopped, hasSpec: true}
+	exec.agents[agentID] = &AgentRuntimeState{processState: nodewire.ProcessStateStopped, hasSpec: true}
 	exec.mu.Unlock()
 
 	ack := dispatchAck(t, exec, compactFrame("cmd_compact_stopped", agentID))
