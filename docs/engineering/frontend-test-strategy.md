@@ -77,7 +77,7 @@
 3. `make check`（确认全量门禁）；
 4. 之后按第 3 节逐条做去重迁移，并用前后断言清单对比确认无关键断言丢失。
 
-## 6. 同 SHA 旧分步 vs `make test-frontend` 耗时/flake 对照（#113，2027-01-02）
+## 6. 同 SHA 旧分步 vs `make test-frontend` 耗时/flake 对照
 
 同一 SHA `a286a001`、同一台机器（Apple M4 Pro / 12 核 / 24GB、Node 24.22.3、pnpm 12.30.1）
 先后跑「旧分步流程」与「新 `make test-frontend`」一次，记录 wall-clock 与失败情况。
@@ -105,5 +105,5 @@
 - **复测条件**：空载（load < 4、无 heavy-gate holder）下重跑两遍取中位数，才能得到可信绝对耗时；
   本页数字仅作同窗口对照。
 - **证据**：旧流程 4 步 timing（build 126.5s / typecheck 67.4s / vitest 249.7s / e2e 1056.5s）
-  与新 `summary.json`（`.dev/test-frontend/20270102084312/`：build 198.767s / vitest 251.409s /
-  e2e 1032.253s / totalSec 1482.438）留存在该 SHA 的 PR 记录里。
+  与新 `summary.json`（`.dev/test-frontend/<timestamp>/`：build 198.767s / vitest 251.409s /
+  e2e 1032.253s / totalSec 1482.438）留存在该 SHA 的验证记录里。
