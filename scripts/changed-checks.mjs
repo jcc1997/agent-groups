@@ -678,6 +678,32 @@ export const E2E_IMPACT_RULES = [
       /^web\/src\/lib\/issueList\.ts$/,
     ],
   },
+  // #151 (alpha.29 verify): #148 bumped the sqlite migration to v109 but
+  // 09-restart / 11-migration-upgrade still pinned EXPECTED_SCHEMA_VERSION=108
+  // via test/e2e/fixtures/schema-version.mjs. pr-gate classified db.go as
+  // sqlite-domain only, so the schema-version e2e never ran. Map the migration
+  // surfaces to those two specs; keep it narrow so unrelated sqlite files
+  // (e.g. agents_rooms.go) still do not pull in e2e.
+  {
+    key: 'schema-version-restart',
+    spec: 'tests/09-restart.spec.mjs',
+    why: 'schema version / migration bump (restart meta)',
+    patterns: [
+      /^internal\/infra\/sqlite\/db\.go$/,
+      /^internal\/infra\/sqlite\/schema\.sql$/,
+      /^test\/e2e\/fixtures\/schema-version\.mjs$/,
+    ],
+  },
+  {
+    key: 'schema-version-migration-upgrade',
+    spec: 'tests/11-migration-upgrade.spec.mjs',
+    why: 'schema version / migration bump (migration upgrade)',
+    patterns: [
+      /^internal\/infra\/sqlite\/db\.go$/,
+      /^internal\/infra\/sqlite\/schema\.sql$/,
+      /^test\/e2e\/fixtures\/schema-version\.mjs$/,
+    ],
+  },
 ];
 
 const E2E_SPEC_TOKEN_RE = /tests\/[^\s'"]+\.spec\.[cm]?[jt]sx?/g;

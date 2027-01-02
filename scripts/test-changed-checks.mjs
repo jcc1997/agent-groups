@@ -417,6 +417,30 @@ check('e2e impact: project page / issue list paths select 34-project-status-filt
   }
 });
 
+check('e2e impact: sqlite schema/migration paths select 09-restart + 11-migration-upgrade', () => {
+  // #151 (alpha.29 verify): #148 bumped the sqlite migration to v109 but the
+  // schema-version e2e fixture still said 108 and pr-gate never selected
+  // 09-restart / 11-migration-upgrade. The migration surfaces must now map to
+  // both specs.
+  for (const f of [
+    'internal/infra/sqlite/db.go',
+    'internal/infra/sqlite/schema.sql',
+    'test/e2e/fixtures/schema-version.mjs',
+  ]) {
+    const out = buildPlan([f]);
+    const step = e2eImpactStep(out.plan);
+    assert.ok(step, `${f} should schedule e2e-impact (${planIds(out.plan)})`);
+    assert.deepEqual(
+      e2eImpactSpecs(out.plan),
+      ['tests/09-restart.spec.mjs', 'tests/11-migration-upgrade.spec.mjs'],
+      f,
+    );
+    assert.ok(step.reason.includes(f), step.reason);
+  }
+  // the rules stay narrow: unrelated sqlite files must not pull in e2e
+  assert.equal(e2eImpactStep(buildPlan(['internal/infra/sqlite/agents_rooms.go']).plan), undefined);
+});
+
 check('e2e impact: multiple categories combine into one sorted spec list', () => {
   const out = buildPlan([
     'web/src/components/ui/Composer.vue',
