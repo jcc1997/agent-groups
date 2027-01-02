@@ -43,10 +43,16 @@ const (
 	// timeout so a slow/failed probe still returns its per-runtime status.
 	nodeModelsRefreshAckTimeout = 20 * time.Second
 	// nodeCompactAckTimeout bounds the Hub wait for one hub.agent.compact ack.
-	// Compaction is long-running (codex allows 3m), so it must not reuse the
-	// short stop/cancel control ack timeout. Local to the app layer: the
-	// control plane may only reference runtime.Port contract symbols.
-	nodeCompactAckTimeout = 4 * time.Minute
+	// Compaction is long-running (the codex and opencode adapters each allow
+	// 3m), so it must not reuse the short stop/cancel control ack timeout.
+	// The Hub budget must also exceed the node-side bound so a real node-side
+	// failure (adapter COMPACT_TIMEOUT/COMPACT_FAILED, NOT_READY, ...) is
+	// acked with its reason instead of being masked by a generic "node did not
+	// acknowledge" timeout (#149): wake an idle-sleeping agent (Spawn waits up
+	// to the runtime manager's 90s ReadyTimeout) + the manager's own 4m
+	// CompactTimeout = 5m30s. Local to the app layer: the control plane may
+	// only reference runtime.Port contract symbols.
+	nodeCompactAckTimeout = 6 * time.Minute
 
 	nodeBrokerEventsBuffer = 4096
 
