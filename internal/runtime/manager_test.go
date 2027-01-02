@@ -206,6 +206,54 @@ func (s *eventSink) has(pred func(Event) bool) bool {
 	return false
 }
 
+// waitForSince polls until pred matches one of the events collected at or
+// after index since (see indexAfter). It keeps a "ready after restarting"
+// assertion from matching an earlier ready.
+func (s *eventSink) waitForSince(t *testing.T, since int, timeout time.Duration, pred func(Event) bool) Event {
+	t.Helper()
+	if since < 0 {
+		since = 0
+	}
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		events := s.all()
+		for i := since; i < len(events); i++ {
+			if pred(events[i]) {
+				return events[i]
+			}
+		}
+		select {
+		case <-s.notify:
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	t.Fatalf("event not observed within %s after index %d; collected: %s", timeout, since, describeEvents(s.all()))
+	return Event{}
+}
+
+// indexAfter returns the index right after the first collected event matching
+// pred, so a later waitForSince only sees events that follow it. The sink is
+// append-only, so a returned index stays valid. Returns 0 when nothing matches.
+func (s *eventSink) indexAfter(pred func(Event) bool) int {
+	for i, ev := range s.all() {
+		if pred(ev) {
+			return i + 1
+		}
+	}
+	return 0
+}
+
+// isAgentReadySignal matches both ready signals the supervisor emits for one
+// agent: the first-ready EventReady and the restart/reconnect EventStatus
+// status=ready (see handleReady). readyOnce only marks the FIRST ready as
+// EventReady, so when the first spawn crashes before ever reporting ready the
+// post-restart ready IS that first-ready EventReady (#150). A wait for "ready
+// after a restart" must accept either type.
+func isAgentReadySignal(ev Event, agentID string) bool {
+	return ev.AgentID == agentID && ev.Status == "ready" &&
+		(ev.Type == EventReady || ev.Type == EventStatus)
+}
+
 func describeEvents(events []Event) string {
 	var b strings.Builder
 	for _, ev := range events {
@@ -420,9 +468,11 @@ func TestDSHRestartWithBackoffAndResume(t *testing.T) {
 		t.Fatalf("Spawn: %v", err)
 	}
 	first := m.SessionID("ag-restart")
-	sink.waitFor(t, 5*time.Second, func(ev Event) bool {
+	isRestarting := func(ev Event) bool {
 		return ev.Type == EventStatus && ev.AgentID == "ag-restart" && ev.Status == "restarting"
-	})
+	}
+	sink.waitFor(t, 5*time.Second, isRestarting)
+	mark := sink.indexAfter(isRestarting)
 	eventually(t, 5*time.Second, func() bool {
 		data, err := os.ReadFile(crashFile)
 		if err != nil {
@@ -430,8 +480,10 @@ func TestDSHRestartWithBackoffAndResume(t *testing.T) {
 		}
 		return strings.Count(string(data), "start") >= 2
 	})
-	sink.waitFor(t, 5*time.Second, func(ev Event) bool {
-		return ev.Type == EventStatus && ev.AgentID == "ag-restart" && ev.Status == "ready"
+	// Only a ready that came AFTER the restarting event counts (a first-spawn
+	// EventReady may already be in the log), and either ready signal is valid.
+	sink.waitForSince(t, mark, 10*time.Second, func(ev Event) bool {
+		return isAgentReadySignal(ev, "ag-restart")
 	})
 	if got := m.SessionID("ag-restart"); got != first {
 		t.Fatalf("session changed across restart: %q -> %q", first, got)
@@ -633,15 +685,22 @@ func TestDriverRestartWithBackoffAndResume(t *testing.T) {
 		t.Fatalf("Spawn: %v", err)
 	}
 	first := m.SessionID("ag-drestart")
-	sink.waitFor(t, 5*time.Second, func(ev Event) bool {
+	isRestarting := func(ev Event) bool {
 		return ev.Type == EventStatus && ev.AgentID == "ag-drestart" && ev.Status == "restarting"
-	})
+	}
+	sink.waitFor(t, 5*time.Second, isRestarting)
+	mark := sink.indexAfter(isRestarting)
 	eventually(t, 5*time.Second, func() bool {
 		data, err := os.ReadFile(crashFile)
 		return err == nil && strings.Count(string(data), "start") >= 2
 	})
-	sink.waitFor(t, 5*time.Second, func(ev Event) bool {
-		return ev.Type == EventStatus && ev.AgentID == "ag-drestart" && ev.Status == "ready"
+	// Deterministic wait: only a ready that follows the restarting event, and
+	// either ready signal counts. fakecodex exits right after thread/start, so
+	// the crash can win the race against the first ready handshake; readyOnce
+	// then stays unburned and the post-restart ready is emitted as EventReady
+	// instead of EventStatus status=ready (#150).
+	sink.waitForSince(t, mark, 10*time.Second, func(ev Event) bool {
+		return isAgentReadySignal(ev, "ag-drestart")
 	})
 	if got := m.SessionID("ag-drestart"); got != first {
 		t.Fatalf("session changed across driver restart: %q -> %q", first, got)
