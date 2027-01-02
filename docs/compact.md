@@ -45,7 +45,9 @@ compact 只压缩 Agent 当前的 runtime 会话上下文：不动 task / issue 
 | **pi** | 未接通（返回 `unsupported`） | 原生可：pi 1.6.0 RPC（`pi --mode rpc`）有 `{"type":"compact"}` 命令（安装包 `docs/rpc-commands.md` 的「Compaction → compact」），返回 `{type:"response", command:"compact", success, data:{summary, firstKeptEntryId, tokensBefore, estimatedTokensAfter, usage}}`，事件 `compaction_start`/`compaction_end`；实测 1.6.0：`tokensBefore` 10399 → `estimatedTokensAfter` 9833，压缩后下一轮仍答出之前上下文；`pi --help` 没有 compact 选项/子命令 |
 | **dsh** | 未接通（返回 `unsupported`） | 原生可（DSH 侧）：`@deepseek-ai/dsh-compaction` 的 `CompactionEngine.compactNow(agent, signal, sourceCommandId?)`（`dsh-compaction/src/index.ts:162`），用户面 `/compact` 由 `@deepseek-ai/dsh-command-compact` 注册（`dsh-command-compact/src/index.ts`）；AG 的 `ag` profile（`@deepseek-ai/dsh-base`）默认挂载 `commands` / `compaction-basic` / `command-compact`（`dsh --profile ag --dump-config` 可见）。但 AG 的 DSH 控制面插件 `plugins/dsh` 只处理 `deliver`/`cancel` 帧（协议表见 `plugins/dsh/README.md`），没有 command adapter，hub 侧调不到 `/compact` |
 
-**node 模式提醒**：node 的 WebSocket 读循环负责把 `hub.agent.compact` 转给 executor；更旧的 node 会忽略该帧（Hub 只能等到 ack 超时）—— 真机 compact 前先确认 node 版本已包含这个转发。
+**node 模式提醒**：node 的 WebSocket 读循环负责把 `hub.agent.compact` 转给 executor；更旧的 node 会忽略该帧（Hub 只能等到 ack 超时）—— 真机 compact 前先确认 node 版本已包含这个转发（`internal/node/ws.go` 的 `TypeAgentCompact` 路由，alpha.27 起）。
+
+**真机证据（node 模式 opencode compact，2027-01-02，alpha.28）**：VM 节点上真实 opencode Leader `funny-roberto`（opencode v2.6.1）经 CoS `agent_compact` → 06:16:14Z `agent.compact_running` → 06:16:45Z `agent.compact_done`（31s），node.log `agent compacted agentId=funny-roberto commandId=cmd_...`，session 保留；对 node 重启后处于 `stopped`（`processState=stopped`）的 agent 调 compact 会快速失败并返回 `agent is stopped on this node`（不挂 4m ack 超时）——失败面也符合预期。
 
 **未接通 runtime 的接入方案与代价**（本 task 不改代码，建议作为后续 task）：
 
