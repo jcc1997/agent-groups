@@ -154,6 +154,8 @@ const emit = defineEmits<{
     flex: 0 0 auto;
     height: var(--control-height);
   }
+  /* issue #139 (<=720): the filter select uses the 16px phone floor. */
+  .ui-list-filter__select { font-size: var(--control-font-size); }
 }
 
 /* #125 M13: mobile meta font-size floor (<=720) */

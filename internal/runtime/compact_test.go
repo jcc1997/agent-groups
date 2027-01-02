@@ -19,8 +19,8 @@ func TestManagerCompactUnknownAgent(t *testing.T) {
 	}
 }
 
-// Non-codex adapters (claude/opencode/pi/dsh) report ErrUnsupported for the
-// Compact capability (#54 C1).
+// Runtimes without a compact capability (claude/pi/dsh) still report
+// ErrUnsupported (#54 C1; opencode gained compact in #146).
 func TestManagerCompactUnsupportedForNonCodexRuntime(t *testing.T) {
 	installFakeCLI(t, fakeClaudeBin, "claude")
 	m := newTestManager(t, nil)
@@ -35,6 +35,26 @@ func TestManagerCompactUnsupportedForNonCodexRuntime(t *testing.T) {
 	sink.waitFor(t, 10*time.Second, func(ev Event) bool { return ev.Type == EventReady && ev.AgentID == id })
 	if err := m.Compact(ctx, id); !errors.Is(err, ErrUnsupported) {
 		t.Fatalf("Compact(claude) = %v, want ErrUnsupported", err)
+	}
+}
+
+// #146: the opencode adapter gained compact (POST /api/session/{id}/compact ->
+// session.compaction.ended). Manager Compact drives it end to end instead of
+// ErrUnsupported; the fake opencode server emits the compaction events.
+func TestManagerCompactOpencode(t *testing.T) {
+	installFakeCLI(t, fakeOpencodeBin, "opencode")
+	m := newTestManager(t, nil)
+	sink := newEventSink(m)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	const id = "ag-compact-opencode"
+	if err := m.Spawn(ctx, specFor("opencode", id)); err != nil {
+		t.Fatalf("Spawn(opencode): %v", err)
+	}
+	sink.waitFor(t, 10*time.Second, func(ev Event) bool { return ev.Type == EventReady && ev.AgentID == id })
+	if err := m.Compact(ctx, id); err != nil {
+		t.Fatalf("Compact(opencode) = %v, want nil", err)
 	}
 }
 

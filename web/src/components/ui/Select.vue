@@ -384,5 +384,8 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', onDocumentMoused
 /* issue #136 (<=720): the shared Select trigger matches the phone control height. */
 @media (max-width: 720px) {
   .ui-select-trigger { height: var(--control-height); }
+  /* issue #139 (<=720): trigger + option rows use the 16px phone floor. */
+  .ui-select-trigger,
+  .ui-select-option { font-size: var(--control-font-size); }
 }
 </style>
