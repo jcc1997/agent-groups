@@ -124,6 +124,9 @@
     --safe-bottom: env(safe-area-inset-bottom, 0px);
     /* mobile form-control height: buttons and selects share one height (44px touch) */
     --control-height: 44px;
+    /* mobile form-control type: >=16px stops iOS Safari auto-zoom on focus and
+       keeps native select option rows at the page's own size (issue #139) */
+    --control-font-size: 16px;
 
     /* shell */
     --layout-topbar: 56px;

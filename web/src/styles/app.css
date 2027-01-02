@@ -2172,6 +2172,16 @@ pre.md-mermaid-fallback { border-color: var(--hair-strong); }
   .md-image-lightbox-close { width: 44px; height: 44px; top: 8px; right: 10px; }
 }
 
+/* issue #139: on phones every text field (and the native select option rows)
+   uses a 16px floor. Below 16px iOS Safari auto-zooms the page on focus (the
+   picker then looks huge) and Android Chrome's native option dialog renders
+   larger than the tiny 12.5px control. Desktop (>720) keeps the dense sizes. */
+@media (max-width: 720px) {
+  .input, .select, .textarea, .select option { font-size: var(--control-font-size); }
+  /* keep the bigger type inside the 44px control box (16px * 1.2 + padding + border < 44). */
+  .input, .select { line-height: var(--line-height-1-2); }
+}
+
 /* issue #125 batch 2c residual (<=720): page title / topbar heights match the
    mobile design, wide markdown tables scroll instead of wrapping per glyph,
    and the code-block toolbar reserves a top row so it never covers the code. */
