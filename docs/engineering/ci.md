@@ -125,7 +125,7 @@ go test ./internal/runtime -run TestRuntimeConformance -count=3
 
 先 `build`，再执行 `node test/e2e/run-shards.mjs --shards ${E2E_SHARDS:-4} --base-port ${E2E_PORT_BASE:-46400}`：真实 Hub 二进制 + fake runtime；每个 shard 使用自己的 Hub 端口（`base+1..base+N`）和推导的 Vite 端口（`5273 + (hubPort - 45995)`），自己的临时数据目录、浏览器与 `global-setup` 共享 Hub；shard 内保持 `workers: 1` 串行；每 spec 超时 120s、action 15s。当前 **66 tests / 50 spec 文件**（P0 F1–F4 + P1 F5–F22 + 收敛后的旧用例），按 `test/e2e/shard-weights.json` 的实测权重做贪心 LPT 分片（每 shard 收到显式 spec 列表；没有权重文件时才退回 Playwright `--shard=i/N` 按文件数切分）；每个 shard 独立日志与 JSON 报告（`test/e2e/.tmp/shards-<stamp>-<pid>/shard-<i>.log|json`），结束时汇总每个 shard 的退出码/耗时，列出全部失败用例，并打印 `E2E result: ...`（任一 shard 失败/缺报告即非零退出）。
 
-`11 旧数据拒绝`（`11-migration-upgrade.spec.mjs`，F21）：`test/e2e/fixtures/v1-database.mjs` 用真实 `sqlite3` 建旧格式 v1/v12 库，断言新版非零退出、给出中文拒绝提示、目录内容不被改动且没有兄弟 `-node`，再用新目录验证进入首次设置（`/meta` 的 `db_schema_version=104`）。
+`11 旧数据拒绝`（`11-migration-upgrade.spec.mjs`，F21）：`test/e2e/fixtures/v1-database.mjs` 用真实 `sqlite3` 建旧格式 v1/v12 库，断言新版非零退出、给出中文拒绝提示、目录内容不被改动且没有兄弟 `-node`，再用新目录验证进入首次设置（`/meta` 的 `db_schema_version` 等于 `test/e2e/fixtures/schema-version.mjs` 的 `EXPECTED_SCHEMA_VERSION`）。
 
 默认 4 个 shard 是 12 核 Mac（仍有其它进程共享机器）上的可靠选择；5/6 shard 会让本地 Node/Hub RPC 饱和（10s `tool output acknowledge` 超时），出现慢查询/重试甚至偶发失败，因此不采用。可用 `E2E_SHARDS=N E2E_PORT_BASE=P make e2e` 覆盖（4 shard 下端口 46401–46404、Vite 5679–5682）。单 spec 仍可直接跑：
 
