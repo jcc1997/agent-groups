@@ -76,3 +76,34 @@
 2. `make e2e`（确认 helpers / harness 常量改动不破任何 spec）；
 3. `make check`（确认全量门禁）；
 4. 之后按第 3 节逐条做去重迁移，并用前后断言清单对比确认无关键断言丢失。
+
+## 6. 同 SHA 旧分步 vs `make test-frontend` 耗时/flake 对照（#113，2027-01-02）
+
+同一 SHA `a286a001`、同一台机器（Apple M4 Pro / 12 核 / 24GB、Node 24.22.3、pnpm 12.30.1）
+先后跑「旧分步流程」与「新 `make test-frontend`」一次，记录 wall-clock 与失败情况。
+**该窗口机器并不空**（load average 6.3 → 19，主要来自构建/测试自身和其它本地进程），
+所以**时间数字只作量级参考**；可复用的结论是结构性差异。
+
+| 阶段 | 旧分步流程（`make build` → `pnpm typecheck` → `pnpm test:unit` → `make e2e`） | 新 `make test-frontend` |
+|---|---|---|
+| build（web build + embed + go build） | 126.5s | 198.8s（`pnpm build` 自带 `vue-tsc --noEmit`，typecheck 标 `covered`） |
+| typecheck（vue-tsc） | 67.4s（单独一步） | 0s（由 build 覆盖，不再单独跑） |
+| vitest（全量） | 249.7s（pass） | 251.4s（119 files / 1456 tests pass） |
+| e2e（4 shards） | 1056.5s（`make e2e` 依赖 `build` → **再 build 一次**；86 tests / 82 passed / 4 failed） | 1032.3s（不再 build；86 tests / 84 passed / 2 failed） |
+| **合计** | **1500.1s（25.0 min）** | **1482.4s（24.7 min）** |
+
+- **结构差异（稳定结论）**：旧流程里 `make e2e` 依赖 `build` 会**重复 build 一次**（本机 ~127–200s），
+  typecheck 还要单独跑（67s）且各自留日志；新入口一次 build（`pnpm build` 自带 `vue-tsc --noEmit`）、
+  typecheck 标 `covered`、不再重复 build，并只产出一个日志目录与 `summary.{json,md}`。
+- **本轮数字被负载噪声主导**：文档基线 e2e 4-shard 约 256–336s，这里被拉到 ~1000s（load 13–19）；
+  两次 build 的 126.5s vs 198.8s 也是同一噪声。因此「总耗时差 ~18s」不能说明收益，
+  能引用的只有上面那条结构差异（少一次 build + 不再单独 typecheck）。
+- **flake（高负载）**：两次 e2e 都挂，且**失败用例不同**——
+  旧：`p1-f17-history-thread` / `p1-f16-board` / `p1-f8-three-leaders` / `28-reference-cards`（4/86）；
+  新：`issue31-whiteboard-drag` / `issue108-cos-hash-issue-search`（2/86）。
+  同一用例没有两次都挂 → 记为负载 flake，不是某个入口专属回归（两次都无 skip、无重试）。
+- **复测条件**：空载（load < 4、无 heavy-gate holder）下重跑两遍取中位数，才能得到可信绝对耗时；
+  本页数字仅作同窗口对照。
+- **证据**：旧流程 4 步 timing（build 126.5s / typecheck 67.4s / vitest 249.7s / e2e 1056.5s）
+  与新 `summary.json`（`.dev/test-frontend/20270102084312/`：build 198.767s / vitest 251.409s /
+  e2e 1032.253s / totalSec 1482.438）留存在该 SHA 的 PR 记录里。
