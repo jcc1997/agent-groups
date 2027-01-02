@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import type { SseState } from '../api/sse'
 import { resolveCosStatus } from '../lib/cosStatus'
 import { topbarConnection } from '../lib/connectionStatus'
+import { defaultHomePath } from '../lib/dashboardAccess'
 import { useCoSStore } from '../stores/cos'
 import { useCosChatStore } from '../stores/cosChat'
 import { useNodesStore } from '../stores/nodes'
@@ -103,11 +104,22 @@ const shortcutLabel = isMacPlatform() ? '⌘ + K' : 'Ctrl + K'
 function toggleCosChat(): void {
   chat.toggle()
 }
+
+/** Brand is a home link (issue #125 A-01): phones land here with no sidebar. */
+function goHome(): void {
+  props.onNavigate?.(defaultHomePath())
+}
 </script>
 
 <template>
   <header class="topbar app-topbar">
-    <div class="brand">
+    <button
+      type="button"
+      class="brand brand-home"
+      data-testid="brand-home"
+      aria-label="回到首页"
+      @click="goHome"
+    >
       <span class="brand-mark" aria-hidden="true">
         <svg width="22" height="22" viewBox="0 0 28 28" fill="none">
           <path d="M7.5 5.5h-3v17h3M20.5 5.5h3v17h-3" stroke="currentColor" stroke-width="1.4" />
@@ -117,7 +129,7 @@ function toggleCosChat(): void {
         </svg>
       </span>
       <span class="brand-name">Agent Groups</span>
-    </div>
+    </button>
 
     <span class="topbar-spacer"></span>
     <button
@@ -147,7 +159,7 @@ function toggleCosChat(): void {
         :class="{ 'is-bad': status.state !== 'ok' }"
         @click.stop="toggleCosChat"
       >
-        <span class="cos-status-text" data-testid="cos-status-text"><span class="cos-status-tag cos-status-shortcut" data-testid="cos-shortcut-tag">{{ shortcutLabel }}</span>{{ ' ' }}<span class="cos-status-name">CoS</span>{{ ' ' }}<span class="cos-status-sep" aria-hidden="true">·</span>{{ ' ' }}<span class="cos-status-phase" data-testid="cos-phase"><span class="cos-status-dot" aria-hidden="true"></span>{{ phaseText }}</span></span>
+        <span class="cos-status-text" data-testid="cos-status-text"><span class="cos-status-tag cos-status-shortcut" data-testid="cos-shortcut-tag">{{ shortcutLabel }}</span>{{ ' ' }}<span class="cos-status-name">CoS</span>{{ ' ' }}<span class="cos-status-sep" aria-hidden="true">·</span>{{ ' ' }}<span class="cos-status-phase" data-testid="cos-phase"><span class="cos-status-dot" aria-hidden="true"></span><span class="cos-status-phase-text">{{ phaseText }}</span></span></span>
         <span
           v-if="chat.unreadCount > 0"
           class="cos-status-unread"
@@ -204,13 +216,13 @@ function toggleCosChat(): void {
   height: 32px;
   padding: 0 var(--space-2) 0 var(--space-1-75);
   border: 1px solid var(--hair);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--sheet);
   color: var(--ink);
   font-family: var(--sans);
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 1;
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-1);
   white-space: nowrap;
   cursor: pointer;
   transition: background-color .15s ease, border-color .15s ease;
@@ -236,7 +248,7 @@ function toggleCosChat(): void {
   gap: var(--space-2);
   min-width: 0;
   overflow: hidden;
-  line-height: 1;
+  line-height: var(--line-height-1);
   white-space: nowrap;
 }
 /* Keycap / site chip base. */
@@ -248,13 +260,13 @@ function toggleCosChat(): void {
   height: 20px;
   padding: 0 var(--space-1-75);
   border: 1px solid var(--hair-strong);
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: var(--sheet-2);
   color: var(--muted);
   font-family: var(--mono);
-  font-size: 10.5px;
-  font-weight: 500;
-  line-height: 1;
+  font-size: var(--font-size-10-5);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-1);
   white-space: nowrap;
 }
 .cos-status-shortcut {
@@ -265,15 +277,15 @@ function toggleCosChat(): void {
 .cos-status-name {
   flex: 0 0 auto;
   color: var(--ink);
-  font-size: 13px;
-  font-weight: 600;
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-semibold);
   letter-spacing: .01em;
 }
 .cos-status-sep {
   flex: 0 0 auto;
   color: var(--muted);
-  font-size: 13px;
-  line-height: 1;
+  font-size: var(--font-size-lg);
+  line-height: var(--line-height-1);
 }
 .cos-status-phase {
   display: inline-flex;
@@ -281,15 +293,15 @@ function toggleCosChat(): void {
   gap: var(--space-1-25);
   flex: 0 0 auto;
   color: var(--ink-2);
-  font-size: 12px;
-  font-weight: 600;
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
   letter-spacing: .01em;
 }
 .cos-status-dot {
   flex: 0 0 auto;
   width: 6px;
   height: 6px;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   background: var(--green);
 }
 .cos-status.is-thinking .cos-status-phase,
@@ -316,14 +328,62 @@ function toggleCosChat(): void {
   flex: 0 0 auto;
   min-width: 16px;
   height: 16px;
-  padding: 0 4px;
-  border-radius: 999px;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-pill);
   background: var(--red);
   color: var(--sheet);
   font-family: var(--mono);
-  font-size: 9.5px;
-  font-weight: 600;
-  line-height: 1;
+  font-size: var(--font-size-9-5);
+  font-weight: var(--font-weight-semibold);
+  line-height: var(--line-height-1);
   pointer-events: none;
+}
+/* Brand home link (issue #125 A-01): reset button chrome, keep .brand styling. */
+.brand-home {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.brand-home:focus-visible {
+  outline: 2px solid var(--copper);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+/* <=720: .cos-status max-width calc(100% - 380px) squeezes the pill to ~17px
+   (issue #125 A-02/M2). Keep it visible + tappable: drop shortcut/sep/phase
+   text, keep "CoS" + the status dot in a 44px tall target. */
+@media (max-width: 720px) {
+  .cos-status {
+    height: 44px;
+    min-width: 44px;
+    max-width: calc(100% - 220px);
+    padding: 0 var(--space-2-5);
+  }
+  .cos-status .cos-status-shortcut,
+  .cos-status .cos-status-sep,
+  .cos-status .cos-status-phase-text {
+    display: none;
+  }
+  .cos-status-text {
+    gap: var(--space-1-5);
+  }
+}
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .cos-status-tag,
+  .cos-status-unread {
+    font-size: 11px;
+  }
+}
+/* issue #136 (<=720): the brand home button matches the phone control height. */
+@media (max-width: 720px) {
+  .brand-home { min-height: var(--control-height); }
 }
 </style>

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { nextTick } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -358,7 +360,7 @@ describe('CoS status toggle in the topbar (164)', () => {
     seedNodes()
   }
 
-  it('renders the CoS status toggle with keycap shortcut, name, separator and phase', () => {
+  it('renders a centered CoS pill with keycap shortcut, name, separator and phase', () => {
     resetChat()
     seedIdleCos()
     const wrapper = mount(AppTopbar, { props: { ...handlers, onNavigate: vi.fn() } })
@@ -407,6 +409,50 @@ describe('CoS status toggle in the topbar (164)', () => {
     expect(wrapper.find('[data-testid="cos-chat-shortcut"]').exists()).toBe(false)
     expect(wrapper.find('kbd').exists()).toBe(false)
     expect(toggle.attributes('aria-label')).toBe(`CoS 状态：${toggle.attributes('title')}`)
+
+    // Centered at the top: absolute 50% left/top with translate(-50%, -50%).
+    const source = readFileSync(resolve(process.cwd(), 'src/components/AppTopbar.vue'), 'utf8')
+    const statusRule = /\.cos-status\s*\{([^}]*)\}/.exec(source)?.[1] ?? ''
+    expect(statusRule).toMatch(/position:\s*absolute/)
+    expect(statusRule).toMatch(/left:\s*50%/)
+    expect(statusRule).toMatch(/top:\s*50%/)
+    expect(statusRule).toMatch(/transform:\s*translate\(-50%,\s*-50%\)/)
+    // 192: readable 13-14px ink text, constrained so it never overlaps brand/right.
+    expect(statusRule).toMatch(/font-size:\s*var\(--font-size-lg\)/)
+    expect(statusRule).toMatch(/color:\s*var\(--ink\)/)
+    expect(statusRule).toMatch(/max-width:\s*calc\(100% - \d+px\)/)
+    const tagRule = /\.cos-status-tag\s*\{([^}]*)\}/.exec(source)?.[1] ?? ''
+    expect(tagRule).toMatch(/border:\s*1px solid var\(--hair/)
+    expect(tagRule).toMatch(/border-radius:/)
+    expect(tagRule).toMatch(/background:\s*var\(--sheet-2\)/)
+    // 197: unified 32px pill with hairline border, sheet background and hover.
+    expect(statusRule).toMatch(/height:\s*32px/)
+    expect(statusRule).toMatch(/border:\s*1px solid var\(--hair\)/)
+    expect(statusRule).toMatch(/border-radius:\s*var\(--radius-pill\)/)
+    expect(statusRule).toMatch(/background:\s*var\(--sheet\)/)
+    expect(source).toMatch(/\.cos-status:hover\s*\{[^}]*border-color:\s*var\(--hair-strong\)/)
+    const textRule = /\.cos-status-text\s*\{([^}]*)\}/.exec(source)?.[1] ?? ''
+    expect(textRule).toMatch(/display:\s*(inline-)?flex/)
+    expect(textRule).toMatch(/align-items:\s*center/)
+    expect(textRule).toMatch(/gap:/)
+    const shortcutRule = /\.cos-status-shortcut\s*\{([^}]*)\}/.exec(source)?.[1] ?? ''
+    expect(shortcutRule).toMatch(/font-family:\s*var\(--mono\)/)
+    expect(shortcutRule).toMatch(/box-shadow:/)
+    const nameRule = /\.cos-status-name\s*\{([^}]*)\}/.exec(source)?.[1] ?? ''
+    expect(nameRule).toMatch(/color:\s*var\(--ink\)/)
+    expect(nameRule).toMatch(/font-weight:\s*var\(--font-weight-semibold\)/)
+    // #110: the site chip (and its CSS) is removed from the topbar.
+    expect(source).not.toContain('cos-status-site')
+    const phaseRule = /\.cos-status-phase\s*\{([^}]*)\}/.exec(source)?.[1] ?? ''
+    expect(phaseRule).toMatch(/display:\s*(inline-)?flex/)
+    expect(phaseRule).toMatch(/font-weight:\s*var\(--font-weight-semibold\)/)
+    const dotRule = /\.cos-status-dot\s*\{([^}]*)\}/.exec(source)?.[1] ?? ''
+    expect(dotRule).toMatch(/border-radius:\s*var\(--radius-circle\)/)
+    expect(source).toMatch(/\.cos-status\.is-thinking\s+\.cos-status-dot[^{]*\{[^}]*background:/)
+    expect(source).toMatch(/\.cos-status\.is-working\s+\.cos-status-phase[^{]*\{[^}]*color:\s*var\(--copper-ink\)/)
+    expect(source).toMatch(/\.cos-status\.is-bad\s+\.cos-status-dot[^{]*\{[^}]*background:\s*var\(--red\)/)
+    expect(source).toContain('@media (prefers-reduced-motion: reduce)')
+    expect(source).not.toContain("import Avatar from './ui/Avatar.vue'")
   })
 
   it('does not show a site chip (#110), ignores the boss page viewContext, and keeps brand/right intact (230)', async () => {
@@ -552,7 +598,8 @@ describe('CoS status toggle in the topbar (164)', () => {
     const inner = wrapper.get('[data-testid="cos-chat-toggle"]')
     expect(inner.text()).toContain('CoS · Idle')
 
-    // Default state is hidden (refreshing never pops the window open).
+    // resetChat() closed the window; the toggle expands it, and the next
+    // toggle only collapses to the persistent input bar (#003), never hides.
     expect(chat.open).toBe(false)
     expect(chat.visible).toBe(false)
     await toggle.trigger('click')
@@ -562,6 +609,7 @@ describe('CoS status toggle in the topbar (164)', () => {
     // Clicking the inner cos-chat-toggle span toggles once (stopPropagation, no double toggle).
     await inner.trigger('click')
     expect(chat.open).toBe(false)
+    expect(chat.state).toBe('collapsed')
     expect(onNavigate).not.toHaveBeenCalled()
 
     chat.addUnread(2)

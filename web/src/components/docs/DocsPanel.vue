@@ -387,7 +387,7 @@ function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
 }
 .docs-breadcrumbs {
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: var(--font-size-10-5);
   line-height: var(--line-height-base);
   letter-spacing: 0.02em;
   color: var(--muted);
@@ -401,9 +401,9 @@ function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
 .docs-breadcrumb-kind {
   padding: 0 var(--space-1-25);
   border: 1px solid color-mix(in srgb, var(--copper) 35%, var(--hair));
-  border-radius: 4px;
+  border-radius: var(--radius-4);
   color: var(--copper-ink);
-  font-size: 9.5px;
+  font-size: var(--font-size-9-5);
   text-transform: uppercase;
   letter-spacing: 0.06em;
 }
@@ -422,7 +422,7 @@ function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
   align-items: center;
   gap: var(--space-1);
   font-size: var(--font-size-sm);
-  line-height: 1.2;
+  line-height: var(--line-height-1-2);
   color: var(--muted);
   white-space: nowrap;
 }
@@ -478,7 +478,7 @@ function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
   min-height: 380px;
   resize: vertical;
   font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: var(--font-size-12-5);
   line-height: var(--line-height-loose);
   white-space: pre-wrap;
   tab-size: 2;
@@ -490,7 +490,7 @@ function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
 .docs-external-hint {
   margin: var(--space-2) 0 0;
   font-size: var(--font-size-md);
-  line-height: 1.55;
+  line-height: var(--line-height-1-55);
   border-radius: var(--radius-md);
   padding: var(--space-2) var(--space-2-5);
   overflow-wrap: anywhere;
@@ -592,9 +592,21 @@ function runBoardOps(ops: BoardOp[]): Promise<BoardEditResult> {
   border-radius: var(--radius-lg);
   background: var(--sheet);
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: var(--font-size-11-5);
   line-height: var(--line-height-loose);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .docs-breadcrumbs,
+  .docs-breadcrumb-kind {
+    font-size: 11px;
+  }
+}
+/* issue #136 (<=720): doc header copy button matches the phone control height. */
+@media (max-width: 720px) {
+  .docs-copy-button { width: var(--control-height); height: var(--control-height); }
 }
 </style>

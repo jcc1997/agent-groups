@@ -695,6 +695,7 @@ func (m *Manager) Close() error {
 
 	if m.socketPath != "" {
 		_ = os.Remove(m.socketPath)
+		_ = os.Remove(hubSocketOwnerPath(m.socketPath))
 	}
 	if m.socketTempDir != "" {
 		_ = os.RemoveAll(m.socketTempDir)
@@ -817,6 +818,124 @@ func generateToken() string {
 // DSH unix socket control plane (D2 §3.1)
 // ---------------------------------------------------------------------------
 
+// Hub socket owner metadata + retry seams (issue #56 N1).
+//
+// After a successful listen we write a JSON sidecar next to hub.sock. A new
+// node starting against the same data dir reads it to tell a leftover instance
+// of itself (same dataDir → wait for it to exit) from a foreign hub (different
+// dataDir → fail immediately), and to name the occupant in the error.
+var (
+	hubSocketRetryWindow   = 15 * time.Second
+	hubSocketRetryInterval = 500 * time.Millisecond
+	hubSocketDialTimeout   = 250 * time.Millisecond
+)
+
+type hubSocketOwnerMeta struct {
+	PID       int    `json:"pid"`
+	StartedAt string `json:"startedAt"`
+	DataDir   string `json:"dataDir"`
+	Version   string `json:"version,omitempty"`
+}
+
+func hubSocketOwnerPath(socketPath string) string { return socketPath + ".owner" }
+
+func readHubSocketOwner(socketPath string) (hubSocketOwnerMeta, bool) {
+	raw, err := os.ReadFile(hubSocketOwnerPath(socketPath))
+	if err != nil {
+		return hubSocketOwnerMeta{}, false
+	}
+	var meta hubSocketOwnerMeta
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		return hubSocketOwnerMeta{}, false
+	}
+	return meta, true
+}
+
+func writeHubSocketOwner(socketPath, dataDir, version string) error {
+	raw, err := json.Marshal(hubSocketOwnerMeta{
+		PID:       os.Getpid(),
+		StartedAt: time.Now().UTC().Format(time.RFC3339),
+		DataDir:   dataDir,
+		Version:   version,
+	})
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(hubSocketOwnerPath(socketPath), raw, 0o600)
+}
+
+// describeHubSocketOccupant renders a single-line, actionable description of
+// whoever holds hub.sock. It only carries local operator-facing socket/pid/
+// data-dir details (no tokens or environment).
+func describeHubSocketOccupant(socketPath string, meta hubSocketOwnerMeta, known bool) string {
+	if !known {
+		return fmt.Sprintf("occupant unknown (no owner metadata at %s); check for another node process using the same data-dir, stop it, then restart this node",
+			hubSocketOwnerPath(socketPath))
+	}
+	pid := "unknown"
+	action := "check for another node process using the same data-dir and stop it"
+	if meta.PID > 0 {
+		pid = strconv.Itoa(meta.PID)
+		action = fmt.Sprintf("check for another node process using the same data-dir and stop it (kill %d)", meta.PID)
+	}
+	started := meta.StartedAt
+	if started == "" {
+		started = "unknown"
+	}
+	dataDir := meta.DataDir
+	if dataDir == "" {
+		dataDir = "unknown"
+	}
+	return fmt.Sprintf("occupant pid=%s startedAt=%s data-dir=%s; %s, then restart this node",
+		pid, started, dataDir, action)
+}
+
+func sameHubSocketDataDir(a, b string) bool {
+	if a == "" || b == "" {
+		return false
+	}
+	return filepath.Clean(a) == filepath.Clean(b)
+}
+
+// removeStaleHubSocket deletes a hub.sock left behind by a dead listener (and
+// any stale owner metadata next to it).
+func removeStaleHubSocket(socketPath string) error {
+	if err := os.Remove(socketPath); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("remove stale hub socket %s: %w", socketPath, err)
+	}
+	_ = os.Remove(hubSocketOwnerPath(socketPath))
+	return nil
+}
+
+// reclaimHubSocket handles an existing hub.sock before we listen:
+//   - dial fails → stale socket: remove it and let the caller listen (unchanged);
+//   - live occupant with our own dataDir (leftover instance) → bounded retry
+//     until it releases the socket, then remove the stale file and continue;
+//   - live foreign/unknown occupant → fail immediately with an actionable error.
+func (m *Manager) reclaimHubSocket(socketPath string) error {
+	deadline := time.Now().Add(hubSocketRetryWindow)
+	for {
+		conn, dialErr := net.DialTimeout("unix", socketPath, hubSocketDialTimeout)
+		if dialErr != nil {
+			return removeStaleHubSocket(socketPath)
+		}
+		_ = conn.Close()
+
+		owner, known := readHubSocketOwner(socketPath)
+		if !known || !sameHubSocketDataDir(owner.DataDir, m.dataDir) {
+			return fmt.Errorf("hub socket %s is already in use; %s",
+				socketPath, describeHubSocketOccupant(socketPath, owner, known))
+		}
+		if !time.Now().Before(deadline) {
+			return fmt.Errorf("hub socket %s is still held by a leftover instance of this node after waiting %s; %s",
+				socketPath, hubSocketRetryWindow, describeHubSocketOccupant(socketPath, owner, known))
+		}
+		m.log.Warn("hub socket held by a leftover node instance; waiting for it to exit",
+			"socket", socketPath, "occupantPid", owner.PID, "retryIn", hubSocketRetryInterval)
+		time.Sleep(hubSocketRetryInterval)
+	}
+}
+
 func (m *Manager) startListener() error {
 	path := filepath.Join(m.dataDir, "hub.sock")
 	// AF_UNIX sun_path is short on macOS (104 bytes); fall back to a short temp
@@ -831,14 +950,10 @@ func (m *Manager) startListener() error {
 	}
 	if _, err := os.Stat(path); err == nil {
 		// A stale socket file from a crashed hub must not block startup; a live
-		// one means another hub owns this data dir.
-		conn, dialErr := net.DialTimeout("unix", path, 250*time.Millisecond)
-		if dialErr == nil {
-			_ = conn.Close()
-			return fmt.Errorf("hub socket %s is already in use by another hub", path)
-		}
-		if removeErr := os.Remove(path); removeErr != nil {
-			return fmt.Errorf("remove stale hub socket %s: %w", path, removeErr)
+		// one owned by a leftover instance of this node is waited on for a
+		// bounded window; a foreign owner fails immediately with diagnostics.
+		if err := m.reclaimHubSocket(path); err != nil {
+			return err
 		}
 	}
 	ln, err := net.Listen("unix", path)
@@ -848,6 +963,9 @@ func (m *Manager) startListener() error {
 	if err := os.Chmod(path, 0o600); err != nil {
 		_ = ln.Close()
 		return fmt.Errorf("chmod hub socket: %w", err)
+	}
+	if err := writeHubSocketOwner(path, m.dataDir, m.deps.Version); err != nil {
+		m.log.Warn("write hub socket owner metadata failed", "socket", path, "error", err)
 	}
 	m.ln = ln
 	m.socketPath = path

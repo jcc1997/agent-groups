@@ -248,7 +248,7 @@ describe('MessageBubble reference rendering', () => {
     })
   })
 
-  it('opens a file reference through the authenticated image download', async () => {
+  it('opens a file reference in the current window through the authenticated image download (#119)', async () => {
     const fetchMock = vi.fn().mockResolvedValue(imageResponse())
     vi.stubGlobal('fetch', fetchMock)
     Object.defineProperty(URL, 'createObjectURL', {
@@ -256,8 +256,10 @@ describe('MessageBubble reference rendering', () => {
       writable: true,
       value: vi.fn(() => 'blob:ref-1'),
     })
-    const popup = { opener: {}, location: { href: '' }, close: vi.fn() }
-    vi.stubGlobal('open', vi.fn(() => popup))
+    const assign = vi.fn()
+    vi.stubGlobal('location', { assign })
+    const openSpy = vi.fn()
+    vi.stubGlobal('open', openSpy)
 
     const wrapper = mount(MessageBubble, {
       props: { name: 'Leader', text: '', reference: parseReference(FILE_REF) },
@@ -266,9 +268,10 @@ describe('MessageBubble reference rendering', () => {
     await flushPromises()
 
     expect(fetchMock).toHaveBeenCalledWith('/api/v1/images/img-1', expect.anything())
-    expect(popup.location.href).toBe('blob:ref-1')
-    expect(popup.opener).toBeNull()
+    expect(assign).toHaveBeenCalledWith('blob:ref-1')
+    expect(openSpy).not.toHaveBeenCalled()
 
     delete (URL as unknown as Record<string, unknown>).createObjectURL
+    vi.unstubAllGlobals()
   })
 })

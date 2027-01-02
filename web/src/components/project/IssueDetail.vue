@@ -750,10 +750,110 @@ onBeforeUnmount(() => {
     :data-issue-id="props.issue.id"
     :data-issue-status="props.issue.status"
   >
-    <header class="issue-detail-head">
-      <div class="issue-title-row">
-        <h2 class="issue-detail-title" data-testid="issue-title" :title="props.issue.title">#{{ props.issue.number ?? 0 }} {{ props.issue.title }}</h2>
-        <span v-if="isArchived" class="issue-archived-badge" data-testid="issue-archived-badge">已归档</span>
+    <header class="issue-detail-head" data-testid="issue-meta-bar">
+        <a
+          v-if="pendingBanner"
+          class="issue-pending-banner"
+          :class="{ 'issue-pending-banner-static': !pendingBanner.path }"
+          :href="pendingBanner.path || undefined"
+          data-testid="issue-pending-request"
+          :data-kind="pendingBanner.kind || undefined"
+          :data-target="pendingBanner.path || undefined"
+          :aria-disabled="pendingBanner.path ? undefined : 'true'"
+          @click.prevent.stop="openPendingRequest"
+        >
+          <span class="issue-pending-dot" aria-hidden="true"></span>
+          <span class="issue-pending-copy" data-testid="issue-pending-copy">{{ pendingBanner.copy }}</span>
+          <span v-if="pendingBanner.path" class="issue-pending-go">去房间处理 <Icon name="chevron-right" :size="13" /></span>
+        </a>
+
+      <div class="issue-meta-row">
+        <div class="issue-tag-list" data-testid="issue-tags">
+          <span v-if="isArchived" class="issue-archived-badge" data-testid="issue-archived-badge">已归档</span>
+          <button
+            v-if="ownerHasAgent && ownerView.status === 'active'"
+            type="button"
+            class="issue-tag issue-tag--leader issue-tag-button"
+            data-testid="issue-owner"
+            :title="leaderTagTitle"
+            @click.stop="openLeader(props.issue.ownerAgentId)"
+          >
+            <Avatar
+              :name="owner?.name ?? ownerView.ownerLabel"
+              :seed="props.issue.ownerAgentId"
+              size="sm"
+            />
+            <span class="issue-tag-label">{{ owner?.name ?? ownerView.ownerLabel }}</span>
+            <Icon name="chevron-right" :size="13" class="issue-tag-chevron" />
+          </button>
+          <span
+            v-else
+            class="issue-tag issue-tag--leader issue-tag-static"
+            :class="{ 'issue-tag--leader-avatar': ownerHasAgent }"
+            data-testid="issue-owner"
+            :data-owner-status="ownerView.status"
+            :title="leaderTagTitle"
+          >
+            <Avatar
+              v-if="ownerHasAgent"
+              :name="ownerView.ownerLabel"
+              :seed="props.issue.ownerAgentId"
+              size="sm"
+            />
+            <span class="issue-tag-label">{{ ownerHasAgent ? ownerView.ownerLabel : '未指派' }}</span>
+            <span class="issue-tag-note">{{ ownerHasAgent ? ownerView.statusLabel : '未分配负责人' }}</span>
+          </span>
+
+          <span
+            v-if="ownerView.inFlight"
+            class="issue-inflight-chip"
+            :class="{ protected: ownerView.protectedInFlight }"
+            data-testid="issue-inflight"
+          >{{ ownerView.inFlightLabel }}</span>
+
+          <span class="issue-tag issue-tag--status" :class="issueStatusToneClass" data-testid="issue-status">
+            {{ issueStatusText }}
+          </span>
+
+          <div
+            class="issue-tag issue-tag--select issue-tag--priority"
+            data-testid="issue-priority-tag"
+            @click="openTagSelect"
+          >
+            <span class="issue-tag-key">优先级</span>
+            <Select
+              class="issue-tag-select"
+              data-testid="issue-priority-select"
+              aria-label="优先级"
+              :model-value="priorityValue"
+              :options="priorityOptions"
+              placeholder="未设置"
+              :disabled="prioritySaving"
+              @update:model-value="changePriority"
+            />
+          </div>
+
+          <div
+            class="issue-tag issue-tag--select issue-tag--track"
+            data-testid="issue-track-tag"
+            @click="openTagSelect"
+          >
+            <span class="issue-tag-key">Track</span>
+            <Select
+              class="issue-tag-select"
+              data-testid="issue-track-select"
+              aria-label="Track"
+              :model-value="trackValue"
+              :options="trackOptions"
+              placeholder="未设置"
+              :disabled="trackSaving"
+              @update:model-value="changeTrack"
+            />
+          </div>
+
+          <span class="issue-task-count">{{ props.tasks.length }} 个任务</span>
+        </div>
+        <div class="issue-meta-actions">
         <div ref="menuWrapRef" class="issue-more" @click.stop>
           <button
             ref="menuButtonRef"
@@ -826,107 +926,7 @@ onBeforeUnmount(() => {
             >取消归档</button>
           </div>
         </div>
-      </div>
-
-      <a
-        v-if="pendingBanner"
-        class="issue-pending-banner"
-        :class="{ 'issue-pending-banner-static': !pendingBanner.path }"
-        :href="pendingBanner.path || undefined"
-        data-testid="issue-pending-request"
-        :data-kind="pendingBanner.kind || undefined"
-        :data-target="pendingBanner.path || undefined"
-        :aria-disabled="pendingBanner.path ? undefined : 'true'"
-        @click.prevent.stop="openPendingRequest"
-      >
-        <span class="issue-pending-dot" aria-hidden="true"></span>
-        <span class="issue-pending-copy" data-testid="issue-pending-copy">{{ pendingBanner.copy }}</span>
-        <span v-if="pendingBanner.path" class="issue-pending-go">去房间处理 <Icon name="chevron-right" :size="13" /></span>
-      </a>
-
-      <div class="issue-tag-list" data-testid="issue-tags">
-        <button
-          v-if="ownerHasAgent && ownerView.status === 'active'"
-          type="button"
-          class="issue-tag issue-tag--leader issue-tag-button"
-          data-testid="issue-owner"
-          :title="leaderTagTitle"
-          @click.stop="openLeader(props.issue.ownerAgentId)"
-        >
-          <Avatar
-            :name="owner?.name ?? ownerView.ownerLabel"
-            :seed="props.issue.ownerAgentId"
-            size="sm"
-          />
-          <span class="issue-tag-label">{{ owner?.name ?? ownerView.ownerLabel }}</span>
-          <Icon name="chevron-right" :size="13" class="issue-tag-chevron" />
-        </button>
-        <span
-          v-else
-          class="issue-tag issue-tag--leader issue-tag-static"
-          :class="{ 'issue-tag--leader-avatar': ownerHasAgent }"
-          data-testid="issue-owner"
-          :data-owner-status="ownerView.status"
-          :title="leaderTagTitle"
-        >
-          <Avatar
-            v-if="ownerHasAgent"
-            :name="ownerView.ownerLabel"
-            :seed="props.issue.ownerAgentId"
-            size="sm"
-          />
-          <span class="issue-tag-label">{{ ownerHasAgent ? ownerView.ownerLabel : '未指派' }}</span>
-          <span class="issue-tag-note">{{ ownerHasAgent ? ownerView.statusLabel : '未分配负责人' }}</span>
-        </span>
-
-        <span
-          v-if="ownerView.inFlight"
-          class="issue-inflight-chip"
-          :class="{ protected: ownerView.protectedInFlight }"
-          data-testid="issue-inflight"
-        >{{ ownerView.inFlightLabel }}</span>
-
-        <span class="issue-tag issue-tag--status" :class="issueStatusToneClass" data-testid="issue-status">
-          {{ issueStatusText }}
-        </span>
-
-        <div
-          class="issue-tag issue-tag--select issue-tag--priority"
-          data-testid="issue-priority-tag"
-          @click="openTagSelect"
-        >
-          <span class="issue-tag-key">优先级</span>
-          <Select
-            class="issue-tag-select"
-            data-testid="issue-priority-select"
-            aria-label="优先级"
-            :model-value="priorityValue"
-            :options="priorityOptions"
-            placeholder="未设置"
-            :disabled="prioritySaving"
-            @update:model-value="changePriority"
-          />
         </div>
-
-        <div
-          class="issue-tag issue-tag--select issue-tag--track"
-          data-testid="issue-track-tag"
-          @click="openTagSelect"
-        >
-          <span class="issue-tag-key">Track</span>
-          <Select
-            class="issue-tag-select"
-            data-testid="issue-track-select"
-            aria-label="Track"
-            :model-value="trackValue"
-            :options="trackOptions"
-            placeholder="未设置"
-            :disabled="trackSaving"
-            @update:model-value="changeTrack"
-          />
-        </div>
-
-        <span class="issue-task-count">{{ props.tasks.length }} 个任务</span>
       </div>
       <div v-if="priorityError || trackError" class="issue-patch-errors">
         <p v-if="priorityError" class="issue-edit-error" data-testid="issue-priority-error" role="alert">
@@ -1372,11 +1372,19 @@ onBeforeUnmount(() => {
   /* The first .issue-block below draws the shared top divider; avoid a double line. */
   border-bottom: 0;
 }
-.issue-detail-title {
-  font-size: 30px;
-  line-height: 1.2;
-  margin: 0 0 var(--space-3);
-  overflow-wrap: anywhere;
+/* 138: the issue title lives in the project page header (one title per page).
+   This block is only the issue's meta bar: status/owner/track tags + actions. */
+.issue-meta-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.issue-meta-actions {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
 }
 .issue-pending-banner {
   display: flex;
@@ -1422,7 +1430,8 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
-  margin-top: var(--space-3);
+  min-width: 0;
+  margin-top: 0;
 }
 .issue-tag {
   display: inline-flex;
@@ -1430,13 +1439,13 @@ onBeforeUnmount(() => {
   gap: var(--space-1-5);
   min-height: 28px;
   max-width: 100%;
-  padding: 2px 10px;
+  padding: var(--space-0-5) var(--space-2-5);
   border: 1px solid var(--hair);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--sheet);
   color: var(--ink-2);
-  font-size: 11.5px;
-  line-height: 1.4;
+  font-size: var(--font-size-11-5);
+  line-height: var(--line-height-snug);
   white-space: nowrap;
 }
 .issue-tag-label {
@@ -1447,14 +1456,14 @@ onBeforeUnmount(() => {
 .issue-tag-note {
   color: var(--muted);
   font-family: var(--mono);
-  font-size: 11.5px;
-  line-height: 1.4;
+  font-size: var(--font-size-11-5);
+  line-height: var(--line-height-snug);
 }
 .issue-tag-button {
   cursor: pointer;
   color: var(--ink);
-  font-size: 11.5px;
-  line-height: 1.4;
+  font-size: var(--font-size-11-5);
+  line-height: var(--line-height-snug);
   transition:
     border-color 0.15s var(--ease),
     background 0.15s var(--ease);
@@ -1472,7 +1481,7 @@ onBeforeUnmount(() => {
   gap: var(--space-1-5);
 }
 .issue-tag--leader-avatar {
-  padding-left: 5px;
+  padding-left: var(--space-1-25);
 }
 .issue-tag-static {
   cursor: default;
@@ -1483,8 +1492,8 @@ onBeforeUnmount(() => {
 }
 .issue-tag--status {
   font-family: var(--mono);
-  font-size: 11.5px;
-  line-height: 1.4;
+  font-size: var(--font-size-11-5);
+  line-height: var(--line-height-snug);
   letter-spacing: 0.02em;
 }
 .issue-tag--status.active {
@@ -1503,8 +1512,8 @@ onBeforeUnmount(() => {
   color: var(--muted);
 }
 .issue-tag--select {
-  gap: 4px;
-  padding: 2px 10px;
+  gap: var(--space-1);
+  padding: var(--space-0-5) var(--space-2-5);
   cursor: pointer;
 }
 .issue-tag--select:hover {
@@ -1513,8 +1522,8 @@ onBeforeUnmount(() => {
 }
 .issue-tag-key {
   color: var(--muted);
-  font-size: 11.5px;
-  line-height: 1.4;
+  font-size: var(--font-size-11-5);
+  line-height: var(--line-height-snug);
 }
 .issue-tag--select :deep(.ui-select) {
   min-width: 0;
@@ -1522,13 +1531,13 @@ onBeforeUnmount(() => {
 }
 .issue-tag--select :deep(.ui-select-trigger) {
   height: 22px;
-  padding: 0 2px;
+  padding: 0 var(--space-0-5);
   border: 0;
   border-radius: 0;
   background: transparent;
   box-shadow: none;
-  gap: 2px;
-  font-size: 11.5px;
+  gap: var(--space-0-5);
+  font-size: var(--font-size-11-5);
   color: inherit;
 }
 .issue-tag--select :deep(.ui-select-trigger:hover),
@@ -1550,15 +1559,15 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   min-height: 28px;
-  padding: 2px 10px;
-  font-size: 11.5px;
-  line-height: 1.4;
+  padding: var(--space-0-5) var(--space-2-5);
+  font-size: var(--font-size-11-5);
+  line-height: var(--line-height-snug);
 }
 .issue-task-count {
   margin-left: auto;
   font-family: var(--mono);
-  font-size: 11.5px;
-  line-height: 1.4;
+  font-size: var(--font-size-11-5);
+  line-height: var(--line-height-snug);
   color: var(--muted);
 }
 .issue-action-error {
@@ -1591,8 +1600,8 @@ onBeforeUnmount(() => {
   min-height: 140px;
   resize: vertical;
   font-family: var(--mono);
-  font-size: 12.5px;
-  line-height: 1.55;
+  font-size: var(--font-size-12-5);
+  line-height: var(--line-height-1-55);
   white-space: pre-wrap;
 }
 .issue-edit-actions {
@@ -1611,7 +1620,7 @@ onBeforeUnmount(() => {
 }
 .issue-edit-hint {
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: var(--font-size-11-5);
 }
 .issue-edit-error {
   margin: var(--space-2) 0 0;
@@ -1701,7 +1710,7 @@ onBeforeUnmount(() => {
 }
 .task-time {
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: var(--font-size-11-5);
   white-space: nowrap;
 }
 .task-chevron {
@@ -1722,7 +1731,7 @@ onBeforeUnmount(() => {
   color: var(--muted);
 }
 .task-brief-body {
-  font-size: 12.5px;
+  font-size: var(--font-size-12-5);
 }
 .task-fields {
   display: grid;
@@ -1736,7 +1745,7 @@ onBeforeUnmount(() => {
 }
 .task-field-label {
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: var(--font-size-11-5);
 }
 .task-field-value {
   margin: 0;
@@ -1756,22 +1765,9 @@ onBeforeUnmount(() => {
   text-underline-offset: 2px;
   overflow-wrap: anywhere;
 }
-/* T7b title row + more menu */
-.issue-title-row {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
-  margin: 0 0 var(--space-3);
-  min-width: 0;
-}
-.issue-title-row .issue-detail-title {
-  flex: 1 1 auto;
-  min-width: 0;
-  margin: 0;
-}
+/* T7b more menu (the title row is gone: the title is in the page header) */
 .issue-archived-badge {
   flex: 0 0 auto;
-  margin-top: var(--space-2);
   padding: var(--space-0-5) var(--space-2);
   border: 1px solid var(--hair-strong);
   border-radius: var(--radius-pill);
@@ -1791,8 +1787,8 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-md);
   background: transparent;
   color: var(--muted);
-  font-size: 18px;
-  line-height: 1;
+  font-size: var(--font-size-18);
+  line-height: var(--line-height-1);
   cursor: pointer;
 }
 .issue-more-trigger:hover,
@@ -1822,7 +1818,7 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--ink);
-  font-size: 12.5px;
+  font-size: var(--font-size-12-5);
   text-align: left;
   cursor: pointer;
 }
@@ -1850,7 +1846,7 @@ onBeforeUnmount(() => {
   display: grid;
   gap: 0;
   border: 1px solid var(--hair);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--sheet);
 }
 .issue-related-doc-item {
@@ -1869,30 +1865,40 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: 1px var(--space-2);
+  gap: var(--space-0-25) var(--space-2);
   min-width: 0;
   flex: 1 1 auto;
 }
 .issue-related-doc-link {
-  font-size: 13.5px;
-  font-weight: 500;
+  font-size: var(--font-size-13-5);
+  font-weight: var(--font-weight-medium);
+  color: var(--copper-ink);
   overflow-wrap: anywhere;
+}
+.issue-related-doc-link:hover {
+  color: var(--copper);
+  text-decoration: underline;
+}
+.issue-related-doc-link:focus-visible {
+  outline: 2px solid var(--copper);
+  outline-offset: 2px;
+  border-radius: var(--radius-xs);
 }
 .issue-related-doc-path {
   color: var(--muted);
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   overflow-wrap: anywhere;
 }
 .issue-related-doc-missing {
   display: inline-flex;
   align-items: center;
-  padding: 1px 8px;
-  border-radius: 4px;
+  padding: var(--space-0-25) var(--space-2);
+  border-radius: var(--radius-4);
   background: color-mix(in srgb, var(--amber) 14%, transparent);
   color: var(--ink);
-  font-size: 11.5px;
-  font-weight: 500;
+  font-size: var(--font-size-11-5);
+  font-weight: var(--font-weight-medium);
 }
 .issue-related-doc-meta {
   display: inline-flex;
@@ -1900,7 +1906,7 @@ onBeforeUnmount(() => {
   gap: var(--space-2);
   flex: 0 0 auto;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--font-size-sm);
 }
 .issue-changes-block {
   margin-top: var(--space-4);
@@ -1936,7 +1942,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: 1px var(--space-2);
+  gap: var(--space-0-25) var(--space-2);
   min-width: 0;
   flex: 1 1 auto;
 }
@@ -1953,7 +1959,7 @@ onBeforeUnmount(() => {
   color: var(--ink-2);
 }
 .issue-change-role {
-  font-size: 9.5px;
+  font-size: var(--font-size-9-5);
   color: var(--muted);
   border: 1px solid var(--hair);
   border-radius: var(--radius-pill);
@@ -1962,12 +1968,12 @@ onBeforeUnmount(() => {
 }
 .issue-change-time {
   font-family: var(--mono);
-  font-size: 9.5px;
+  font-size: var(--font-size-9-5);
   color: var(--muted);
 }
 .issue-change-summary {
   margin: 0;
-  font-size: 11.5px;
+  font-size: var(--font-size-11-5);
   line-height: var(--line-height-base);
   color: var(--muted);
   overflow-wrap: anywhere;
@@ -1976,7 +1982,7 @@ onBeforeUnmount(() => {
   flex: 0 0 auto;
   align-self: baseline;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--font-size-10-5);
   text-decoration: underline;
   text-underline-offset: 2px;
   white-space: nowrap;
@@ -1985,9 +1991,6 @@ onBeforeUnmount(() => {
   color: var(--copper-ink);
 }
 @media (max-width: 720px) {
-  .issue-detail-title {
-    font-size: 26px;
-  }
   .issue-detail-head {
     padding-bottom: var(--space-3-5);
     margin-bottom: var(--space-3-5);
@@ -1999,5 +2002,33 @@ onBeforeUnmount(() => {
     grid-template-columns: 1fr;
     gap: var(--space-0-5);
   }
+  /* Task row: keep number + title left-aligned and push the meta right instead
+     of spreading three blocks across the full width (space-between). */
+  .task-summary {
+    justify-content: flex-start;
+  }
+  .task-title {
+    flex: 1 1 auto;
+    text-align: left;
+  }
+  .task-meta {
+    margin-left: auto;
+  }
+}
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .issue-change-role,
+  .issue-change-time,
+  .issue-change-message {
+    font-size: 11px;
+  }
+}
+/* issue #136 (<=720): action buttons match the phone control height; inline tag
+   chips stay chip-sized and are documented exceptions. */
+@media (max-width: 720px) {
+  .issue-more-trigger { width: var(--control-height); height: var(--control-height); }
+  .issue-tag-select { height: 22px; }
+  .issue-tag-button { height: 30px; }
 }
 </style>

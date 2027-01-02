@@ -384,11 +384,19 @@ function updateSkills(ids: string[]): void {
 .niuma-inherit-hint { margin: 0; font-size: var(--font-size-xs); color: var(--muted); }
 .worker-skills { display: grid; gap: var(--space-1-5); border-top: 1px dashed var(--hair); padding-top: var(--space-2); }
 .worker-skills-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; }
-.niuma-skill-hint { font-family: var(--mono); font-size: 8.5px; color: var(--muted); }
+.niuma-skill-hint { font-family: var(--mono); font-size: var(--font-size-8-5); color: var(--muted); }
 .dialog-error { margin: 0; font-size: var(--font-size-sm); color: var(--red); line-height: var(--line-height-relaxed); }
-.dialog-hint { margin: 0; font-size: 10.5px; color: var(--muted); line-height: var(--line-height-relaxed); }
+.dialog-hint { margin: 0; font-size: var(--font-size-10-5); color: var(--muted); line-height: var(--line-height-relaxed); }
 .worker-model-retry { justify-self: start; }
 @media (max-width: 720px) {
   .niuma-runtime-grid { grid-template-columns: 1fr; }
+}
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .niuma-skill-hint,
+  .dialog-hint {
+    font-size: 11px;
+  }
 }
 </style>

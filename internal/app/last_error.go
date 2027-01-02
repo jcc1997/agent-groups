@@ -27,9 +27,17 @@ func classifyLastErrorKind(code string) string {
 		return "model_unavailable"
 	case runtime.CodeAuthRequired:
 		return "auth"
+	case runtime.CodeRuntimeInitTimeout:
+		// Adapter process started but never finished its initialize handshake
+		// (usually host load / slow startup) — distinct from generic other.
+		return "init_timeout"
 	case "RATE_LIMITED":
 		// Rate-limited is a distinct, non-retryable failure (#50).
 		return "rate_limited"
+	case runtime.CodeUpstreamUnavailable:
+		// Model-provider upstream outage (503 / no healthy upstream); a
+		// distinct non-retryable failure (#97).
+		return "upstream_unavailable"
 	case "TURN_TIMEOUT", "TURN_TIMEOUT_ESCALATED":
 		return "timeout"
 	case shared.CodeNodeOffline:

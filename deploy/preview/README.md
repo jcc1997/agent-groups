@@ -233,6 +233,12 @@ optional seed script:
 Shipped: `ui-pack` (`script: p0`, `seed: deploy/preview/scenarios/seed-ui-pack.mjs`,
 see [the seed script](scenarios/seed-ui-pack.mjs) and its test).
 
+A freshly started preview Hub's auto-started local node reports `recovering`
+for its first ~15s, during which the Hub rejects agent creation (`NODE_OFFLINE`).
+The `ui-pack` seed therefore polls `GET /api/v1/nodes` and waits for an `online`
+node before creating the fake CoS (`PREVIEW_NODE_ONLINE_TIMEOUT_MS`, default
+60000).
+
 ### Secrets and permissions
 
 The `up`, `down` and `gc` jobs need two repository secrets:

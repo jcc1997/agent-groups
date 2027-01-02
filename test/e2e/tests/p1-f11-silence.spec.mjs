@@ -85,8 +85,9 @@ test('P1 F11 silence: one reminder then stop; no_reply pair not reminded and doe
     await expect(page).toHaveURL(/\/rooms$/, { timeout: 30_000 });
 
     const cosChat = page.locator('[data-testid="cos-chat"]');
-    // Feedback 174: CoS Chat starts hidden on page entry; Boss opens it explicitly.
-    await expect(cosChat).toHaveAttribute('data-cos-chat-state', 'hidden', { timeout: 20_000 });
+    // Feedback #003: CoS Chat is persistent — page entry paints the input-only
+    // bar; the full dialog only opens on an explicit action.
+    await expect(cosChat).toHaveAttribute('data-cos-chat-state', 'collapsed', { timeout: 20_000 });
     await showCosChat(page);
     await expect(cosChat).toBeVisible({ timeout: 20_000 });
     await expect(
@@ -116,8 +117,9 @@ test('P1 F11 silence: one reminder then stop; no_reply pair not reminded and doe
     // created through the API after the page booted.
     await page.reload({ waitUntil: 'domcontentloaded' });
     await expect(page).toHaveURL(/\/rooms$/, { timeout: 15_000 });
-    // Refresh keeps CoS Chat hidden (076); Boss reopens it from the topbar.
-    await expect(cosChat).toBeHidden({ timeout: 20_000 });
+    // Refresh keeps CoS Chat to the persistent input bar (#003); Boss expands
+    // it from the topbar toggle.
+    await expect(cosChat).toHaveAttribute('data-cos-chat-state', 'collapsed', { timeout: 20_000 });
     await page.getByTestId('cos-status-toggle').click();
     await expect(cosChat).toBeVisible({ timeout: 20_000 });
     await expect(

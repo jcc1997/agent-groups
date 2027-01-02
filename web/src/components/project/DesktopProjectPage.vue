@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Issue, Project } from '../../api/types'
+import { useViewport } from '../../composables/useViewport'
 import { formatDateTime } from '../../lib/format'
 import {
   issueEmptyDescription,
@@ -11,7 +12,6 @@ import {
   projectCountsLabel,
   projectLocationSummary,
 } from '../../lib/projectShell'
-import { projectLocatorTitle } from '../../lib/projectView'
 import type { PageProps } from '../../types'
 import CreateProjectDialog from '../projects/CreateProjectDialog.vue'
 import Button from '../ui/Button.vue'
@@ -30,11 +30,12 @@ import CreateIssueDialog from './CreateIssueDialog.vue'
 import IssueDetail from './IssueDetail.vue'
 import IssueFilterBar from './IssueFilterBar.vue'
 import IssueList from './IssueList.vue'
-import ProjectPageHeader from './ProjectPageHeader.vue'
+import ProjectHeader from './ProjectHeader.vue'
 import ProjectPlaybookPanel from './ProjectPlaybookPanel.vue'
 import { useProjectWorkspace } from './useProjectWorkspace'
 import { useProjectsStore } from '../../stores/projects'
 import { isBoardDocPath } from '../../lib/projectDocs'
+import { deriveProjectHeader } from '../../lib/projectHeader'
 import { usePageSettled } from '../../lib/pageSettled'
 import {
   isProjectIssueRoute,
@@ -108,7 +109,6 @@ const {
   loadProjects,
   openProject,
   openIssue,
-  openProjects,
   openPlaybookTab,
   openDocsTab,
   openKnowledge,
@@ -119,7 +119,6 @@ const {
   archiveSelectedIssue,
   overrideSelectedIssueOwner,
   retryIssueChanges,
-  backToProject,
   refreshIssue,
   retryProject,
   cancelSelectedIssue,
@@ -193,8 +192,10 @@ function updateProjectFilter(_key: string, value: string): void {
 }
 const menuOpen = ref(false)
 const menuWrapRef = ref<HTMLElement | null>(null)
-/** Docs file tree is persistent on the left (172) and only folds via the toggle. */
-const treeOpen = ref(true)
+/** Docs file tree is persistent on the left (172) and only folds via the toggle.
+ *  Phones (<=720) start collapsed (issue #125 A-12) so the doc is visible first. */
+const { size: viewportSize } = useViewport()
+const treeOpen = ref(viewportSize.value !== 'small')
 const knowledgeQuery = ref('')
 
 const isProjectsRoot = computed(() => isProjectsRootRoute(props.route))
@@ -290,25 +291,40 @@ watch(
   { immediate: true },
 )
 
-const locatorTitle = computed(() =>
-  projectLocatorTitle({
-    routeName: routeName.value,
-    projectName: project.value?.name,
-    issueTitle: selectedIssue.value?.title,
-    issueNotFound: issueNotFound.value,
-  }),
-)
-const locatorTestId = computed(() => {
-  if (isProjectsRoot.value) return 'projects-title'
-  if (isOverviewRoute.value) return 'project-title'
-  return 'project-locator'
-})
-
 const locationSummary = computed(() =>
   projectLocationSummary(project.value, formNodes.value),
 )
 
-const headerDescription = computed(() => project.value?.description || '还没有说明')
+/** Data for the current surface is still loading (keeps the header boxes, skips placeholder copy). */
+const headerLoading = computed(() => {
+  if (isProjectsRoot.value) return projectsLoading.value && !projectsLoaded.value
+  if (!project.value) return true
+  if (isOverviewRoute.value || isSettingsRoute.value) return !projectDetailLoaded(activeProjectId.value)
+  if (isProjectIssueRoute(props.route)) {
+    return !selectedIssue.value && (issueLoading.value || projectLoading.value)
+  }
+  return false
+})
+
+/**
+ * The single source for the project-area page header (docs/ui/page-header.md).
+ * Route switches only change this model; the header DOM persists.
+ */
+const headerModel = computed(() =>
+  deriveProjectHeader(props.route, {
+    projectName: project.value?.name,
+    projectDescription: project.value?.description,
+    projectArchived: Boolean(project.value) && isArchivedProject(project.value),
+    issueNumber: selectedIssue.value?.number,
+    issueTitle: selectedIssue.value?.title,
+    issueNotFound: issueNotFound.value,
+    loading: headerLoading.value,
+  }),
+)
+
+function onHeaderBack(to: string): void {
+  props.onNavigate(to)
+}
 
 function countsLabel(item: Project): string {
   return projectCountsLabel(projectsStore.details[item.id]?.issues)
@@ -371,17 +387,11 @@ function selectKnowledgeFile(path: string): void {
     :data-route="routeName"
     :data-project-id="activeProjectId || undefined"
   >
-    <ProjectPageHeader
-      :title="locatorTitle"
-      :title-test-id="locatorTestId"
-      :back-label="isProjectsRoot ? undefined : isOverviewRoute ? '项目列表' : '返回项目'"
-      :back-test-id="isProjectsRoot ? undefined : isOverviewRoute ? 'project-back-to-list' : 'project-back'"
-      :back-title="isOverviewRoute ? '返回项目列表' : '返回项目'"
-      :on-back="isOverviewRoute ? openProjects : backToProject"
-      :archived="!isProjectsRoot && Boolean(project) && isArchivedProject(project)"
-      :description="isOverviewRoute && project ? headerDescription : undefined"
+    <ProjectHeader
+      :model="headerModel"
+      :on-back="onHeaderBack"
     >
-      <div v-if="!isProjectsRoot && project" ref="menuWrapRef" class="project-menu-wrap">
+      <div v-if="headerModel.actions.settingsMenu && project" ref="menuWrapRef" class="project-menu-wrap">
         <button
           type="button"
           class="project-menu-button"
@@ -416,7 +426,7 @@ function selectKnowledgeFile(path: string): void {
           >{{ isArchivedProject(project) ? '取消归档' : '归档项目' }}</button>
         </div>
       </div>
-    </ProjectPageHeader>
+    </ProjectHeader>
 
     <ErrorBanner
       v-if="projectsError && projects.length"
@@ -782,7 +792,7 @@ function selectKnowledgeFile(path: string): void {
               <EmptyState
                 v-else
                 class="ui-list-empty issue-filter-empty"
-                title="当前筛选下没有 issue"
+                title="没有匹配的 issue"
                 :description="issueFilteredEmptyCopy"
                 data-testid="issues-filter-empty"
               >
@@ -914,7 +924,7 @@ function selectKnowledgeFile(path: string): void {
 }
 .project-row-main {
   display: grid;
-  gap: 2px;
+  gap: var(--space-0-5);
   min-width: 0;
 }
 .project-row-title {
@@ -938,7 +948,7 @@ function selectKnowledgeFile(path: string): void {
 .project-row-counts {
   font-family: var(--mono);
   font-size: var(--list-badge-size);
-  line-height: 1.4;
+  line-height: var(--line-height-snug);
   color: var(--muted);
   white-space: nowrap;
 }
@@ -955,10 +965,10 @@ function selectKnowledgeFile(path: string): void {
   height: 40px;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--ink-2);
-  line-height: 1;
+  line-height: var(--line-height-1);
   cursor: pointer;
   transition:
     background 0.15s var(--ease),
@@ -981,20 +991,20 @@ function selectKnowledgeFile(path: string): void {
   min-width: 128px;
   padding: var(--space-1);
   border: 1px solid var(--hair-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--sheet);
   box-shadow: 0 8px 20px rgba(20, 18, 14, 0.12);
   display: grid;
-  gap: 2px;
+  gap: var(--space-0-5);
 }
 .project-menu-item {
   width: 100%;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: none;
   padding: var(--space-1-5) var(--space-2);
   text-align: left;
-  font-size: 11.5px;
+  font-size: var(--font-size-11-5);
   color: var(--ink-2);
   white-space: nowrap;
   cursor: pointer;
@@ -1026,7 +1036,7 @@ function selectKnowledgeFile(path: string): void {
   min-width: 0;
   padding: var(--space-3-5) var(--space-4);
   border: 1px solid var(--hair);
-  border-radius: 10px;
+  border-radius: var(--radius-xl);
   background: var(--sheet);
   text-align: left;
   cursor: pointer;
@@ -1040,16 +1050,16 @@ function selectKnowledgeFile(path: string): void {
 .project-entry-title {
   grid-area: title;
   font-family: var(--serif);
-  font-size: 18px;
-  font-weight: 500;
-  line-height: 1.25;
+  font-size: var(--font-size-18);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-1-25);
   color: var(--ink);
 }
 .project-entry-desc {
   grid-area: desc;
   min-width: 0;
-  font-size: 11.5px;
-  line-height: 1.55;
+  font-size: var(--font-size-11-5);
+  line-height: var(--line-height-1-55);
   color: var(--muted);
 }
 .project-entry-arrow {
@@ -1064,8 +1074,8 @@ function selectKnowledgeFile(path: string): void {
 }
 .issue-tree-hint {
   padding: var(--space-1-5) 0;
-  font-size: 11px;
-  line-height: 1.5;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-base);
   color: var(--muted);
 }
 .issue-tree-error {
@@ -1073,8 +1083,8 @@ function selectKnowledgeFile(path: string): void {
 }
 .project-settings-note {
   margin: var(--space-1) 0 var(--space-4);
-  font-size: 11px;
-  line-height: 1.6;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-relaxed);
   color: var(--muted);
 }
 .project-settings-list {
@@ -1092,15 +1102,15 @@ function selectKnowledgeFile(path: string): void {
 }
 .project-settings-list dt {
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: var(--font-size-2xs);
   letter-spacing: 0.04em;
   color: var(--muted);
-  padding-top: 2px;
+  padding-top: var(--space-0-5);
 }
 .project-settings-list dd {
   margin: 0;
-  font-size: 12.5px;
-  line-height: 1.65;
+  font-size: var(--font-size-12-5);
+  line-height: var(--line-height-1-65);
   color: var(--ink);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -1154,7 +1164,7 @@ function selectKnowledgeFile(path: string): void {
   height: 40px;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--ink-2);
   cursor: pointer;
@@ -1253,5 +1263,23 @@ function selectKnowledgeFile(path: string): void {
     grid-column: 1;
     grid-row: 2;
   }
+  /* #125 A-12/M15: on phones the collapsed tree's restore button sits above
+     the document instead of taking 52px off the content width. */
+  .knowledge-browser.tree-closed .knowledge-browser-main { padding-left: 0; }
+  .knowledge-browser.tree-closed .knowledge-tree-restore {
+    position: static;
+    margin: 0 0 var(--space-1);
+  }
+}
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .project-settings-list dt {
+    font-size: 11px;
+  }
+}
+/* issue #136 (<=720): project settings menu button matches the phone control height. */
+@media (max-width: 720px) {
+  .project-menu-button { width: var(--control-height); height: var(--control-height); }
 }
 </style>

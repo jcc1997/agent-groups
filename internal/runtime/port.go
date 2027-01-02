@@ -46,6 +46,14 @@ const (
 	// CodeModelUnavailable is the unified non-retryable error for an explicit
 	// model unavailable failure (unknown model, model not accessible/disabled).
 	CodeModelUnavailable = "MODEL_UNAVAILABLE"
+	// CodeUpstreamUnavailable is the unified non-retryable error for an
+	// unavailable model-provider upstream (HTTP 503 / no healthy upstream /
+	// failed upstream connection). The platform never auto-retries it.
+	CodeUpstreamUnavailable = "UPSTREAM_UNAVAILABLE"
+	// CodeRuntimeInitTimeout marks an adapter process that started but never
+	// answered its initialize handshake in time (usually host load / slow
+	// startup). Retryable by manager decision; the platform never auto-retries.
+	CodeRuntimeInitTimeout = "RUNTIME_INIT_TIMEOUT"
 )
 
 // CodeOf returns the structured error code of err, or "" when it is not a

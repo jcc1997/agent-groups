@@ -28,9 +28,11 @@ export const MODULE_ORDER = [
   'web-interactive',
   'hub',
   'node',
+  'nodewire',
   'runtime-adapters',
   'knowledge',
   'agent-guidance',
+  'work-domain',
   'app',
   'sqlite-domain',
   'scripts-architecture-workflows',
@@ -106,8 +108,10 @@ export function classifyPath(rawFile) {
   }
   if (/^internal\/hub\//.test(f)) return 'hub';
   if (/^internal\/node\//.test(f)) return 'node';
+  if (/^internal\/nodewire\//.test(f)) return 'nodewire';
   if (/^internal\/runtime\//.test(f)) return 'runtime-adapters';
   if (/^internal\/infra\/sqlite\//.test(f) || /^internal\/domain\/delivery\//.test(f)) return 'sqlite-domain';
+  if (/^internal\/domain\/work\//.test(f)) return 'work-domain';
   if (/^internal\/app\//.test(f)) return 'app';
   if (
     f === 'web/src/router.ts' ||
@@ -259,6 +263,17 @@ function planForModule(module, files, context) {
       return [{ id: 'go-test-hub', command: 'go test ./internal/hub -count=1', reason: 'internal/hub changed' }];
     case 'node':
       return [{ id: 'go-test-node', command: 'go test ./internal/node -count=1', reason: 'internal/node changed' }];
+    case 'nodewire':
+      // internal/nodewire is the hub<->node wire protocol shared by the node,
+      // hub and app packages: run the wire tests plus the two eager consumers
+      // (the distributed selector adds the end-to-end flows on top).
+      return [
+        {
+          id: 'go-test-nodewire',
+          command: 'go test ./internal/nodewire ./internal/node ./internal/hub -count=1',
+          reason: 'internal/nodewire changed',
+        },
+      ];
     case 'runtime-adapters': {
       const pkgs = new Set();
       let conformance = false;
@@ -321,6 +336,18 @@ function planForModule(module, files, context) {
           id: 'arch-test',
           command: 'go test ./test/architecture -count=1',
           reason: 'architecture contract for changed guidance files',
+        },
+      ];
+    case 'work-domain':
+      // internal/domain/work holds the starter Playbook template (go:embed
+      // templates/starter.md), StarterPlaybook and task-truth rules. The
+      // package tests are fast; starter/project_create contract coverage is
+      // added separately by planStarterContractChecks below.
+      return [
+        {
+          id: 'go-test-work-domain',
+          command: 'go test ./internal/domain/work -count=1',
+          reason: 'internal/domain/work changed',
         },
       ];
     case 'app': {
@@ -426,6 +453,303 @@ function planForModule(module, files, context) {
   }
 }
 
+// --- issue #118: race + starter contract selection -------------------------
+//
+// Release verify kept catching what the pr-gate plan missed:
+//   - race-prone app/runtime/node/hub code changed without a -race run;
+//   - starter playbook / project_create / inline-budget changes that broke
+//     project_create's inline response budget only at release time.
+// These selectors add narrow extra checks on top of the module plan; they
+// never widen a docs-only or unrelated plan.
+
+// extractGoTestFuncNames pulls the top-level `func TestXxx(` names out of a Go
+// test file's source. Used to narrow `go test -run` for a changed
+// internal/app/*_test.go to the tests it actually defines (a name like
+// team_test.go has no useful appTestPrefix, so the prefix fallback would be
+// the whole package: `-run 'Test'`, i.e. a full `-race ./internal/app` run).
+export function extractGoTestFuncNames(source) {
+  const names = [];
+  for (const m of String(source || '').matchAll(/^func\s+(Test\w+)\s*\(/gm)) names.push(m[1]);
+  return [...new Set(names)].sort();
+}
+
+// racePackages reports the bounded `go test -race` targets for changed
+// concurrency-sensitive packages. app is narrowed by the same -run prefixes
+// as the normal app check (full `-race ./internal/app` is now ~10 min, right
+// at go test's default 10m timeout, so every race command below passes
+// `-timeout 20m` like the Makefile's test-race target); changed app *_test.go
+// files are narrowed to the Test funcs they define. node and hub run their
+// own package; runtime runs the touched adapter package(s) or
+// `./internal/runtime` when shared runtime files changed.
+export function planRaceChecks(rawFiles, context = {}) {
+  const files = rawFiles.map(normalize).filter(Boolean).sort();
+  const out = [];
+  const appFiles = files.filter((f) => /^internal\/app\//.test(f));
+  if (appFiles.length > 0) {
+    const parts = new Set();
+    for (const f of appFiles) {
+      if (/_test\.go$/.test(f)) {
+        const names = context?.appTestNames?.[f];
+        if (Array.isArray(names) && names.length > 0) {
+          parts.add(`^(${[...new Set(names)].sort().join('|')})$`);
+          continue;
+        }
+      }
+      parts.add(appTestPrefix(f));
+    }
+    const prefixes = [...parts].sort().join('|');
+    out.push({
+      id: 'go-test-race-app',
+      command: `go test -race ./internal/app -run '${prefixes}' -timeout 20m -count=1`,
+      reason: `internal/app changed (${appFiles.join(', ')}): affected app tests under -race`,
+    });
+  }
+  if (files.some((f) => /^internal\/node\//.test(f))) {
+    out.push({
+      id: 'go-test-race-node',
+      command: 'go test -race ./internal/node -timeout 20m -count=1',
+      reason: 'internal/node changed: package race run',
+    });
+  }
+  if (files.some((f) => /^internal\/hub\//.test(f))) {
+    out.push({
+      id: 'go-test-race-hub',
+      command: 'go test -race ./internal/hub -timeout 20m -count=1',
+      reason: 'internal/hub changed: package race run',
+    });
+  }
+  const runtimeFiles = files.filter((f) => /^internal\/runtime\//.test(f));
+  if (runtimeFiles.length > 0) {
+    const pkgs = new Set();
+    let shared = false;
+    for (const f of runtimeFiles) {
+      const m = f.match(/^internal\/runtime\/adapters\/([^/]+)/);
+      if (m && m[1] !== 'adapterutil') pkgs.add(`./internal/runtime/adapters/${m[1]}`);
+      else shared = true;
+    }
+    const targets = shared || pkgs.size === 0 ? ['./internal/runtime'] : [...pkgs].sort();
+    out.push({
+      id: 'go-test-race-runtime',
+      command: `go test -race ${targets.join(' ')} -timeout 20m -count=1`,
+      reason: `internal/runtime changed (${runtimeFiles.join(', ')}): race run (${targets.join(' ')})`,
+    });
+  }
+  return out;
+}
+
+// starterContractFiles: a change to the starter Playbook template,
+// StarterPlaybook, the app inline byte budget (knowledge_tools.go) or the
+// project_create/project_read wiring must run the fast contract tests that
+// caught the alpha.9 regression (project_create response over the 1KB inline
+// budget). A full distributed run (`make test-distributed-only`) would need a
+// rebuilt binary and add minutes to every such PR; these contract tests cover
+// the same budget/starter/tool-isolation behaviour in seconds, so the cheap
+// contract is the selected check.
+export const STARTER_CONTRACT_PATTERNS = [
+  /^internal\/domain\/work\/templates\//,
+  /^internal\/domain\/work\/work\.go$/,
+  /^internal\/app\/knowledge_tools\.go$/,
+  /^internal\/app\/tools_work\.go$/,
+  /^internal\/app\/projects\.go$/,
+];
+
+export function planStarterContractChecks(rawFiles) {
+  const files = rawFiles.map(normalize).filter(Boolean).sort();
+  const hits = files.filter((f) => STARTER_CONTRACT_PATTERNS.some((re) => re.test(f)));
+  if (hits.length === 0) return [];
+  return [
+    {
+      id: 'go-test-starter-contract',
+      command:
+        "go test ./internal/domain/work -run 'TestStarterPlaybookPRDV10' -count=1 && go test ./internal/app -run 'TestProjectToolsInlineBudget|TestProjectPlaybookStarterToolsAndIsolation' -count=1",
+      reason: `starter playbook / inline budget / project tools changed (${hits.join(', ')}): fast contract (distributed skipped: needs a rebuilt binary)`,
+    },
+  ];
+}
+
+// --- issue #118 T118c: e2e impact selection --------------------------------
+//
+// alpha.12 release verify failed on three e2e specs whose source surface the
+// pr-gate plan never selected:
+//   - m7-02-mentions: the web Composer skill/mention trigger (skills moved
+//     from `/` to `$`);
+//   - p1-f22-legacy-gone: the MCP tool count/name list (`tools/list`);
+//   - m7-03-settings-cos: Settings -> CoS runtime/model save + node model
+//     validation (Codex model check).
+// These rules map the source files that change that surface to the spec that
+// pins it. Additive only: the module plan and the race/starter selectors stay,
+// specs already scheduled by an existing e2e check are skipped (dedupe), and
+// docs-only / unrelated paths / fallback plans are untouched.
+export const E2E_IMPACT_RULES = [
+  {
+    key: 'composer-skill',
+    spec: 'tests/m7-02-mentions.spec.mjs',
+    why: 'web Composer / skill / mention trigger',
+    patterns: [
+      /^web\/src\/components\/ui\/Composer\.vue$/,
+      /^web\/src\/components\/ui\/ComposerCandidates\.vue$/,
+      /^web\/src\/lib\/composerTokens\.ts$/,
+      /^web\/src\/lib\/composerHtml\.ts$/,
+      /^web\/src\/lib\/mentionChips\.ts$/,
+      /^web\/src\/stores\/skills\.ts$/,
+      /^web\/src\/api\/skills\.ts$/,
+      /^web\/src\/components\/ui\/SkillChecklist\.vue$/,
+    ],
+  },
+  {
+    key: 'tool-surface',
+    spec: 'tests/p1-f22-legacy-gone.spec.mjs',
+    why: 'MCP tool registry / tool count',
+    patterns: [
+      // tools.go (registry), *_tools*.go, tools_*.go, tool_*.go
+      /^internal\/app\/[^/]*tool[^/]*\.go$/,
+      // wantToolCount assertions
+      /^internal\/(?:app|hub)\/testenv_test\.go$/,
+    ],
+    // any internal/app source that calls registerTool can change the tool surface
+    dynamic: 'toolRegistry',
+  },
+  {
+    key: 'settings-cos',
+    spec: 'tests/m7-03-settings-cos.spec.mjs',
+    why: 'settings / CoS runtime config',
+    patterns: [
+      /^web\/src\/components\/settings\//,
+      /^web\/src\/components\/SettingsPage\.vue$/,
+      /^web\/src\/lib\/settingsView\.ts$/,
+      /^web\/src\/stores\/settings\.ts$/,
+      /^web\/src\/stores\/cos\.ts$/,
+      /^web\/src\/api\/(?:settings|cos)\.ts$/,
+      /^internal\/app\/(?:agents|cos|m7_agents)\.go$/,
+      /^internal\/hub\/(?:cos_handlers|m7_agent_handlers)\.go$/,
+    ],
+  },
+  {
+    key: 'node-models',
+    spec: 'tests/m7-03-settings-cos.spec.mjs',
+    why: 'node models / runtime model validation',
+    patterns: [
+      /^internal\/app\/(?:nodes|node_models|node_execution)\.go$/,
+      /^internal\/hub\/nodes\.go$/,
+      /^internal\/node\/(?:models|node)\.go$/,
+    ],
+  },
+  // alpha.16 release verify failed in 28-reference-cards: #119 switched the
+  // file reference card from a popup to current-window navigation
+  // (window.location.assign(blobUrl)) and the e2e still waited for a popup.
+  // Map the card/open surfaces to the spec that pins them, so a future
+  // in-app link / file-open change cannot slip past pr-gate again.
+  {
+    key: 'reference-cards',
+    spec: 'tests/28-reference-cards.spec.mjs',
+    why: 'reference card open (knowledge/board/file) + authenticated file open',
+    patterns: [
+      /^web\/src\/components\/ui\/ReferenceCard\.vue$/,
+      /^web\/src\/components\/ui\/MessageImages\.vue$/,
+      /^web\/src\/lib\/referenceCards\.ts$/,
+      /^web\/src\/lib\/chatImages\.ts$/,
+      /^web\/src\/lib\/chatQuotes\.ts$/,
+    ],
+  },
+  {
+    key: 'request-card',
+    spec: 'tests/31-card-title-markdown.spec.mjs',
+    why: 'request card body/actions',
+    patterns: [/^web\/src\/components\/room\/RequestCard\.vue$/],
+  },
+  {
+    key: 'link-card',
+    spec: 'tests/p0-happy-flow.spec.mjs',
+    why: 'in-app link card open/navigation',
+    patterns: [/^web\/src\/components\/ui\/LinkCard\.vue$/],
+  },
+  // #143 (PR #381) changed the project page filtered-empty copy in
+  // DesktopProjectPage / IssueFilterBar / issueList.ts, but pr-gate only ran
+  // web-components-vitest + typecheck and never 34-project-status-filter,
+  // so main's e2e went red on the stale assertion. Map the project page /
+  // issue-list surfaces to the spec that pins their status filter + empty
+  // states.
+  {
+    key: 'project-issue-list',
+    spec: 'tests/34-project-status-filter.spec.mjs',
+    why: 'project page issue list / status filter / filtered empty state',
+    patterns: [
+      /^web\/src\/components\/project\//,
+      /^web\/src\/lib\/issueList\.ts$/,
+    ],
+  },
+  // #151 (alpha.29 verify): #148 bumped the sqlite migration to v109 but
+  // 09-restart / 11-migration-upgrade still pinned EXPECTED_SCHEMA_VERSION=108
+  // via test/e2e/fixtures/schema-version.mjs. pr-gate classified db.go as
+  // sqlite-domain only, so the schema-version e2e never ran. Map the migration
+  // surfaces to those two specs; keep it narrow so unrelated sqlite files
+  // (e.g. agents_rooms.go) still do not pull in e2e.
+  {
+    key: 'schema-version-restart',
+    spec: 'tests/09-restart.spec.mjs',
+    why: 'schema version / migration bump (restart meta)',
+    patterns: [
+      /^internal\/infra\/sqlite\/db\.go$/,
+      /^internal\/infra\/sqlite\/schema\.sql$/,
+      /^test\/e2e\/fixtures\/schema-version\.mjs$/,
+    ],
+  },
+  {
+    key: 'schema-version-migration-upgrade',
+    spec: 'tests/11-migration-upgrade.spec.mjs',
+    why: 'schema version / migration bump (migration upgrade)',
+    patterns: [
+      /^internal\/infra\/sqlite\/db\.go$/,
+      /^internal\/infra\/sqlite\/schema\.sql$/,
+      /^test\/e2e\/fixtures\/schema-version\.mjs$/,
+    ],
+  },
+];
+
+const E2E_SPEC_TOKEN_RE = /tests\/[^\s'"]+\.spec\.[cm]?[jt]sx?/g;
+
+// specsScheduledByPlan lists the e2e spec files already run by a plan step.
+function specsScheduledByPlan(plan) {
+  const out = new Set();
+  for (const step of plan || []) {
+    for (const m of String(step?.command || '').matchAll(E2E_SPEC_TOKEN_RE)) out.add(m[0]);
+  }
+  return out;
+}
+
+export function planE2eImpactChecks(rawFiles, context = {}, existingPlan = []) {
+  const files = rawFiles.map(normalize).filter(Boolean).sort();
+  const dynamicFiles = new Set((context?.toolRegistryFiles || []).map(normalize).filter(Boolean));
+  const bySpec = new Map();
+  for (const rule of E2E_IMPACT_RULES) {
+    const hits = files.filter(
+      (f) =>
+        rule.patterns.some((re) => re.test(f)) ||
+        (rule.dynamic === 'toolRegistry' && dynamicFiles.has(f)),
+    );
+    if (hits.length === 0) continue;
+    const entry = bySpec.get(rule.spec) || { why: [], files: new Set() };
+    entry.why.push(rule.why);
+    for (const f of hits) entry.files.add(f);
+    bySpec.set(rule.spec, entry);
+  }
+  if (bySpec.size === 0) return [];
+  const scheduled = specsScheduledByPlan(existingPlan);
+  const specs = [...bySpec.keys()].filter((spec) => !scheduled.has(spec)).sort();
+  if (specs.length === 0) return [];
+  const parts = specs.map((spec) => {
+    const entry = bySpec.get(spec);
+    return `${entry.why.join(' + ')} (${[...entry.files].sort().join(', ')} -> ${spec})`;
+  });
+  return [
+    {
+      id: 'e2e-impact',
+      command: `cd test/e2e && E2E_HUB_PORT=46400 npx playwright test ${specs.join(' ')}`,
+      reason: `e2e impact: ${parts.join('; ')}`,
+    },
+  ];
+}
+
 function dedupePlan(plan) {
   const seen = new Set();
   const out = [];
@@ -436,6 +760,53 @@ function dedupePlan(plan) {
     out.push(step);
   }
   return out;
+}
+
+// --- issue #118 T118d: distributed selection --------------------------------
+//
+// alpha.13 verify failed in `test-distributed` F7/F8/F9: #56 made node
+// hello/heartbeat report lifecycle=recovering for the first 15s after the
+// node process starts, so creating an agent while the node was recovering
+// returned 503 — and the pr-gate plan never ran the distributed harness.
+// These patterns map the node / node-wire / lifecycle / placement / startup
+// recovery surface to `make test-distributed` (build + F1-F11, ~80s local:
+// build ~15s + harness ~63s, no Chromium/credentials needed).
+export const DISTRIBUTED_TRIGGER_PATTERNS = [
+  // Node process + wire protocol (hello/heartbeat/lifecycle).
+  /^internal\/node\//,
+  /^internal\/nodewire\//,
+  // Node CLI startup retry (#56 N2) + the shared node status enum
+  // (NodeRecovering, #56 N3).
+  /^cmd\/agent-groups\/node[^/]*\.go$/,
+  /^internal\/domain\/shared\/types\.go$/,
+  // Hub node connection lifecycle (hello/heartbeat/ws).
+  /^internal\/hub\/nodes[^/]*\.go$/,
+  /^internal\/hub\/nodews[^/]*\.go$/,
+  // App node placement / execution / reconciler / evidence / lifecycle.
+  /^internal\/app\/nodes\.go$/,
+  /^internal\/app\/node_[^/]*\.go$/,
+  /^internal\/app\/agents\.go$/,
+  /^internal\/app\/agent_recovery[^/]*\.go$/,
+  /^internal\/app\/agent_lifecycle_lock\.go$/,
+  /^internal\/app\/agent_stalled_notice\.go$/,
+  /^internal\/app\/manager_runtime\.go$/,
+  // Hub-side runtime manager: hub.sock owner diagnosis + node startup retry.
+  /^internal\/runtime\/manager\.go$/,
+];
+
+export const DISTRIBUTED_COMMAND = 'make test-distributed';
+
+export function planDistributedChecks(rawFiles) {
+  const files = rawFiles.map(normalize).filter(Boolean).sort();
+  const hits = files.filter((f) => DISTRIBUTED_TRIGGER_PATTERNS.some((re) => re.test(f)));
+  if (hits.length === 0) return [];
+  return [
+    {
+      id: 'test-distributed',
+      command: DISTRIBUTED_COMMAND,
+      reason: `node/nodewire lifecycle, placement or startup recovery changed (${hits.join(', ')}): run the distributed flows (F1-F11; make test-distributed, build + harness ~80s)`,
+    },
+  ];
 }
 
 // buildPlan turns a list of changed repo-relative paths into the check plan.
@@ -478,13 +849,26 @@ export function buildPlan(rawChangedFiles, context = {}) {
   }
   if (modules.length >= MAX_MODULES) reasons.push(`modules ${modules.length} >= ${MAX_MODULES}`);
   if (reasons.length > 0) {
+    // The additive selectors apply to fallback plans too. A fallback is a
+    // big (>6 files / >=3 modules) or unknown-path change, which is exactly
+    // when a -race run, a starter contract, an e2e impact spec or the
+    // distributed flows matter most: #56 (PR #306, 14 files) and #92's
+    // 11-23 file PRs all fell back to `make check` and silently skipped
+    // p1-f22 / m7-03 / the node recovering flows.
+    const fallbackPlan = FULL_PLAN(reasons.join('; '));
+    const additive = [
+      ...planRaceChecks(changedFiles, context),
+      ...planStarterContractChecks(changedFiles),
+      ...planE2eImpactChecks(changedFiles, context, fallbackPlan),
+      ...planDistributedChecks(changedFiles),
+    ];
     return {
       changedFiles,
       modules,
       fallback: 'full',
       skipped: false,
       skipReason: '',
-      plan: FULL_PLAN(reasons.join('; ')),
+      plan: dedupePlan([...fallbackPlan, ...additive]),
     };
   }
   const plan = [];
@@ -492,6 +876,13 @@ export function buildPlan(rawChangedFiles, context = {}) {
     const files = classified.filter((c) => c.module === module).map((c) => c.file);
     plan.push(...planForModule(module, files, context));
   }
+  // issue #118: bounded -race + starter/project_create contract checks are
+  // additive (they never replace the module plan and never trigger a fallback
+  // on their own).
+  plan.push(...planRaceChecks(changedFiles, context));
+  plan.push(...planStarterContractChecks(changedFiles));
+  plan.push(...planE2eImpactChecks(changedFiles, context, plan));
+  plan.push(...planDistributedChecks(changedFiles));
   return {
     changedFiles,
     modules,
@@ -581,6 +972,47 @@ function discoverScriptSelfTests() {
     .sort();
 }
 
+// discoverAppTestNames maps each changed internal/app/*_test.go file to the
+// Test funcs it defines, so the -race check can run those tests instead of
+// the whole app package. Unreadable / no-test files map to [] and fall back
+// to the appTestPrefix heuristic.
+function discoverAppTestNames(changedFiles) {
+  const out = {};
+  for (const f of changedFiles) {
+    if (!/^internal\/app\/[^/]*_test\.go$/.test(f)) continue;
+    try {
+      out[f] = extractGoTestFuncNames(fs.readFileSync(f, 'utf8'));
+    } catch {
+      out[f] = [];
+    }
+  }
+  return out;
+}
+
+// discoverToolRegistryFiles lists the internal/app source files that register
+// MCP tools (call registerTool). Any change there can change the tool surface
+// that p1-f22 pins (tools/list count and names), so the e2e impact selector
+// maps them to that spec.
+function discoverToolRegistryFiles() {
+  let entries;
+  try {
+    entries = fs.readdirSync('internal/app', { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.endsWith('.go') || entry.name.endsWith('_test.go')) continue;
+    const rel = `internal/app/${entry.name}`;
+    try {
+      if (/\bregisterTool\s*\(/.test(fs.readFileSync(rel, 'utf8'))) out.push(rel);
+    } catch {
+      // unreadable file: skip (static patterns still cover the common paths)
+    }
+  }
+  return out.sort();
+}
+
 function parseArgs(argv) {
   const out = { base: '', json: false };
   for (let i = 0; i < argv.length; i += 1) {
@@ -639,6 +1071,8 @@ async function main() {
       ...buildPlan(changedFiles, {
         webTestFiles: discoverWebTestFiles(),
         scriptSelfTests: discoverScriptSelfTests(),
+        appTestNames: discoverAppTestNames(changedFiles),
+        toolRegistryFiles: discoverToolRegistryFiles(),
       }),
     };
   } catch (err) {

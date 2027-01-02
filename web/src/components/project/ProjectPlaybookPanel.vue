@@ -272,9 +272,10 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="playbook-panel" data-testid="playbook-page" :data-project-id="props.projectId">
-    <div class="playbook-toolbar">
+    <!-- 138: no page-level heading here — the page title lives in the project
+         page header (`<项目名> - Playbook`). This is a content toolbar only. -->
+    <div class="playbook-toolbar" data-testid="playbook-toolbar">
       <div class="playbook-title-wrap">
-        <h2 class="playbook-title">Playbook</h2>
         <span v-if="props.updatedAt" class="playbook-updated" data-testid="playbook-updated-at">
           更新于 {{ formatDateTime(props.updatedAt) }}
         </span>
@@ -413,6 +414,7 @@ onBeforeUnmount(() => {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
+  min-height: 36px;
   padding-bottom: var(--space-2-5);
   border-bottom: 1px solid var(--hair);
 }
@@ -422,12 +424,6 @@ onBeforeUnmount(() => {
   gap: var(--space-2-5);
   min-width: 0;
   flex-wrap: wrap;
-}
-.playbook-title {
-  font-family: var(--serif);
-  font-size: 22px;
-  font-weight: var(--font-weight-medium);
-  line-height: 1.2;
 }
 .playbook-updated {
   font-family: var(--mono);
@@ -447,8 +443,8 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-md);
   background: var(--red-soft);
   color: var(--red);
-  font-size: 11.5px;
-  line-height: 1.55;
+  font-size: var(--font-size-11-5);
+  line-height: var(--line-height-1-55);
 }
 .playbook-layout {
   display: grid;
@@ -493,7 +489,7 @@ onBeforeUnmount(() => {
 .playbook-body {
   min-width: 0;
   font-size: var(--font-size-lg);
-  line-height: 1.75;
+  line-height: var(--line-height-1-75);
   color: var(--ink-2);
 }
 .playbook-section {
@@ -509,7 +505,7 @@ onBeforeUnmount(() => {
   font-family: var(--serif);
   font-size: 19px;
   font-weight: var(--font-weight-medium);
-  line-height: 1.3;
+  line-height: var(--line-height-1-3);
   color: var(--ink);
   margin: 0 0 var(--space-2);
   padding-top: var(--space-1);
@@ -525,17 +521,17 @@ onBeforeUnmount(() => {
 }
 .playbook-md :deep(h1) {
   font-family: var(--serif);
-  font-size: 22px;
+  font-size: var(--font-size-22);
   font-weight: var(--font-weight-medium);
-  line-height: 1.25;
+  line-height: var(--line-height-1-25);
   color: var(--ink);
   margin: 0 0 var(--space-3);
 }
 .playbook-md :deep(h2) {
   font-family: var(--serif);
-  font-size: 17px;
+  font-size: var(--font-size-17);
   font-weight: var(--font-weight-medium);
-  line-height: 1.3;
+  line-height: var(--line-height-1-3);
   color: var(--ink);
   margin: var(--space-4) 0 var(--space-2);
 }
@@ -543,7 +539,7 @@ onBeforeUnmount(() => {
 .playbook-md :deep(h4),
 .playbook-md :deep(h5),
 .playbook-md :deep(h6) {
-  font-size: 13.5px;
+  font-size: var(--font-size-13-5);
   font-weight: var(--font-weight-semibold);
   color: var(--ink);
   margin: var(--space-4) 0 var(--space-1-5);
@@ -566,9 +562,9 @@ onBeforeUnmount(() => {
 }
 .playbook-md :deep(code) {
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: var(--font-size-11-5);
   padding: var(--space-0-25) var(--space-1);
-  border-radius: 4px;
+  border-radius: var(--radius-4);
   background: var(--sheet-2);
 }
 .playbook-md :deep(pre) {
@@ -612,7 +608,7 @@ onBeforeUnmount(() => {
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
-  padding: 1px var(--space-2);
+  padding: var(--space-0-25) var(--space-2);
   border: 1px solid var(--hair-strong);
   border-radius: var(--radius-pill);
   background: var(--sheet);
@@ -641,9 +637,9 @@ onBeforeUnmount(() => {
 }
 .playbook-edit-label {
   font-family: var(--serif);
-  font-size: 17px;
+  font-size: var(--font-size-17);
   font-weight: var(--font-weight-medium);
-  line-height: 1.3;
+  line-height: var(--line-height-1-3);
   color: var(--ink);
   scroll-margin-top: var(--space-3);
 }
@@ -658,7 +654,7 @@ onBeforeUnmount(() => {
 }
 .playbook-edit-hint {
   margin: var(--space-2) 0 0;
-  font-size: 10.5px;
+  font-size: var(--font-size-10-5);
   color: var(--muted);
 }
 .playbook-skeleton {
@@ -705,7 +701,14 @@ onBeforeUnmount(() => {
   }
   .playbook-toc-item {
     width: auto;
-    border-radius: 4px;
+    border-radius: var(--radius-4);
+  }
+}
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .playbook-edit-hint {
+    font-size: 11px;
   }
 }
 </style>

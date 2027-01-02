@@ -14,6 +14,7 @@ import {
   type NodeRuntimeCapability,
   type NodeStatus,
 } from '../../api/nodes'
+import type { Agent } from '../../api/types'
 import { formatShortTime } from '../../lib/settingsView'
 import { useAgentsStore } from '../../stores/agents'
 import { useEventsStore } from '../../stores/events'
@@ -102,8 +103,15 @@ function nodeTone(node: ExecutionNode): string {
   return `tone-${nodeStatus(node).tone}`
 }
 
+// #144: archived agents stay in GET /api/v1/agents (admin filters rely on it)
+// but must not inflate the node card count; same rule as the Dashboard
+// (archivedAt set or status archived).
+function isArchivedAgent(agent: Agent): boolean {
+  return (agent.statusRaw ?? '').toLowerCase() === 'archived' || Boolean(agent.archivedAt)
+}
+
 function nodeAgentCount(nodeId: string): number {
-  return agents.agents.filter((agent) => agent.nodeId === nodeId).length
+  return agents.agents.filter((agent) => agent.nodeId === nodeId && !isArchivedAgent(agent)).length
 }
 
 function heartbeatLabel(node: ExecutionNode): string {
@@ -528,7 +536,7 @@ onBeforeUnmount(() => {
           <span v-if="node.compatRange" class="node-meta-item" data-testid="node-compat-range">
             <span class="node-meta-k">兼容范围</span><span class="mono">{{ node.compatRange }}</span>
           </span>
-          <span class="node-meta-item">
+          <span class="node-meta-item" data-testid="node-agent-count">
             <span class="node-meta-k">agents</span>{{ nodeAgentCount(node.id) }}
           </span>
         </div>
@@ -696,7 +704,7 @@ onBeforeUnmount(() => {
 .nodes-note {
   margin: 0;
   font-size: var(--font-size-sm);
-  line-height: 1.65;
+  line-height: var(--line-height-1-65);
   color: var(--muted);
 }
 .nodes-text-btn {
@@ -736,7 +744,7 @@ onBeforeUnmount(() => {
 }
 .nodes-revoked-head {
   font-family: var(--mono);
-  font-size: 8.5px;
+  font-size: var(--font-size-8-5);
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--muted);
@@ -754,7 +762,7 @@ onBeforeUnmount(() => {
   text-decoration: line-through;
 }
 .nodes-revoked-meta {
-  font-size: 9.5px;
+  font-size: var(--font-size-9-5);
   color: var(--muted);
 }
 .node-runtime-block {
@@ -795,14 +803,14 @@ onBeforeUnmount(() => {
 }
 .node-runtime-error {
   margin: 0;
-  font-size: 10.5px;
+  font-size: var(--font-size-10-5);
   line-height: var(--line-height-base);
   color: var(--red);
   overflow-wrap: anywhere;
 }
 .node-runtime-empty {
   margin: 0;
-  font-size: 10.5px;
+  font-size: var(--font-size-10-5);
   line-height: var(--line-height-base);
   color: var(--muted);
 }
@@ -815,23 +823,23 @@ onBeforeUnmount(() => {
 .node-model-chip {
   display: inline-block;
   max-width: 100%;
-  padding: 1px var(--space-1-5);
+  padding: var(--space-0-25) var(--space-1-5);
   border: 1px solid var(--hair);
   border-radius: var(--radius-xs);
   background: var(--sheet);
-  font-size: 9.5px;
+  font-size: var(--font-size-9-5);
   line-height: var(--line-height-base);
   color: var(--ink-2);
   overflow-wrap: anywhere;
   word-break: break-word;
 }
 .node-model-more {
-  font-size: 9.5px;
+  font-size: var(--font-size-9-5);
   line-height: var(--line-height-base);
   color: var(--muted);
 }
 .node-runtime-source {
-  font-size: 9.5px;
+  font-size: var(--font-size-9-5);
   color: var(--muted);
 }
 .node-compat-badge {
@@ -844,8 +852,21 @@ onBeforeUnmount(() => {
   color: var(--red);
   font-family: var(--mono);
   font-size: var(--font-size-2xs);
-  line-height: 1.2;
+  line-height: var(--line-height-1-2);
   letter-spacing: 0.02em;
   white-space: nowrap;
+}
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .nodes-revoked-head,
+  .nodes-revoked-meta,
+  .node-runtime-error,
+  .node-runtime-empty,
+  .node-model-chip,
+  .node-model-more,
+  .node-runtime-source {
+    font-size: 11px;
+  }
 }
 </style>

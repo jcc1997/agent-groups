@@ -86,7 +86,9 @@ function expectInOrder(texts, needles) {
 }
 
 test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 cascade, accept + second issue', async ({ page }) => {
-  test.setTimeout(150_000);
+  // The F1-F4 UI walk is ~130s on an idle machine; 150s left no headroom for a
+  // loaded host (repeat-each runs) and surfaced as "Test timeout" mid-assert.
+  test.setTimeout(240_000);
   const iso = await startIsolatedHub({
     env: {
       AG_E2E_FAKE_RUNTIME: '1',
@@ -139,9 +141,10 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
     await expect(page).toHaveURL(/\/rooms$/, { timeout: 30_000 });
     await expect(page.getByTestId('app-shell')).toBeVisible({ timeout: 25_000 });
     const cosChat = page.locator('[data-testid="cos-chat"]');
-    // Feedback 174: entering the page never auto-opens CoS Chat; Boss opens it
-    // explicitly from the topbar toggle (showCosChat clicks cos-status-toggle).
-    await expect(cosChat).toHaveAttribute('data-cos-chat-state', 'hidden', { timeout: 20_000 });
+    // Feedback #003: the CoS window is persistent — page entry paints the
+    // input-only bar, and the full dialog only opens on an explicit action
+    // (showCosChat clicks cos-status-toggle).
+    await expect(cosChat).toHaveAttribute('data-cos-chat-state', 'collapsed', { timeout: 20_000 });
     await showCosChat(page);
     await expect(cosChat).toBeVisible({ timeout: 20_000 });
     await expect(cosChat).toHaveAttribute('data-cos-chat-state', 'open');
@@ -313,13 +316,10 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
     // no further interactions (reads only); the observer verifies F3 UI.
     await sendInCosChat(cosChat, '开工');
 
-    // Leader and team rooms appear live in the list (both pages, no reload).
-    await expect(leaderRoomRow(observer)).toBeVisible({ timeout: 25_000 });
-    await expect(teamRoomRow(observer)).toBeVisible({ timeout: 25_000 });
-    await expect(leaderRoomRow(page)).toBeVisible({ timeout: 25_000 });
-    await expect(teamRoomRow(page)).toBeVisible({ timeout: 25_000 });
-
     // First issue flips to 进行中 / owner 小周 before the final acceptance.
+    // Check this before the room-row waits below: the automatic cascade can
+    // reach Final Rollup acceptance within ~20s of 「开工」, and the default
+    // 未完成 filter would then hide the accepted issue from this check.
     await observer.getByTestId('nav-projects').click();
     await expect(observer).toHaveURL(/\/projects$/);
     await observer.locator('[data-testid="project-row"]').filter({ hasText: '记账本' }).first().click();
@@ -327,7 +327,7 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
     await expect(observer.getByTestId('issue-list')).toBeVisible({ timeout: 40_000 });
     const obsIssue1 = issueRow(observer, '断网也能记账');
     await expect(obsIssue1).toBeVisible({ timeout: 40_000 });
-    await expect(obsIssue1.getByTestId('issue-row-status-label')).toHaveText('进行中');
+    await expect(obsIssue1.getByTestId('issue-row-status-label')).toHaveText('进行中', { timeout: 30_000 });
     await expect(obsIssue1.getByTestId('issue-row-leader')).toHaveText('小周');
     await obsIssue1.click();
     await expect(observer.getByTestId('issue-detail')).toBeVisible({ timeout: 15_000 });
@@ -338,16 +338,23 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
     await expect(observer.getByTestId('issue-goal')).toContainText('背景：');
     await expect(observer.getByTestId('issue-goal')).toContainText('想要的结果：');
     // Feedback 172: issue detail uses the same unified project header; no crumb/Track hint.
-    await expect(observer.getByTestId('project-locator')).toHaveText('记账本 - 断网也能记账');
+    // 138: the page header carries the issue number too (single title, no h2).
+    await expect(observer.getByTestId('project-locator')).toHaveText('记账本 - #1 断网也能记账');
     await expect(observer.getByTestId('issue-track-source-hint')).toHaveCount(0);
     await expect(observer.getByTestId('project-location')).toHaveCount(0);
     // Leader's Frame shows up on the open issue detail through SSE.
     await expect(observer.getByTestId('issue-frame')).toContainText('Frame：断网也能记账', { timeout: 20_000 });
     await expect(observer.getByTestId('issue-frame')).toContainText('怎样算完成');
 
-    // Leader room: 小周 answers the assignment; CoS says 动手吧.
+    // Leader and team rooms appear live in the list (both pages, no reload).
     await observer.getByTestId('nav-leaders').click();
     await expect(observer).toHaveURL(/\/rooms$/);
+    await expect(leaderRoomRow(observer)).toBeVisible({ timeout: 25_000 });
+    await expect(teamRoomRow(observer)).toBeVisible({ timeout: 25_000 });
+    await expect(leaderRoomRow(page)).toBeVisible({ timeout: 25_000 });
+    await expect(teamRoomRow(page)).toBeVisible({ timeout: 25_000 });
+
+    // Leader room: 小周 answers the assignment; CoS says 动手吧.
     await leaderRoomRow(observer).click();
     await expect(observer.getByTestId('room-name')).toHaveText('小周', { timeout: 15_000 });
     await expect(roomMessage(observer, '小周，先做这个 issue「断网也能记账」')).toBeVisible({ timeout: 15_000 });
@@ -376,18 +383,18 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
     await expect(niumaRow).toContainText('Fake (dev/E2E)');
     await expect(niumaRow.getByTestId('niuma-slug')).toBeVisible();
 
-    // Team room: 阿牛 is assigned the task in the thread root.
+    // Team room: task_create(ownerAgentId) posted the 【派工】 dispatch anchor
+    // (thread root with taskId, issue, owner and the reply_to hint).
     await observer.getByTestId('nav-leaders').click();
     await expect(observer).toHaveURL(/\/rooms$/);
     await teamRoomRow(observer).click();
     await expect(observer.getByTestId('room-name')).toHaveText('小周 的 Office', { timeout: 15_000 });
-    const teamRoot = roomMessage(observer, '@阿牛 做这个 task「实现断网记账和本地存储」');
+    const teamRoot = roomMessage(observer, '【派工】实现断网记账和本地存储');
     await expect(teamRoot).toBeVisible({ timeout: 20_000 });
-    await expect(teamRoot).toContainText('Brief 在任务里，做完在 thread 里交回来');
-    const taskLink = teamRoot.locator('[data-testid="link-card"]');
-    await expect(taskLink).toHaveAttribute('data-kind', 'task');
-    await expect(taskLink).not.toHaveAttribute('data-unavailable', 'true', { timeout: 15_000 });
-    await expect(taskLink).toContainText('实现断网记账和本地存储');
+    await expect(teamRoot).toContainText('taskId: task_');
+    await expect(teamRoot).toContainText('issue：#1 断网也能记账');
+    await expect(teamRoot).toContainText('负责人：阿牛');
+    await expect(teamRoot).toContainText('回复与交 Handback 用 room_say reply_to=');
 
     /* ------------------------------ F4 ------------------------------- */
     // Main Boss page: zero interactions since 「开工」; wait for the automatic
@@ -423,6 +430,9 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
     expect(finalState.niuma.runtime).toBe('fake');
     expect(finalState.leader.status).not.toBe('error');
     expect(finalState.niuma.status).not.toBe('error');
+    // The dispatch anchor names the real task id (the old task link card is
+    // replaced by the automatic 【派工】 message).
+    await expect(teamRoot).toContainText(finalState.task.id);
 
     // Script playback finished with no failed step (including terminal no_reply).
     await waitForFakeScriptLog(iso.state.nodeDataDir, (rows) => {
@@ -451,7 +461,7 @@ test('P0 happy flow (F1–F4): fresh Hub setup, CoS chat/board/project, 开工 c
     await teamRoot.getByTestId('thread-summary').click();
     const threadPanel = observer.getByTestId('thread-panel');
     await expect(threadPanel).toBeVisible({ timeout: 10_000 });
-    await expect(threadPanel.getByTestId('thread-root')).toContainText('@阿牛 做这个 task「实现断网记账和本地存储」');
+    await expect(threadPanel.getByTestId('thread-root')).toContainText('【派工】实现断网记账和本地存储');
     const replyTexts = await threadPanel.locator('[data-testid="thread-reply"]').allInnerTexts();
     expect(replyTexts).toHaveLength(4);
     expectInOrder(replyTexts, [

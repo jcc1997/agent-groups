@@ -107,6 +107,52 @@ Hub 通用的定时 / 超时 / 回调提醒（`shared.Watchdog`，schema v105 �
 - **Boss HTTP**：`GET /api/v1/watchdogs`（可选 `?targetAgentId=`）、`POST /api/v1/watchdogs`、`PATCH /api/v1/watchdogs/{id}`、`DELETE /api/v1/watchdogs/{id}`（均 `requireBoss`，语义同工具）；回调端点 `POST /api/v1/watchdogs/{id}/callback` 不走 boss token，只走 per-watchdog secret。
 - **字段**：`id`、`name`、`createdBy`、`targetAgentId`、`trigger`、`schedule`、`at`、`afterSeconds`、`message`（≤2000 runes）、`status`、`expiresAt`、`nextFireAt`、`lastFiredAt`、`fireCount`、`callbackSecretHash`（只读路径不序列化）、读路径派生 `callbackUrl`、`createdAt`、`updatedAt`。
 
+### Patrol / 自动巡检
+
+Hub 内建的**自动巡检**（默认开启）：`App.Start` 起 `patrolLoop`，每 `patrol.interval_seconds`（默认 300s）跑一次 tick，**每 tick 重读 `config.toml`**（`settings_update` 或 `PATCH /api/v1/settings` 改完下一 tick 生效，不需重启）。它检查 Hub 已有状态（issue / task / agent / pending request / notice / release run），**只在命中规则时**按管理链给目标写 1 条 `Notice`（kind **`patrol.reminder`**）唤醒目标并写审计 **`patrol.remind`**（target 为去重 key，detail 含 `rule`/`targetAgentId`/`notifyCount`/`message`）；无命中时完全安静（不写 notice / 审计 / state）。**不**自动 continue / retry / 改派 / 重启，**不**写房间消息，**不**提醒 Boss，**不**读 GitHub / git。
+
+**默认规则**（阈值全部可配）：
+
+| rule | 命中条件 | 默认阈值 | 提醒对象 |
+|---|---|---|---|
+| `ready_unclaimed` | issue 状态 `ready`（未归档）且没有任何 task，`updatedAt` 超阈值 | 30m | 无 owner → CoS；有 owner → 该 Leader |
+| `task_idle` | task `in_progress`、owner 是 `idle`，`updatedAt` 超阈值 | 15m | owner 是 Niuma → 它的 Leader；owner 是 Leader → CoS |
+| `task_stale` | task `in_progress`/`blocked`，`updatedAt` 超阈值 | 2h | 同上 |
+| `pending_overdue` | 未裁决 handback / final_rollup / proposal，`createdAt` 超阈值 | 30m | handback → issue owner Leader；final_rollup / proposal → CoS |
+| `agent_unrecovered` | agent `error`/`stalled`，自 `lastErrorAt`（无则 `updatedAt`）超阈值 | 10m | Niuma → 它的 Leader；Leader → CoS |
+| `notice_backlog` | 该 agent 的 pending 系统 notice ≥ N 条且最旧一条超阈值（**不含 `patrol.reminder`**） | 5 条 / 30m | 该 agent 自己 |
+| `release_stalled` | `patrol_runs` 里 run `running` 超阈值；或 run `failed`（failed 只提醒一次） | 30m | CoS |
+
+- **管理链兜底**：要提醒的 Leader 自身不可用（不是 starting/idle/running，或已归档/缺失）→ 改提醒 CoS；CoS 自身不被提醒；找不到目标就不发。
+- **合并**：同一 tick 同一目标的多条 finding 合并成 **1 条** notice（message 列前 3 条 + `count` 总数）。
+- **去重 / 冷却**：key = `<rule>:<subjectId>`；同一 key 在 `cooldown_seconds`（默认 3600s）内不重复提醒；finding 消失（问题解决）→ 对应 state 删掉，复发可再提醒。
+- **静默窗口**：`quiet_window = "HH:MM-HH:MM"`（本地时间，支持跨午夜如 `23:00-08:00`，空字符串 = 关闭）；窗口内不发提醒，state 不动。
+- **同一 task 只出一条 finding**：能命中 `task_idle` 就出 `task_idle`，否则 `task_stale`。
+- **存储**（schema v109）：`patrol_state`（去重/冷却状态，一行一个活跃 finding：`key` PK、`rule`、`subject_id`、`target_agent_id`、`first_seen_at`、`last_notified_at`、`notify_count`、`updated_at`，索引 `(target_agent_id)`）与 `patrol_runs`（release/verify 运行登记：`id` PK、`kind`、`name`、`status` `running`/`passed`/`failed`、`note`、`url`、`started_at`、`updated_at`、`finished_at`，索引 `(status, started_at)`）。
+
+**配置 `[patrol]` 与怎么关**（`config.toml`，默认值）：
+
+```toml
+[patrol]
+enabled = true
+interval_seconds = 300
+cooldown_seconds = 3600
+quiet_window = ""
+ready_after_seconds = 1800
+task_idle_after_seconds = 900
+task_stale_after_seconds = 7200
+pending_after_seconds = 1800
+agent_after_seconds = 600
+notice_backlog_count = 5
+notice_backlog_after_seconds = 1800
+release_after_seconds = 1800
+```
+
+- **怎么关**：`config.toml` 里 `[patrol] enabled = false`（或 `settings_update` / `PATCH /api/v1/settings` 传 `{"patrol":{"enabled":false}}`）→ 下一 tick 起不再巡检；改回 `true` 恢复。阈值 / 间隔 / 冷却 / 静默窗口同法调整；`Validate` 要求 interval 与各 `*_after_seconds` ≥ 1、`cooldown_seconds` ≥ 0、`notice_backlog_count` ≥ 1、`quiet_window` 为空或合法 `HH:MM-HH:MM`（起止不同）。
+- **工具（仅 CoS）**：`patrol_status`（enabled / intervalSeconds / cooldownSeconds / quietWindow / inQuietWindow / thresholds / lastTickAt / nextTickAt / findings（含 cooldownUntil）/ runs（最近 20）/ watchdogs 概要）；`patrol_run_start`（`kind` 默认 `release`、`name` 必填、`url`/`note` 可选）登记一条 `running` run；`patrol_run_end`（`runId`、`status` = `passed`|`failed`、`note`/`url` 可选）结束 run。Leader / Niuma 调用返回 `TOOL_FORBIDDEN`。
+- **Boss HTTP**：`GET /api/v1/patrol/status`（`requireBoss`，与 `patrol_status` 同源）。
+- **与 Watchdog 的关系**：patrol 复用 watchdog 同一套 notice / 唤醒 / 审计通道；watchdog 仍是用户或外部系统手动注册的定时 / 超时 / 回调提醒，patrol 是内建的条件巡检（没有命中就不叫醒，所以不需要 cron watchdog）；`patrol_status` 顺带列出 watchdog 概要（total / active / paused / recent 5）。
+
 > **历史提示词条文（prompt-v6 / v7 / v8，已过时）**：以下小节只记录旧版本文案，不代表现行行为；现行规则见上文 §1–§2 与下方 prompt-v10。历史条文中的 Boss 字样也仅反映当时文本，现行 Leader/Niuma 提示词只出现 CoS（见 §2）。
 
 ### prompt-v6（历史，prompt-v7/v8 沿用）

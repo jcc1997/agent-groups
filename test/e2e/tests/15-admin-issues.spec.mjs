@@ -148,7 +148,9 @@ test('T4-ADMIN issue cancel/reopen UI + config rollback + FTS incremental', asyn
   await expect(detailBack).toBeVisible();
   await expect(detailBack).toHaveAttribute('title', '返回项目');
   const detailCaption = page.getByTestId('project-back-caption');
-  await expect(detailCaption).toHaveText('返回项目');
+  // 138: caption = destination noun, aria/title = verb phrase.
+  await expect(detailCaption).toHaveText('项目');
+  await expect(detailBack).toHaveAttribute('aria-label', '返回项目');
   const detailBackBox = await detailBack.boundingBox();
   const detailArrowBox = await detailBack.locator('svg[data-icon="arrow-left"]').boundingBox();
   const detailCaptionBox = await detailCaption.boundingBox();

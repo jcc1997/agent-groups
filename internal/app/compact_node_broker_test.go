@@ -112,12 +112,15 @@ func TestNodeBrokerCompactPropagatesNodeError(t *testing.T) {
 }
 
 // Compaction is long-running: node mode must wait on the dedicated compact
-// timeout (>= codex's 3m window), not the short stop/cancel control ack.
+// timeout, not the short stop/cancel control ack. The Hub budget must also
+// cover the node-side bound (wake up to the manager's 90s ReadyTimeout + the
+// manager's 4m CompactTimeout) so a node-side failure is acked with its real
+// reason instead of timing out at the Hub (#149).
 func TestNodeBrokerCompactTimeoutExceedsControlAck(t *testing.T) {
 	b := &nodeBroker{}
 	got := b.compactTimeout()
-	if got < 4*time.Minute || got <= nodeControlAckTimeout {
-		t.Fatalf("compactTimeout = %s, want >= 4m and > control ack %s", got, nodeControlAckTimeout)
+	if got < 6*time.Minute || got <= nodeControlAckTimeout {
+		t.Fatalf("compactTimeout = %s, want >= 6m (node wake 90s + manager 4m) and > control ack %s", got, nodeControlAckTimeout)
 	}
 }
 

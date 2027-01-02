@@ -145,15 +145,15 @@ const offlineCount = computed(() => {
   align-items: center;
   gap: var(--space-1-5);
   min-width: 0;
-  font-size: 10px;
-  line-height: 1.5;
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-base);
   color: var(--ink-2);
 }
 .foot-node-dot {
   flex: 0 0 auto;
   width: 5px;
   height: 5px;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   background: var(--muted);
 }
 .foot-node-dot--online {
@@ -175,23 +175,32 @@ const offlineCount = computed(() => {
   flex: 0 0 auto;
   margin-left: auto;
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: var(--font-size-2xs);
   color: var(--muted);
 }
 .foot-node-more {
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: var(--font-size-2xs);
   color: var(--muted);
 }
 .foot-offline {
   border: 0;
   background: none;
   padding: 0;
-  font-size: 11px;
+  font-size: var(--font-size-sm);
   color: var(--copper);
   text-align: left;
 }
 .foot-offline:hover {
   text-decoration: underline;
+}
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .foot-node,
+  .foot-node-state,
+  .foot-node-more {
+    font-size: 11px;
+  }
 }
 </style>

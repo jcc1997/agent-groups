@@ -2708,9 +2708,9 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: var(--space-0-5);
-  padding: 8px 8px 10px;
+  padding: var(--space-2) var(--space-2) var(--space-2-5);
   border: 1px solid var(--hair);
-  border-radius: 12px;
+  border-radius: var(--radius-2xl);
   background: var(--sheet);
   box-shadow: 0 14px 34px -20px rgba(20, 18, 14, 0.42), 0 1px 2px rgba(20, 18, 14, 0.04);
   overflow: hidden;
@@ -2808,7 +2808,7 @@ onBeforeUnmount(() => {
   background: var(--sheet);
   color: var(--ink);
   font-size: var(--font-size-lg);
-  line-height: 1.45;
+  line-height: var(--line-height-1-45);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2905,7 +2905,7 @@ onBeforeUnmount(() => {
   color: var(--copper-ink);
   font-family: var(--sans);
   font-size: var(--font-size-sm);
-  line-height: 1.35;
+  line-height: var(--line-height-1-35);
   box-shadow: 0 4px 14px rgba(20, 18, 14, 0.14);
   cursor: pointer;
   user-select: none;
@@ -2925,7 +2925,7 @@ onBeforeUnmount(() => {
   color: var(--ink-2);
   font-family: var(--sans);
   font-size: var(--font-size-sm);
-  line-height: 1.35;
+  line-height: var(--line-height-1-35);
   padding: var(--space-0-5) var(--space-1-75);
   cursor: pointer;
   white-space: nowrap;
@@ -2974,8 +2974,8 @@ onBeforeUnmount(() => {
   background: transparent;
   color: var(--ink);
   font-family: var(--sans);
-  font-size: 14px;
-  line-height: 1.55;
+  font-size: var(--font-size-xl);
+  line-height: var(--line-height-1-55);
   resize: none;
   overflow: hidden;
 }
@@ -3008,25 +3008,25 @@ onBeforeUnmount(() => {
    (headings, list dots, bold, quotes) with no raw markdown syntax shown. */
 .board-markdown :deep(h1),
 .docs-board-rich-editor :deep(.docs-board-prosemirror h1) {
-  font-size: 28px;
-  font-weight: 700;
-  line-height: 1.55;
+  font-size: var(--font-size-4xl);
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height-1-55);
   color: var(--ink);
   margin: 0;
 }
 .board-markdown :deep(h2),
 .docs-board-rich-editor :deep(.docs-board-prosemirror h2) {
-  font-size: 21px;
-  font-weight: 700;
-  line-height: 1.55;
+  font-size: var(--font-size-3xl);
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height-1-55);
   color: var(--ink);
   margin: 0;
 }
 .board-markdown :deep(h3),
 .docs-board-rich-editor :deep(.docs-board-prosemirror h3) {
   font-size: 16.5px;
-  font-weight: 700;
-  line-height: 1.55;
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height-1-55);
   color: var(--ink);
   margin: 0;
 }
@@ -3037,15 +3037,15 @@ onBeforeUnmount(() => {
 .docs-board-rich-editor :deep(.docs-board-prosemirror h5),
 .docs-board-rich-editor :deep(.docs-board-prosemirror h6) {
   font-size: var(--font-size-xl);
-  font-weight: 700;
-  line-height: 1.55;
+  font-weight: var(--font-weight-bold);
+  line-height: var(--line-height-1-55);
   color: var(--ink);
   margin: 0;
 }
 .board-markdown :deep(p),
 .docs-board-rich-editor :deep(.docs-board-prosemirror p) {
-  font-size: 14px;
-  line-height: 1.55;
+  font-size: var(--font-size-xl);
+  line-height: var(--line-height-1-55);
   margin: 0;
 }
 .board-markdown :deep(ul),
@@ -3058,7 +3058,7 @@ onBeforeUnmount(() => {
 .board-markdown :deep(li),
 .docs-board-rich-editor :deep(.docs-board-prosemirror li) {
   font-size: var(--font-size-xl);
-  line-height: 1.55;
+  line-height: var(--line-height-1-55);
   margin: 0;
 }
 .docs-board-rich-editor :deep(.docs-board-prosemirror li p) {
@@ -3088,7 +3088,7 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-md);
   background: var(--sheet-2);
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--font-size-md);
   overflow-x: auto;
 }
 .board-markdown :deep(a),
@@ -3122,7 +3122,7 @@ onBeforeUnmount(() => {
   color: inherit;
   font-family: var(--sans);
   font-size: var(--font-size-xl);
-  line-height: 1.55;
+  line-height: var(--line-height-1-55);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
   caret-color: var(--copper);
@@ -3162,8 +3162,8 @@ onBeforeUnmount(() => {
   background: transparent;
   color: inherit;
   font-family: var(--sans);
-  font-size: 14px;
-  line-height: 1.55;
+  font-size: var(--font-size-xl);
+  line-height: var(--line-height-1-55);
   resize: none;
   overflow: hidden;
 }
@@ -3220,7 +3220,7 @@ onBeforeUnmount(() => {
 .docs-board-action-error,
 .docs-board-remote-hint,
 .docs-board-conflict {  font-size: var(--font-size-md);
-  line-height: 1.55;
+  line-height: var(--line-height-1-55);
   border-radius: var(--radius-md);
   padding: var(--space-2) var(--space-2-5);
   overflow-wrap: anywhere;
@@ -3278,7 +3278,7 @@ onBeforeUnmount(() => {
   min-width: 196px;
   padding: var(--space-1-5);
   border: 1px solid var(--hair-strong);
-  border-radius: 9px;
+  border-radius: var(--radius-9);
   background: var(--sheet);
   box-shadow: 0 12px 32px rgba(20, 18, 14, 0.22);
   font-family: var(--sans);
@@ -3292,7 +3292,7 @@ onBeforeUnmount(() => {
   gap: var(--space-2);
   padding: var(--space-0-5) var(--space-2) var(--space-1-25);
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--font-size-10-5);
 }
 .docs-board-context-id {
   font-family: var(--mono);
@@ -3374,12 +3374,12 @@ onBeforeUnmount(() => {
   height: 36px;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--muted);
   font-family: var(--sans);
   font-size: var(--font-size-md);
-  line-height: 1;
+  line-height: var(--line-height-1);
   cursor: pointer;
   transition: background var(--duration-fast) ease, color var(--duration-fast) ease;
 }
@@ -3411,7 +3411,7 @@ onBeforeUnmount(() => {
   gap: 0;
   min-height: 0;
   overflow-y: auto;
-  padding-top: 4px;
+  padding-top: var(--space-1);
 }
 .board-toc-item {
   appearance: none;
@@ -3420,9 +3420,9 @@ onBeforeUnmount(() => {
   color: var(--ink-2);
   font-family: var(--sans);
   font-size: var(--font-size-md);
-  line-height: 1.45;
+  line-height: var(--line-height-1-45);
   text-align: left;
-  padding: 4px 8px;
+  padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-sm);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3479,21 +3479,21 @@ onBeforeUnmount(() => {
 .docs-board-empty b {
   display: block;
   font-family: var(--serif);
-  font-size: 15px;
+  font-size: var(--font-size-15);
   font-weight: var(--font-weight-medium);
   color: var(--ink);
   margin-bottom: var(--space-1);
 }
 .docs-board-empty p {
   margin: 0;
-  font-size: 12.5px;
+  font-size: var(--font-size-12-5);
 }
 .board-bad-line {
   padding: var(--space-3);
   border: 1px solid color-mix(in srgb, var(--red) 40%, var(--hair));
   border-radius: var(--radius-lg);
   background: color-mix(in srgb, var(--red) 6%, var(--sheet));
-  font-size: 12.5px;
+  font-size: var(--font-size-12-5);
 }
 .board-bad-line-title {
   display: block;
@@ -3554,7 +3554,7 @@ onBeforeUnmount(() => {
   display: block;
   margin-top: var(--space-1-5);
   font-family: var(--sans);
-  font-size: 11.5px;
+  font-size: var(--font-size-11-5);
   color: var(--red);
   white-space: normal;
 }
@@ -3585,6 +3585,13 @@ onBeforeUnmount(() => {
   }
   .board-toc-nav {
     max-height: 180px;
+  }
+}
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .docs-board-context-head {
+    font-size: 11px;
   }
 }
 </style>

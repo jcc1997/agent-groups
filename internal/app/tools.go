@@ -115,6 +115,7 @@ func init() {
 	registerNodeTools()
 	registerTokenUsageTool()
 	registerMetricsQueryTool()
+	registerLeadTimeTool()
 }
 
 // ToolSpecs returns the MCP tools in a stable order (D3 §1.5 tools/list).
@@ -1355,7 +1356,8 @@ func (a *App) sendRoomSay(ctx context.Context, agent shared.Agent, room shared.R
 	out := map[string]any{"messages": createdMsgs}
 	// Feedback #86: advisory-only warnings. Sending always succeeds; each
 	// warning keeps a likely bookkeeping mistake visible to the sender.
-	advisories := make([]string, 0, 2)
+	advisories := make([]string, 0, 3)
+	var warnings []map[string]any
 	// A Niuma replying inside a task-anchored thread while their own
 	// in_progress task differs (T1).
 	if warning, werr := a.sayThreadTaskWarning(ctx, a.store, agent, room.ID, targets); werr == nil && warning != "" {
@@ -1365,8 +1367,22 @@ func (a *App) sendRoomSay(ctx context.Context, agent shared.Agent, room shared.R
 	if warning := a.sayMultiTaskAnchorWarning(ctx, a.store, createdMsgs); warning != "" {
 		advisories = append(advisories, warning)
 	}
+	// #122: image content that embeds a base64 data: URL instead of a Hub
+	// image pool reference. Advisory only (Niuma has no image_upload tool, so
+	// a hard reject would leave it without a way to send screenshots).
+	if hits := imageDataURLRefs(createdMsgs); len(hits) > 0 {
+		text := imageDataURLAdvisory(hits)
+		advisories = append(advisories, text)
+		warnings = append(warnings, map[string]any{
+			"code":    ImageDataURLWarningCode,
+			"message": text,
+		})
+	}
 	if len(advisories) > 0 {
 		out["warning"] = strings.Join(advisories, "\n")
+	}
+	if len(warnings) > 0 {
+		out["warnings"] = warnings
 	}
 	return out, nil
 }
@@ -1419,11 +1435,20 @@ func (a *App) broadcastRoomSay(ctx context.Context, agent shared.Agent, batch ro
 			})
 			continue
 		}
-		results = append(results, map[string]any{
+		roomResult := map[string]any{
 			"roomId":     roomID,
 			"ok":         true,
 			"messageIds": roomSayResultMessageIDs(out),
-		})
+		}
+		// Keep per-room advisories (e.g. #122 IMAGE_DATA_URL) visible to the
+		// sender: the broadcast result only carries ids otherwise.
+		if warning, _ := out["warning"].(string); warning != "" {
+			roomResult["warning"] = warning
+		}
+		if warnings, ok := out["warnings"]; ok {
+			roomResult["warnings"] = warnings
+		}
+		results = append(results, roomResult)
 		succeeded++
 	}
 	return map[string]any{

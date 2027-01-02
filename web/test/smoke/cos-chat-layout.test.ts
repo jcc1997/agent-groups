@@ -132,9 +132,9 @@ describe('CoS Chat message context capsule is compact and centered (220)', () =>
     expect(rule).toMatch(/display:\s*inline-flex/)
     expect(rule).toMatch(/align-self:\s*center/)
     expect(rule).toMatch(/gap:\s*var\(--space-1\)/)
-    expect(rule).toMatch(/padding:\s*1px var\(--space-1-5\)/)
-    expect(rule).toMatch(/font-size:\s*9\.5px/)
-    expect(rule).toMatch(/line-height:\s*1\.5/)
+    expect(rule).toMatch(/padding:\s*var\(--space-0-25\) var\(--space-1-5\)/)
+    expect(rule).toMatch(/font-size:\s*var\(--font-size-9-5\)/)
+    expect(rule).toMatch(/line-height:\s*var\(--line-height-base\)/)
     expect(rule).toMatch(/max-width:\s*100%/)
 
     const label = cssRule(source, '.cos-chat-msg-context > span')
@@ -208,13 +208,37 @@ describe('CoS Chat divider, bubble measure and long-message fade (222/223/224/23
     )
   })
 
-  it('drops the collapsed long-message bottom mask in CoS Chat only', () => {
+  it('keeps the plain-room bottom mask and gives CoS Chat a surface-matched fade overlay (#001)', () => {
     const css = appCss()
+    // Normal rooms keep the original clip + mask fade, untouched.
     const base = ruleBody(css, '.msg-collapse.is-collapsed')
+    expect(base).toMatch(/max-height:\s*calc\(20 \* 1\.7em\)/)
+    expect(base).toMatch(/overflow:\s*hidden/)
     expect(base).toMatch(/mask-image:\s*linear-gradient/)
+
+    // CoS Chat drops the mask (feedback 224) but restores the fade (#001) via
+    // an overlay painted in the bubble's own surface colour, not a mask.
     const cos = ruleBody(css, '.cos-chat-timeline .msg-collapse.is-collapsed')
     expect(cos).toMatch(/-webkit-mask-image:\s*none/)
     expect(cos).toMatch(/mask-image:\s*none/)
+    expect(cos).toMatch(/--msg-collapse-fade:\s*var\(--sheet\)/)
+    // CoS bubbles fade into --sheet-2, Boss bubbles into --copper-soft.
+    expect(ruleBody(css, '.cos-chat-timeline .msg.cos .msg-collapse.is-collapsed')).toMatch(
+      /--msg-collapse-fade:\s*var\(--sheet-2\)/,
+    )
+    expect(ruleBody(css, '.cos-chat-timeline .msg.boss .msg-collapse.is-collapsed')).toMatch(
+      /--msg-collapse-fade:\s*var\(--copper-soft\)/,
+    )
+    const overlay =
+      css.match(/\.cos-chat-timeline \.msg-collapse\.is-collapsed::after\s*\{([^}]*)\}/)?.[1] ?? ''
+    expect(overlay).toMatch(/content:\s*''/)
+    expect(overlay).toMatch(/position:\s*absolute/)
+    expect(overlay).toMatch(/pointer-events:\s*none/)
+    expect(overlay).toMatch(
+      /background:\s*linear-gradient\(to bottom,\s*transparent,\s*var\(--msg-collapse-fade/,
+    )
+    // The fade is scoped to the collapsed state, so expanding removes it.
+    expect(css).not.toMatch(/\.cos-chat-timeline \.msg-collapse::after/)
   })
 
   it('mounts the divider directly above the first unread message in the timeline', async () => {

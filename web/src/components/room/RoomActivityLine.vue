@@ -449,7 +449,7 @@ function changeModel(id: string): void {
   flex: 0 0 auto;
 }
 .activity-avatars .activity-avatar + .activity-avatar {
-  margin-left: -4px;
+  margin-left: calc(var(--space-1) * -1);
 }
 .activity-avatar {
   width: 18px;
@@ -476,12 +476,12 @@ function changeModel(id: string): void {
 }
 .activity-action {
   border: 1px solid var(--hair-strong);
-  border-radius: 4px;
+  border-radius: var(--radius-4);
   background: var(--sheet);
   color: var(--ink-2);
   padding: 0 var(--space-1-5);
   font-size: var(--font-size-xs);
-  line-height: 1.55;
+  line-height: var(--line-height-1-55);
   white-space: nowrap;
   cursor: pointer;
 }

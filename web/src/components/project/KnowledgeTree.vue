@@ -377,7 +377,7 @@ watch(
   color: var(--ink-2);
   text-align: left;
   font-size: var(--font-size-md);
-  line-height: 1.35;
+  line-height: var(--line-height-1-35);
   cursor: pointer;
   transition: background var(--duration-fast) ease, color var(--duration-fast) ease;
 }
@@ -432,7 +432,7 @@ watch(
   padding-left: var(--space-2);
   color: var(--muted);
   font-family: var(--mono);
-  font-size: 8.5px;
+  font-size: var(--font-size-8-5);
   white-space: nowrap;
 }
 .knowledge-error {
@@ -468,7 +468,7 @@ watch(
   width: 15px;
   height: 15px;
   font-size: var(--font-size-lg);
-  line-height: 1;
+  line-height: var(--line-height-1);
   color: var(--copper-ink);
   flex: 0 0 auto;
 }
@@ -477,7 +477,7 @@ watch(
   margin-left: auto;
   padding: 0 var(--space-1);
   border: 1px solid color-mix(in srgb, var(--copper) 35%, var(--hair));
-  border-radius: 4px;
+  border-radius: var(--radius-4);
   font-size: var(--font-size-2xs);
   line-height: var(--line-height-base);
   color: var(--copper-ink);
@@ -485,6 +485,13 @@ watch(
 @media (prefers-reduced-motion: reduce) {
   .knowledge-skeleton-row {
     animation: none;
+  }
+}
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .knowledge-meta {
+    font-size: 11px;
   }
 }
 </style>

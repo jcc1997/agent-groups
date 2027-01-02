@@ -85,12 +85,12 @@ const emit = defineEmits<{
 }
 .ui-list-filter__field {
   display: grid;
-  gap: 3px;
+  gap: var(--space-0-75);
   min-width: 0;
 }
 .ui-list-filter__label {
   font-family: var(--mono);
-  font-size: 8.5px;
+  font-size: var(--font-size-8-5);
   letter-spacing: .05em;
   color: var(--muted);
   white-space: nowrap;
@@ -102,7 +102,7 @@ const emit = defineEmits<{
   height: 28px;
   padding-top: 0;
   padding-bottom: 0;
-  font-size: 11px;
+  font-size: var(--font-size-sm);
 }
 .ui-list-filter__select:focus-visible {
   outline: 2px solid var(--copper);
@@ -111,11 +111,11 @@ const emit = defineEmits<{
 .ui-list-filter__clear {
   height: 28px;
   border: 1px solid var(--hair);
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: none;
   padding: 0 var(--space-2-5);
   font-family: var(--sans);
-  font-size: 10.5px;
+  font-size: var(--font-size-10-5);
   color: var(--muted);
   white-space: nowrap;
   cursor: pointer;
@@ -130,13 +130,39 @@ const emit = defineEmits<{
   outline: 2px solid var(--copper);
   outline-offset: 1px;
 }
-@media (max-width: 640px) {
-  .ui-list-filter__field {
-    flex: 1 1 calc(50% - var(--space-3));
+/* Phones (<=720): one horizontally scrollable filter rail (~48px tall) instead
+   of a 2x2 grid + clear button that ate ~180px and pushed the list down. */
+@media (max-width: 720px) {
+  .ui-list-filter {
+    flex-wrap: nowrap;
+    align-items: flex-end;
+    gap: var(--space-2);
+    overflow-x: auto;
+    padding-bottom: var(--space-1);
+    scrollbar-width: thin;
   }
+  .ui-list-filter__field { flex: 0 0 auto; }
   .ui-list-filter__select {
-    width: 100%;
-    max-width: none;
+    width: auto;
+    min-width: 0;
+    max-width: 152px;
+    height: var(--control-height);
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+  .ui-list-filter__clear {
+    flex: 0 0 auto;
+    height: var(--control-height);
+  }
+  /* issue #139 (<=720): the filter select uses the 16px phone floor. */
+  .ui-list-filter__select { font-size: var(--control-font-size); }
+}
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .ui-list-filter__label,
+  .ui-list-filter__clear {
+    font-size: 11px;
   }
 }
 </style>

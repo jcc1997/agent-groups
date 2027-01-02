@@ -207,8 +207,8 @@ onMounted(() => {
 .docs-board-insert-hint {
   margin-right: auto;
   color: var(--muted);
-  font-size: 10.5px;
-  line-height: 1.3;
+  font-size: var(--font-size-10-5);
+  line-height: var(--line-height-1-3);
 }
 @media (max-width: 640px) {
   .docs-board-insert-fields {
@@ -218,6 +218,13 @@ onMounted(() => {
     flex-basis: 100%;
     order: 3;
     margin-right: 0;
+  }
+}
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .docs-board-insert-hint {
+    font-size: 11px;
   }
 }
 </style>

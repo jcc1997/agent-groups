@@ -119,12 +119,13 @@ test('E31 RequestCard body renders safe Markdown and keeps actions on desktop an
   await expect(detail.locator('a')).toHaveCount(1);
   await expect(detail.locator('img')).toHaveCount(0);
 
-  // Phone width (390px): the current phone layout shows the Leader list (the
-  // room pane is hidden at <=720px), so the phone check covers the rendered
-  // page overflow plus the persisted card staying intact and escaped.
+  // Phone width (390px): <=720 is a single-pane layout (#125 T125-2a), so with
+  // the room route open the room pane shows instead of the Leader list. The
+  // phone check covers the rendered page overflow plus the persisted card
+  // staying intact and escaped.
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.locator('.leader-page')).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByTestId('leader-row').filter({ hasText: leaderName }).first()).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('.leader-page .room')).toBeVisible({ timeout: 20_000 });
   await expect(requestCard).toHaveCount(1);
   await expect(requestCard).toHaveAttribute('data-request-status', 'approved');
   await expect(requestCard.locator('img')).toHaveCount(0);

@@ -15,7 +15,7 @@ describe('project list ↔ issue list shared components', () => {
     const page = read('src/components/project/DesktopProjectPage.vue')
     const issueList = read('src/components/project/IssueList.vue')
     const issueFilter = read('src/components/project/IssueFilterBar.vue')
-    const header = read('src/components/project/ProjectPageHeader.vue')
+    const header = read('src/components/project/ProjectHeader.vue')
     const appCss = read('src/styles/app.css')
 
     for (const name of ['ListSurface', 'ListToolbar', 'ListFilterBar', 'StatusPill']) {

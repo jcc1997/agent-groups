@@ -36,17 +36,34 @@
     --font-size-2xl: 16px;
     --font-size-3xl: 21px;
     --font-size-4xl: 28px;
+    /* exact half-step sizes left over from the dense meta/label long tail */
+    --font-size-8-5: 8.5px; --font-size-9-5: 9.5px; --font-size-10-5: 10.5px;
+    --font-size-11-5: 11.5px; --font-size-12-5: 12.5px;
+    /* exact pixel sizes (>=5 uses) added for the remaining long tail */
+    --font-size-8: 8px; --font-size-13-5: 13.5px; --font-size-15: 15px;
+    --font-size-17: 17px; --font-size-18: 18px; --font-size-20: 20px;
+    --font-size-22: 22px; --font-size-24: 24px; --font-size-26: 26px;
+    --font-size-32: 32px;
     --line-height-tight: 1.15;
     --line-height-snug: 1.4;
     --line-height-base: 1.5;
     --line-height-relaxed: 1.6;
     --line-height-loose: 1.7;
+    /* exact numeric line-heights measured on the long tail (same suffix=value rule as --space-*) */
+    --line-height-1: 1; --line-height-1-2: 1.2; --line-height-1-3: 1.3;
+    --line-height-1-45: 1.45; --line-height-1-55: 1.55; --line-height-1-65: 1.65;
+    --line-height-1-25: 1.25; --line-height-1-35: 1.35;
+    --line-height-1-75: 1.75; --line-height-1-8: 1.8;
+    --line-height-1-1: 1.1;
     --font-weight-regular: 400;
     --font-weight-medium: 500;
     --font-weight-semibold: 600;
+    --font-weight-bold: 700;
 
     /* radius */
     --radius-xs: 3px;
+    --radius-4: 4px;
+    --radius-2: 2px; --radius-7: 7px; --radius-9: 9px; --radius-14: 14px;
     --radius-sm: 5px;
     --radius-md: 6px;
     --radius-lg: 8px;
@@ -102,8 +119,14 @@
     --space-11-5: 46px; --space-13-5: 54px;
     --space-16: 64px; --space-18: 72px;
 
-    /* mobile safe area (bottom-anchored dialogs and composers) */
+    /* mobile safe area (topbar / bottom-anchored dialogs and composers) */
+    --safe-top: env(safe-area-inset-top, 0px);
     --safe-bottom: env(safe-area-inset-bottom, 0px);
+    /* mobile form-control height: buttons and selects share one height (44px touch) */
+    --control-height: 44px;
+    /* mobile form-control type: >=16px stops iOS Safari auto-zoom on focus and
+       keeps native select option rows at the page's own size (issue #139) */
+    --control-font-size: 16px;
 
     /* shell */
     --layout-topbar: 56px;
@@ -126,6 +149,11 @@
     --page-sub-mt: 9px;
     --page-sub-size: 13px;
     --page-sub-lh: 1.55;
+    /* project page header: fixed height + reserved subtitle slot + back rail
+       (see docs/ui/page-header.md; geometry must not depend on page data) */
+    --project-header-h: 72px;
+    --project-header-sub-h: 20px;
+    --project-header-back-w: 48px;
 
     /* room */
     --room-head-px: 28px;
@@ -197,5 +225,27 @@
     /* copper stays light in dark mode, so its foreground flips to dark ink */
     --on-copper: #1a1916;
     --cover-fg: #1a1916;
+  }
+}
+
+/* #125 M13: on phones the two sub-11px meta font sizes floor at 11px.
+   Unlayered on purpose so it wins over the @layer tokens :root declarations
+   above; desktop (>720px) keeps the original 9/10px steps. */
+@media (max-width: 720px) {
+  :root {
+    --font-size-2xs: 11px;
+    --font-size-xs: 11px;
+    /* Literal/token meta sizes that also sit below 11px. */
+    --room-meta-size: 11px;
+    --list-pill-size: 11px;
+    --list-badge-size: 11px;
+    --list-meta-size: 11px;
+  }
+}
+
+/* 138: the project page header is shorter on phones (60px vs 72px). */
+@media (max-width: 720px) {
+  :root {
+    --project-header-h: 60px;
   }
 }

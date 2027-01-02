@@ -145,6 +145,22 @@ function selectSection(id: SettingsSectionId): void {
   if (normalizeSettingsSection(raw) === id) scheduleSectionScroll(id)
 }
 
+/**
+ * M5 (issue #125): at <=720 the directory becomes a horizontal strip, so the
+ * active item can sit off-screen after a deep link or a route change. Centre
+ * it inside that strip (inline) without nudging the page scroll (block).
+ */
+function scrollActiveLinkIntoView(): void {
+  void nextTick(() => {
+    const link = document.querySelector<HTMLElement>(
+      `.settings-index .settings-link[data-section="${activeId.value}"]`,
+    )
+    if (link) scrollElementIntoView(link, { inline: 'center', block: 'nearest' })
+  })
+}
+
+watch(activeId, scrollActiveLinkIntoView)
+
 /* -------------------------------------------------------------------------- */
 /* Data loading                                                               */
 /* -------------------------------------------------------------------------- */
@@ -427,6 +443,7 @@ onMounted(() => {
   } else if (scroller) {
     scroller.scrollTop = 0
   }
+  scrollActiveLinkIntoView()
   void loadPage()
   void nextTick(syncActive)
 })
@@ -747,7 +764,7 @@ onBeforeUnmount(() => {
   overflow-wrap: anywhere;
 }
 .knowledge-dir-note {
-  font-size: 10.5px;
+  font-size: var(--font-size-10-5);
   line-height: var(--line-height-base);
   color: var(--muted);
 }
@@ -762,12 +779,12 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-md);
   background: var(--sheet-2);
   font-size: var(--font-size-sm);
-  line-height: 1.55;
+  line-height: var(--line-height-1-55);
   color: var(--ink-2);
 }
 .autogit-status-k {
   font-family: var(--mono);
-  font-size: 8.5px;
+  font-size: var(--font-size-8-5);
   letter-spacing: 0.05em;
   text-transform: uppercase;
   color: var(--muted);
@@ -802,6 +819,14 @@ onBeforeUnmount(() => {
   .set-inline-note,
   .set-inline-error {
     overflow-wrap: anywhere;
+  }
+}
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .knowledge-dir-note,
+  .autogit-status-k {
+    font-size: 11px;
   }
 }
 </style>

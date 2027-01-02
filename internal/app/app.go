@@ -139,6 +139,11 @@ type App struct {
 	// watchdogTickInterval is the #70 watchdog scheduler cadence (0 = default).
 	watchdogTickInterval time.Duration
 
+	// patrolMu guards patrolLastTickAt, the last automatic patrol tick time
+	// (RFC3339, "" until the first tick) surfaced by patrol_status (#148).
+	patrolMu         sync.Mutex
+	patrolLastTickAt string
+
 	dispatcher *deliveryDispatcher
 	inbox      Inbox
 
@@ -204,6 +209,17 @@ type App struct {
 	reconcilerAgents   map[string]agentReconcilerState
 	reconcilerPingFail map[string]bool
 	reconcilerActions  *reconcilerActionRunner
+
+	// #97 W2: cross-agent upstream incident notice aggregation (in-memory
+	// only; the incident itself is derived from agent_error_events):
+	//   - NoticeAt: group key + recipient -> time of the last aggregated
+	//     incident notice (window rate limit);
+	//   - Deferred: group key -> lone upstream episode notices held for
+	//     upstreamIncidentDebounce so a simultaneous burst collapses into one
+	//     incident notice instead of per-agent noise.
+	upstreamIncidentMu       sync.Mutex
+	upstreamIncidentNoticeAt map[string]time.Time
+	upstreamIncidentDeferred map[string]*upstreamIncidentDeferredGroup
 
 	// M6.3 node execution: enabled when Deps.Runtime is nil. broker implements
 	// runtime.AgentRuntime over the node WebSocket; localNodeID is the
@@ -432,6 +448,12 @@ func (a *App) Start(ctx context.Context) {
 	go func() {
 		defer a.wg.Done()
 		a.watchdogLoop(runCtx)
+	}()
+	// #148: automatic patrol loop (read-only checks → patrol.reminder notices + audit).
+	a.wg.Add(1)
+	go func() {
+		defer a.wg.Done()
+		a.patrolLoop(runCtx)
 	}()
 	a.wg.Add(1)
 	go func() {

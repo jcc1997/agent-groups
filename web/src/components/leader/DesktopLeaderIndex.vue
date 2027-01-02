@@ -562,7 +562,7 @@ function rowAria(row: RoomListRow): string {
   border: 0;
   background: transparent;
   padding: var(--space-1-5) 0;
-  font-size: 11.5px;
+  font-size: var(--font-size-11-5);
   line-height: var(--line-height-snug);
   color: var(--ink);
   outline: none;
@@ -575,7 +575,7 @@ function rowAria(row: RoomListRow): string {
   background: none;
   color: var(--muted);
   font-size: var(--font-size-xl);
-  line-height: 1;
+  line-height: var(--line-height-1);
   padding: 0 var(--space-0-5);
   cursor: pointer;
 }
@@ -586,7 +586,7 @@ function rowAria(row: RoomListRow): string {
   background: none;
   color: var(--muted);
   font-family: var(--mono);
-  font-size: 8.5px;
+  font-size: var(--font-size-8-5);
   letter-spacing: .06em;
   line-height: var(--line-height-relaxed);
   padding: 0 var(--space-1);
@@ -658,5 +658,19 @@ function rowAria(row: RoomListRow): string {
 :global(.leader-layout:not(.is-narrow) .leader-index-resizer) { display: none; }
 @media (max-width: 720px) {
   .leader-index-resizer { display: none; }
+}
+/* issue #125 T125-3d (M7): phone search controls get a 44px hit area. */
+@media (max-width: 720px) {
+  .index-search { min-height: 44px; }
+  .index-search-input { min-height: 44px; padding: 0; }
+  .index-search-expand { width: 44px; height: 44px; }
+  .index-search-clear { min-width: 44px; min-height: 44px; }
+}
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .archived-toggle {
+    font-size: 11px;
+  }
 }
 </style>

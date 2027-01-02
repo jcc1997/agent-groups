@@ -289,7 +289,7 @@ function ownerLabel(skill: Skill): string {
   border-bottom: 1px solid var(--hair);
   background: var(--sheet);
 }
-.skill-search-input { height: 30px; min-height: 30px; font-size: 11.5px; padding: var(--space-1) var(--space-2); }
+.skill-search-input { height: 30px; min-height: 30px; font-size: var(--font-size-11-5); padding: var(--space-1) var(--space-2); }
 .skill-lib-cols {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -316,7 +316,7 @@ function ownerLabel(skill: Skill): string {
   border-bottom: 1px solid var(--hair);
   background: var(--sheet-2);
 }
-.skill-col-title { font-size: 10.5px; font-weight: var(--font-weight-medium); color: var(--ink-2); }
+.skill-col-title { font-size: var(--font-size-10-5); font-weight: var(--font-weight-medium); color: var(--ink-2); }
 .skill-col-count {
   font-family: var(--mono);
   font-size: var(--font-size-2xs);
@@ -343,33 +343,33 @@ function ownerLabel(skill: Skill): string {
 }
 .skill-row:hover { background: var(--sheet); border-color: var(--hair); }
 .skill-col--selected .skill-row:hover { background: var(--state-hover-bg); }
-.skill-row :deep(.ui-checkbox) { margin-top: 1px; }
+.skill-row :deep(.ui-checkbox) { margin-top: var(--space-0-25); }
 .skill-row--disabled { opacity: .62; }
 .skill-row--missing { border-style: dashed; border-color: var(--hair); }
-.skill-copy { display: grid; gap: 2px; min-width: 0; }
+.skill-copy { display: grid; gap: var(--space-0-5); min-width: 0; }
 .skill-name { display: inline-flex; align-items: center; gap: var(--space-1-5); font-size: var(--font-size-md); font-weight: var(--font-weight-medium); flex-wrap: wrap; min-width: 0; }
-.skill-id { font-size: 8.5px; color: var(--muted); }
+.skill-id { font-size: var(--font-size-8-5); color: var(--muted); }
 .skill-desc {
-  font-size: 10.5px;
+  font-size: var(--font-size-10-5);
   color: var(--muted);
-  line-height: 1.45;
+  line-height: var(--line-height-1-45);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
 }
-.skill-flag { font-size: 8px; }
+.skill-flag { font-size: var(--font-size-8); }
 .skill-flag--off { color: var(--amber); }
 .skill-flag--owner { color: var(--muted); }
 .skill-checklist-empty {
-  font-size: 10.5px;
+  font-size: var(--font-size-10-5);
   color: var(--muted);
   line-height: var(--line-height-relaxed);
   padding: var(--space-2);
   margin: 0;
 }
 .skill-col-empty {
-  font-size: 10.5px;
+  font-size: var(--font-size-10-5);
   color: var(--muted);
   line-height: var(--line-height-relaxed);
   padding: var(--space-1);
@@ -383,5 +383,17 @@ function ownerLabel(skill: Skill): string {
   .skill-lib-cols { grid-template-columns: minmax(0, 1fr); }
   .skill-col--selected { border-left: 0; border-top: 1px solid var(--hair); }
   .skill-col { max-height: 220px; }
+}
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .skill-col-title,
+  .skill-id,
+  .skill-desc,
+  .skill-flag,
+  .skill-checklist-empty,
+  .skill-col-empty {
+    font-size: 11px;
+  }
 }
 </style>

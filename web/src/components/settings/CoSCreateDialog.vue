@@ -567,7 +567,7 @@ onBeforeUnmount(() => {
   background: var(--sheet-2);
   padding: var(--space-3);
   font-size: var(--font-size-md);
-  line-height: 1.65;
+  line-height: var(--line-height-1-65);
   color: var(--ink-2);
 }
 .cos-create-blocked p {
@@ -590,7 +590,7 @@ onBeforeUnmount(() => {
 .cos-created-line {
   margin: 0;
   font-size: var(--font-size-md);
-  line-height: 1.65;
+  line-height: var(--line-height-1-65);
   color: var(--ink-2);
   overflow-wrap: anywhere;
 }
@@ -611,7 +611,7 @@ onBeforeUnmount(() => {
 .cos-fixed-layers { border: 1px solid var(--hair); border-radius: var(--radius-md); background: var(--sheet-2); padding: var(--space-2-5) var(--space-3); font-size: var(--font-size-sm); line-height: var(--line-height-relaxed); color: var(--ink-2); }
 .cos-fixed-layers > summary { cursor: pointer; font-weight: var(--font-weight-medium); color: var(--ink); }
 .cos-fixed-layer { margin-top: var(--space-2); }
-.cos-fixed-layer b { display: block; font-size: 11.5px; }
+.cos-fixed-layer b { display: block; font-size: var(--font-size-11-5); }
 .cos-fixed-layer p { margin: var(--space-0-5) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 720px) {
   .cos-create-dialog .form-grid,

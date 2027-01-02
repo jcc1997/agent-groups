@@ -69,7 +69,7 @@ function update(): void {
 .pwa-update-text {
   flex: 1 1 auto;
   min-width: 0;
-  font-size: 11.5px;
+  font-size: var(--font-size-11-5);
   line-height: var(--line-height-base);
   color: var(--ink);
 }
@@ -85,7 +85,7 @@ function update(): void {
   border-radius: var(--radius-pill);
   background: none;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: var(--font-size-10-5);
   cursor: pointer;
 }
 .pwa-update button:hover:not(:disabled) { border-color: var(--ink-2); color: var(--ink); }
@@ -98,5 +98,12 @@ function update(): void {
 @media (max-width: 520px) {
   .pwa-update { align-items: stretch; flex-direction: column; gap: var(--space-2); }
   .pwa-update-actions { justify-content: flex-end; }
+}
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .pwa-update button {
+    font-size: 11px;
+  }
 }
 </style>

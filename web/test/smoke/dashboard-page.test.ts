@@ -1,6 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Project } from '../../src/api/types'
+import { DASHBOARD_PROJECT_STORAGE_KEY } from '../../src/lib/projectPreference'
 import { useEventsStore } from '../../src/stores/events'
 import { useProjectsStore } from '../../src/stores/projects'
 
@@ -9,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   getDashboardLeaders: vi.fn(),
   getDashboardSeries: vi.fn(),
   getDashboardPending: vi.fn(),
+  fetchLeadTime: vi.fn(),
 }))
 
 vi.mock('../../src/api/dashboard', async (importOriginal) => {
@@ -19,6 +21,7 @@ vi.mock('../../src/api/dashboard', async (importOriginal) => {
     getDashboardLeaders: mocks.getDashboardLeaders,
     getDashboardSeries: mocks.getDashboardSeries,
     getDashboardPending: mocks.getDashboardPending,
+    fetchLeadTime: mocks.fetchLeadTime,
   }
 })
 
@@ -114,6 +117,53 @@ const PENDING = [
   },
 ]
 
+const LEAD_TIME = {
+  range: '30d' as const,
+  bucket: 'day',
+  from: '2026-12-01T12:00:00Z',
+  to: '2026-12-31T12:00:00Z',
+  generatedAt: '2026-12-31T12:00:00Z',
+  leadTime: {
+    count: 4,
+    p50Seconds: 3600,
+    p90Seconds: 7200,
+    meanSeconds: 4200,
+    maxSeconds: 7200,
+    buckets: [
+      { at: '2026-12-30T00:00:00Z', count: 2, p50Seconds: 1800, p90Seconds: 3600, meanSeconds: 2000 },
+      { at: '2026-12-31T00:00:00Z', count: 2, p50Seconds: 5400, p90Seconds: 7200, meanSeconds: 6400 },
+    ],
+  },
+  stages: {
+    queue: { count: 3, p50Seconds: 600, p90Seconds: 1200, meanSeconds: 900, missing: 1 },
+    deliver: { count: 3, p50Seconds: 3000, p90Seconds: 6000, meanSeconds: 4500, missing: 1 },
+  },
+  approvals: {
+    handback: { count: 2, p50Seconds: 120, p90Seconds: 240, meanSeconds: 180 },
+    finalRollup: { count: 1, p50Seconds: 300, p90Seconds: 300, meanSeconds: 300 },
+    proposal: { count: 0, p50Seconds: null, p90Seconds: null, meanSeconds: null },
+    pendingTop: [
+      {
+        kind: 'handback',
+        requestMessageId: 'm-hb',
+        roomId: 'r1',
+        issueId: 'i1',
+        issueNumber: 7,
+        issueTitle: '等待项',
+        taskId: 't1',
+        createdAt: '2026-12-30T00:00:00Z',
+        waitSeconds: 129600,
+      },
+    ],
+  },
+  taskCycle: { count: 2, p50Seconds: 1800, p90Seconds: 3600, meanSeconds: 2700, missing: 1 },
+  slowest: [
+    { kind: 'taskCycle', issueId: 'i1', issueNumber: 7, issueTitle: '等待项', taskId: 't1', seconds: 7200, at: '2026-12-30T00:00:00Z' },
+    { kind: 'approval', approvalKind: 'final_rollup', issueId: 'i1', issueNumber: 7, issueTitle: '等待项', seconds: 4800, at: '2026-12-29T00:00:00Z' },
+  ],
+  basis: { issuesTotal: 5, acceptedWithClosedAt: 4, missingStages: 2, requestsDecided: 3, tasksTotal: 4, tasksWithDoneAt: 2, notes: ['note'] },
+}
+
 function mountPage(onNavigate = vi.fn()) {
   return mount(DashboardPage, {
     props: { route: { name: 'dashboard' }, onNavigate },
@@ -136,6 +186,7 @@ beforeEach(() => {
   mocks.getDashboardLeaders.mockResolvedValue(LEADERS)
   mocks.getDashboardSeries.mockResolvedValue(SERIES)
   mocks.getDashboardPending.mockResolvedValue({ items: PENDING, total: PENDING.length })
+  mocks.fetchLeadTime.mockResolvedValue(LEAD_TIME)
 })
 
 describe('DashboardPage', () => {
@@ -626,5 +677,275 @@ describe('DashboardPage sections load on their own (#228)', () => {
     const kinds = wrapper.findAll('.dash-pending-kind')
     expect(kinds).toHaveLength(PENDING.length)
     expect(kinds[0]!.text()).toContain('Final Rollup')
+  })
+})
+
+describe('DashboardPage UI language polish (#112 T112-5)', () => {
+  it('uses the shared compact EmptyState for empty sections and charts', async () => {
+    mocks.getDashboardLeaders.mockResolvedValue([])
+    mocks.getDashboardPending.mockResolvedValue({ items: [], total: 0 })
+    mocks.getDashboardSeries.mockResolvedValue({ range: '7d', granularitySeconds: 10800, points: [] })
+    const wrapper = mountPage()
+    await flushPromises()
+
+    for (const id of ['dash-leaders-empty', 'dash-pending-empty', 'dash-chart-issue-empty']) {
+      const el = wrapper.get(`[data-testid="${id}"]`)
+      expect(el.classes()).toContain('ui-empty')
+      expect(el.classes()).toContain('ui-empty--compact')
+    }
+    expect(wrapper.get('[data-testid="dash-chart-issue-empty"]').text()).toContain('暂无数据')
+  })
+
+  it('exposes full text via title and makes the leader table a keyboard-focusable region', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const name = wrapper.get('[data-testid="dash-leader-row"] .dash-cell--name')
+    expect(name.attributes('title')).toBe('小王')
+    expect(wrapper.get('.dash-pending-title').attributes('title')).toBe('验收 #100')
+    expect(wrapper.get('.dash-pending-summary').attributes('title')).toBe('请验收 #100')
+
+    const wrap = wrapper.get('.dash-table-wrap')
+    expect(wrap.attributes('tabindex')).toBe('0')
+    expect(wrap.attributes('role')).toBe('region')
+    expect(wrap.attributes('aria-label')).toBe('Leader 面板')
+  })
+
+  it('keeps the UI language contract in source (max-width, focus-visible, line-height token, disabled opacity)', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const sfc = readFileSync(
+      resolve(process.cwd(), 'src/components/dashboard/DashboardPage.vue'),
+      'utf8',
+    )
+
+    expect(sfc).toMatch(
+      /\.dash-page\s*\{[^}]*max-width:\s*var\(--layout-content-max\);[^}]*margin:\s*0 auto;/,
+    )
+    for (const selector of ['.dash-range__btn', '.dash-pending-row', '.dash-table-wrap']) {
+      expect(sfc).toMatch(
+        new RegExp(
+          `\\${selector}:focus-visible\\s*\\{[^}]*outline:\\s*2px solid var\\(--copper\\)`,
+        ),
+      )
+    }
+    expect(sfc).toMatch(/line-height:\s*var\(--line-height-1-1\)/)
+    expect(sfc).not.toMatch(/line-height:\s*1\.1\s*;/)
+    expect(sfc).toMatch(
+      /\.dash-pending-row:disabled\s*\{[^}]*opacity:\s*var\(--disabled-opacity\)/,
+    )
+    expect(sfc).not.toMatch(/opacity:\s*0\.75/)
+
+    const tokens = readFileSync(resolve(process.cwd(), 'src/styles/tokens.css'), 'utf8')
+    expect(tokens).toMatch(/--line-height-1-1:\s*1\.1;/)
+  })
+
+  it('tokenizes the trend range control and keeps it aligned with the section title (#135)', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const sfc = readFileSync(
+      resolve(process.cwd(), 'src/components/dashboard/DashboardPage.vue'),
+      'utf8',
+    )
+
+    // Both range heads (趋势 / Lead time) let the row own the bottom spacing so
+    // the control centres on the title instead of the title's 12px margin box.
+    expect(sfc.match(/class="dash-section-head dash-section-head--range"/g)).toHaveLength(2)
+    expect(sfc).toMatch(
+      /\.dash-section-head--range\s*\{[^}]*margin-bottom:\s*var\(--space-3\);/,
+    )
+    expect(sfc).toMatch(
+      /\.dash-section-head--range\s+:deep\(\.set-head\)\s*\{[^}]*margin-bottom:\s*0;/,
+    )
+
+    // Container outline matches the other dashboard controls; the active
+    // segment is the copper-soft selected fill, not a solid --ink block.
+    expect(sfc).toMatch(
+      /\.dash-range\s*\{[^}]*border:\s*1px solid var\(--hair-strong\);[^}]*border-radius:\s*var\(--radius-md\);/,
+    )
+    expect(sfc).toMatch(/\.dash-range__btn:hover\s*\{[^}]*background:\s*var\(--sheet-2\);/)
+    expect(sfc).toMatch(
+      /\.dash-range__btn\.is-active\s*\{[^}]*background:\s*var\(--copper-soft\);[^}]*color:\s*var\(--copper-ink\);/,
+    )
+    expect(sfc).not.toMatch(/\.dash-range__btn\.is-active\s*\{[^}]*background:\s*var\(--ink\)/)
+    expect(sfc).not.toMatch(/\.dash-range__btn\s*\{[^}]*font-size:\s*var\(--font-size-xs\)/)
+
+    // Phone hit area: the last sub-44px dashboard control (A-08 leftover);
+    // #136 now expresses it through the shared --control-height token (44px).
+    expect(sfc).toMatch(
+      /@media \(max-width: 720px\)\s*\{\s*\.dash-range__btn\s*\{[^}]*min-height:\s*var\(--control-height\);/,
+    )
+  })
+})
+
+describe('DashboardPage lead time summary (#128 T3)', () => {
+  it('renders p50/p90/mean, stages, trend, approval breakdown, pendingTop and slowest', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expect(mocks.fetchLeadTime).toHaveBeenCalledWith({ projectId: undefined, range: '30d' })
+    expect(wrapper.get('[data-testid="dash-leadtime-p50"]').text()).toContain('1 小时')
+    expect(wrapper.get('[data-testid="dash-leadtime-p50"]').text()).toContain('样本 4')
+    expect(wrapper.get('[data-testid="dash-leadtime-p90"]').text()).toContain('2 小时')
+    expect(wrapper.get('[data-testid="dash-leadtime-mean"]').text()).toContain('1 小时 10 分')
+    expect(wrapper.get('[data-testid="dash-leadtime-queue"]').text()).toContain('P50 10 分钟')
+    expect(wrapper.get('[data-testid="dash-leadtime-queue"]').text()).toContain('1 条缺审计')
+    expect(wrapper.get('[data-testid="dash-leadtime-deliver"]').text()).toContain('P50 50 分钟')
+    expect(wrapper.get('[data-testid="dash-leadtime-task-cycle"]').text()).toContain('1 条缺 done_at')
+
+    // Trend chart renders the buckets (not the empty state).
+    expect(wrapper.find('[data-testid="dash-leadtime-trend"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="dash-leadtime-trend-empty"]').exists()).toBe(false)
+
+    // Approval breakdown: handback / final_rollup / proposal with counts.
+    expect(wrapper.get('[data-testid="dash-leadtime-approval-handback"]').text()).toContain('P50 2 分钟')
+    expect(wrapper.get('[data-testid="dash-leadtime-approval-handback"]').text()).toContain('n=2')
+    expect(wrapper.get('[data-testid="dash-leadtime-approval-final_rollup"]').text()).toContain('P50 5 分钟')
+    expect(wrapper.get('[data-testid="dash-leadtime-approval-proposal"]').text()).toContain('n=0')
+
+    // pendingTop + slowest rows.
+    const pendingRows = wrapper.findAll('[data-testid="dash-leadtime-pending-row"]')
+    expect(pendingRows).toHaveLength(1)
+    expect(pendingRows[0]!.text()).toContain('Handback')
+    expect(pendingRows[0]!.text()).toContain('#7 等待项')
+    expect(pendingRows[0]!.text()).toContain('等待 1 天 12 小时')
+
+    const slowRows = wrapper.findAll('[data-testid="dash-leadtime-slowest-row"]')
+    expect(slowRows).toHaveLength(2)
+    expect(slowRows[0]!.text()).toContain('Task 周期')
+    expect(slowRows[0]!.text()).toContain('2 小时')
+    expect(slowRows[1]!.text()).toContain('审批等待 · Final Rollup')
+    expect(slowRows[1]!.text()).toContain('1 小时 20 分')
+
+    expect(wrapper.get('[data-testid="dash-leadtime-basis"]').text()).toContain('accepted 样本 4/5')
+    expect(wrapper.get('[data-testid="dash-leadtime-basis"]').text()).toContain('缺审计 2')
+  })
+
+  it('has its own 7d|30d|all range that only refetches lead time', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+    mocks.getDashboardSeries.mockClear()
+    mocks.fetchLeadTime.mockClear()
+
+    await wrapper.get('[data-testid="dash-leadtime-range-7d"]').trigger('click')
+    await flushPromises()
+    expect(mocks.fetchLeadTime).toHaveBeenLastCalledWith({ projectId: undefined, range: '7d' })
+    expect(mocks.getDashboardSeries).not.toHaveBeenCalled()
+
+    await wrapper.get('[data-testid="dash-leadtime-range-all"]').trigger('click')
+    await flushPromises()
+    expect(mocks.fetchLeadTime).toHaveBeenLastCalledWith({ projectId: undefined, range: 'all' })
+    expect(wrapper.get('[data-testid="dash-leadtime-range-all"]').classes()).toContain('is-active')
+  })
+
+  it('follows the project filter', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+    await wrapper.get('[data-testid="dash-project-select"]').trigger('click')
+    const option = wrapper
+      .findAll('[role="option"]')
+      .find((node) => node.attributes('data-value') === 'proj-1')
+    expect(option).toBeTruthy()
+    await option!.trigger('click')
+    await flushPromises()
+    expect(mocks.fetchLeadTime).toHaveBeenLastCalledWith({ projectId: 'proj-1', range: '30d' })
+  })
+
+  it('shows a muted empty state when the range has no accepted samples', async () => {
+    mocks.fetchLeadTime.mockResolvedValue({
+      ...LEAD_TIME,
+      leadTime: {
+        ...LEAD_TIME.leadTime,
+        count: 0,
+        p50Seconds: null,
+        p90Seconds: null,
+        meanSeconds: null,
+        maxSeconds: null,
+        buckets: [],
+      },
+    })
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(wrapper.get('[data-testid="dash-leadtime-empty"]').text()).toContain('样本 0')
+    expect(wrapper.get('[data-testid="dash-leadtime-p50"]').text()).toContain('—')
+    expect(wrapper.find('[data-testid="dash-leadtime-trend-empty"]').exists()).toBe(true)
+  })
+
+  it('isolates a lead time error to its own section', async () => {
+    mocks.fetchLeadTime.mockRejectedValueOnce(new Error('lead time 500'))
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(wrapper.get('[data-testid="dash-error-leadtime"]').text()).toContain('lead time 500')
+    expect(wrapper.find('[data-testid="dash-leadtime-p50"]').exists()).toBe(false)
+    // Other sections still render.
+    expect(wrapper.get('[data-testid="dash-status-working"]').text()).toContain('2')
+    expect(wrapper.find('[data-testid="dash-chart-issue"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="dash-pending-row"]').exists()).toBe(true)
+  })
+})
+
+describe('DashboardPage remembered project filter (#134)', () => {
+  async function pickProject(wrapper: ReturnType<typeof mountPage>, value: string): Promise<void> {
+    await wrapper.get('[data-testid="dash-project-select"]').trigger('click')
+    const option = wrapper
+      .findAll('[role="option"]')
+      .find((node) => node.attributes('data-value') === value)
+    expect(option, `option ${JSON.stringify(value)}`).toBeTruthy()
+    await option!.trigger('click')
+    await flushPromises()
+  }
+
+  it('restores the remembered project on mount and scopes the project-dimensional fetch to it', async () => {
+    localStorage.setItem(DASHBOARD_PROJECT_STORAGE_KEY, 'proj-2')
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="dash-project-select"]').text()).toContain('项目二')
+    expect(mocks.getDashboardLeaders).toHaveBeenCalledWith('proj-2')
+    expect(mocks.getDashboardSeries).toHaveBeenCalledWith('7d', 'proj-2')
+    expect(mocks.getDashboardPending).toHaveBeenCalledWith('proj-2')
+    expect(mocks.fetchLeadTime).toHaveBeenCalledWith({ projectId: 'proj-2', range: '30d' })
+    // The global status summary never takes a project filter.
+    expect(mocks.getDashboardSummary).toHaveBeenCalledTimes(1)
+  })
+
+  it('persists every choice, including 全部项目 as an explicit empty value', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(localStorage.getItem(DASHBOARD_PROJECT_STORAGE_KEY)).toBeNull()
+
+    await pickProject(wrapper, 'proj-1')
+    expect(localStorage.getItem(DASHBOARD_PROJECT_STORAGE_KEY)).toBe('proj-1')
+    expect(mocks.getDashboardLeaders).toHaveBeenLastCalledWith('proj-1')
+
+    await pickProject(wrapper, '')
+    expect(localStorage.getItem(DASHBOARD_PROJECT_STORAGE_KEY)).toBe('')
+    expect(mocks.getDashboardLeaders).toHaveBeenLastCalledWith(undefined)
+  })
+
+  it('falls back to 全部项目 and drops a remembered project that no longer exists', async () => {
+    localStorage.setItem(DASHBOARD_PROJECT_STORAGE_KEY, 'proj-gone')
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="dash-project-select"]').text()).toContain('全部项目')
+    expect(mocks.getDashboardLeaders).toHaveBeenCalledWith(undefined)
+    expect(localStorage.getItem(DASHBOARD_PROJECT_STORAGE_KEY)).toBeNull()
+  })
+
+  it('keeps working (without persisting) when storage throws', async () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('storage disabled')
+    })
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('storage disabled')
+    })
+    const wrapper = mountPage()
+    await flushPromises()
+    expect(mocks.getDashboardLeaders).toHaveBeenCalledWith(undefined)
+
+    await pickProject(wrapper, 'proj-1')
+    expect(wrapper.get('[data-testid="dash-project-select"]').text()).toContain('项目一')
+    expect(mocks.getDashboardLeaders).toHaveBeenLastCalledWith('proj-1')
   })
 })

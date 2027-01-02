@@ -4,6 +4,9 @@
 # 开始做并记备注），随后在 Leader 房间一条消息里连发两个 Proposal（新增月度报表导出 /
 # 多设备实时同步）。CoS 在一条消息里批准一个、不通过另一个，并把批准新建的 issue 派出去；
 # 小周收到两个结果，手上的 task 继续做完并 Handback 通过。
+#   task 派工：小周 task_create 时带 ownerAgentId，Hub 就在阿牛的 office 房间自动发
+#     一条【派工】锚点消息（thread 根，带 taskId 与 reply_to 指引）；阿牛被锚点叫醒开跑，
+#     Handback 就回在这个 thread 里，不再需要小周另发手工派活消息。
 
 CoS:
   # 第 1 段：onboarding kickoff。建项目、Leader 小周、进行中的 issue，派给小周。
@@ -39,9 +42,10 @@ CoS:
               - type: link
                 url: "/projects/$项目.id/issues/$议题1.id"
 
-  # 第 2 段：小周连发两个 Proposal。CoS 在一条消息里批准一个、不通过另一个，
-  # 然后把批准新建的 issue 派给小周。
-  - - room_read: { roomId: $小周.roomId }
+  # 第 2 段：小周连发两个 Proposal。等 E2E 核对完两个 Proposal 仍是 pending，
+  # 再在一条消息里批准一个、不通过另一个，然后把批准新建的 issue 派给小周。
+  - - wait: 2000ms
+    - room_read: { roomId: $小周.roomId }
     - room_say:
         roomId: $小周.roomId
         messages:
@@ -74,7 +78,8 @@ CoS:
   - - no_reply: { reason: 小周已收到两个 Proposal 的结果，不需要再回复 }
 
 小周:
-  # 第 1 段：CoS 派了 issue。建阿牛和 task、写 Frame、派活给阿牛；随后连发两个 Proposal。
+  # 第 1 段：CoS 派了 issue。建阿牛和 task（带 ownerAgentId → Hub 自动发【派工】锚点消息）、
+  # 写 Frame，随后连发两个 Proposal。
   - - issue_read: { issueId: $议题1.id }
     - worker_spawn:
         name: 阿牛
@@ -110,16 +115,6 @@ CoS:
           1. 断网时能记三笔账，重启后三笔都在。证明：操作步骤和重启前后对比。
           2. 断网时能继续记账，并显示明确的离线提示。证明：页面截图。
           3. 本地文件只追加写入，已有账目不会丢。证明：同步前后文件内容对比。
-    - room_say:
-        roomId: $阿牛.roomId
-        mentions: [$阿牛.agent.id]
-        messages:
-          - kind: text
-            content:
-              - "@阿牛 做这个 task「实现断网记账和本地存储」，Brief 在任务里，做完在 thread 里发 Handback。"
-              - type: link
-                url: "/projects/$项目.id/issues/$议题1.id#task-$任务1.number"
-      save: 派活消息
     - room_say:
         roomId: $小周.roomId
         messages:
@@ -193,7 +188,7 @@ CoS:
     - task_note: { taskId: $任务1.id, text: 完成本地存储 JSONL 写入、重启恢复和离线提示，断网记三笔已验证。 }
     - room_say:
         roomId: $阿牛.roomId
-        reply_to: $派活消息.messages.0.id
+        reply_to: $任务1.threadRootId
         messages:
           - kind: text
             content:

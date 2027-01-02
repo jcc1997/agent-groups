@@ -26,10 +26,10 @@ const label = computed(() => props.runtime || 'runtime 未知')
 .runtime-badge {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--space-0-5);
   max-width: 100%;
   font-family: var(--mono);
-  font-size: 8.5px;
+  font-size: var(--font-size-8-5);
   letter-spacing: .02em;
   color: var(--muted);
   border: 1px solid var(--hair);
@@ -42,4 +42,11 @@ const label = computed(() => props.runtime || 'runtime 未知')
 .runtime-badge--leader { color: var(--ink-2); }
 .runtime-badge--niuma { background: var(--sheet-2); }
 .runtime-badge-model { color: var(--muted); }
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .runtime-badge {
+    font-size: 11px;
+  }
+}
 </style>

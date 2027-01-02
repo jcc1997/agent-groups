@@ -1827,7 +1827,7 @@ onBeforeUnmount(() => {
 .ob-setup-meta {
   display: block;
   margin: 0;
-  font-size: 10.5px;
+  font-size: var(--font-size-10-5);
   line-height: var(--line-height-relaxed);
   color: var(--muted);
 }
@@ -1835,7 +1835,7 @@ onBeforeUnmount(() => {
 .ob-setup-meta code,
 .ob-join-steps code {
   font-family: var(--mono);
-  font-size: 9.5px;
+  font-size: var(--font-size-9-5);
   padding: 0 var(--space-0-75);
   border-radius: var(--radius-xs);
   background: var(--sheet-2);
@@ -1867,9 +1867,9 @@ onBeforeUnmount(() => {
 .ob-card-title {
   margin: 0;
   font-family: var(--serif);
-  font-size: 20px;
+  font-size: var(--font-size-20);
   font-weight: var(--font-weight-medium);
-  line-height: 1.25;
+  line-height: var(--line-height-1-25);
 }
 
 .ob-fact-list {
@@ -1885,8 +1885,8 @@ onBeforeUnmount(() => {
   grid-template-columns: auto minmax(0, 1fr);
   align-items: baseline;
   gap: var(--space-2-5);
-  font-size: 10.5px;
-  line-height: 1.55;
+  font-size: var(--font-size-10-5);
+  line-height: var(--line-height-1-55);
 }
 
 .ob-fact-row dt {
@@ -1964,14 +1964,14 @@ onBeforeUnmount(() => {
 
 .ob-node-name-row b {
   font-family: var(--serif);
-  font-size: 18px;
+  font-size: var(--font-size-18);
   font-weight: var(--font-weight-medium);
-  line-height: 1.25;
+  line-height: var(--line-height-1-25);
   overflow-wrap: anywhere;
 }
 
 .ob-node-rename-btn {
-  font-size: 10.5px;
+  font-size: var(--font-size-10-5);
 }
 
 .ob-node-rename {
@@ -2003,7 +2003,7 @@ onBeforeUnmount(() => {
 }
 
 .ob-node-sub {
-  font-size: 9.5px;
+  font-size: var(--font-size-9-5);
   color: var(--muted);
   overflow-wrap: anywhere;
 }
@@ -2029,7 +2029,7 @@ onBeforeUnmount(() => {
   background: var(--sheet-2);
   color: var(--copper-ink);
   font: inherit;
-  font-size: 11.5px;
+  font-size: var(--font-size-11-5);
   cursor: pointer;
 }
 
@@ -2063,7 +2063,7 @@ onBeforeUnmount(() => {
   display: grid;
   gap: var(--space-1);
   font-size: var(--font-size-sm);
-  line-height: 1.65;
+  line-height: var(--line-height-1-65);
   color: var(--ink-2);
 }
 
@@ -2081,7 +2081,7 @@ onBeforeUnmount(() => {
   background: none;
   color: var(--copper-ink);
   font: inherit;
-  font-size: 11.5px;
+  font-size: var(--font-size-11-5);
   cursor: pointer;
   text-decoration: underline;
   text-underline-offset: 3px;
@@ -2141,7 +2141,7 @@ onBeforeUnmount(() => {
   background: var(--sheet);
   color: var(--ink-2);
   font-size: var(--font-size-xs);
-  line-height: 1.65;
+  line-height: var(--line-height-1-65);
   overflow-wrap: anywhere;
   user-select: text;
 }
@@ -2186,7 +2186,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: var(--space-1-5);
   font-family: var(--serif);
-  font-size: 17px;
+  font-size: var(--font-size-17);
   font-weight: var(--font-weight-medium);
   color: var(--ink);
 }
@@ -2200,13 +2200,13 @@ onBeforeUnmount(() => {
   border: 1px solid var(--copper);
   color: var(--copper);
   font-size: var(--font-size-sm);
-  line-height: 1;
+  line-height: var(--line-height-1);
 }
 
 .ob-done-line {
   margin: 0;
   font-size: var(--font-size-md);
-  line-height: 1.65;
+  line-height: var(--line-height-1-65);
   color: var(--ink-2);
   overflow-wrap: anywhere;
 }
@@ -2292,5 +2292,24 @@ onBeforeUnmount(() => {
   .ob-node-head {
     align-items: flex-start;
   }
+}
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .ob-setup-meta,
+  .ob-setup-meta code,
+  .ob-join-steps code,
+  .ob-fact-row,
+  .ob-node-rename-btn,
+  .ob-node-sub {
+    font-size: 11px;
+  }
+}
+
+/* #125 A-15: the data-dir path used to break mid-token beside its label. On
+   phones put the label above the value so the path wraps on its own full line. */
+@media (max-width: 720px) {
+  .ob-fact-row { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .ob-fact-row dd { text-align: left; }
 }
 </style>

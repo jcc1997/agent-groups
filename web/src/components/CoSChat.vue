@@ -5,6 +5,12 @@ import type { ComposerPayload, CoS } from '../types'
 import { cosStatusOf } from '../lib/leaderView'
 import { projectIdFromUrl } from '../lib/issueRefs'
 import { pageLabelForUrl, pageLabelWithAnchor } from '../lib/pageContext'
+import {
+  COS_CHAT_PROJECT_STORAGE_KEY,
+  clearStoredProjectPreference,
+  readStoredProjectPreference,
+  writeStoredProjectPreference,
+} from '../lib/projectPreference'
 import { useBossRoom } from '../composables/useLeaderRoom'
 import { useCosModelControl } from '../composables/useCosModelControl'
 import { useViewContextSync } from '../composables/useViewContextSync'
@@ -106,8 +112,6 @@ const {
   chooseModel,
 } = useCosModelControl({ resetKeyPrefix: 'cos-chat' })
 
-const conversationRef = ref<InstanceType<typeof BossConversation> | null>(null)
-
 /* -------------------------------------------------------------------------- */
 /* Data readiness gate (feedback 133)                                         */
 /* -------------------------------------------------------------------------- */
@@ -133,20 +137,46 @@ watch(
 const routeProjectId = computed(() => projectIdFromUrl(viewContext.viewUrl))
 
 /* Feedback 236: a small project switcher in the chat header. It starts on the
-   routed project and lets the Boss override it for the next send. */
-const selectedProjectId = ref('')
-watch(
-  routeProjectId,
-  (id) => {
-    selectedProjectId.value = id
-  },
-  { immediate: true },
-)
+   routed project and lets the Boss override it for the next send.
+   #134: the Boss's last choice is remembered in localStorage and wins on a
+   reload, so 「不指定项目」 / a manual pick is not reset by the routed default. */
+const storedProject = readStoredProjectPreference(COS_CHAT_PROJECT_STORAGE_KEY)
+const selectedProjectId = ref(storedProject.present ? storedProject.value : routeProjectId.value)
 const selectedProject = computed(() =>
   projects.projects.find((project) => project.id === selectedProjectId.value),
 )
+
+function rememberProject(id: string): void {
+  writeStoredProjectPreference(COS_CHAT_PROJECT_STORAGE_KEY, id)
+}
+
+// In-app navigation to a project page still follows the route and remembers it;
+// leaving a project page (no routed project) keeps the current choice.
+watch(routeProjectId, (id) => {
+  if (!id || id === selectedProjectId.value) return
+  selectedProjectId.value = id
+  rememberProject(id)
+})
+
+// A remembered project that no longer exists falls back to the routed default
+// (or 不指定项目) and the stale value is dropped; only a loaded list can tell.
+watch(
+  [() => projects.loaded, () => projects.projects],
+  () => {
+    if (!projects.loaded) return
+    const id = selectedProjectId.value
+    if (!id) return
+    if (projects.projects.some((project) => project.id === id)) return
+    clearStoredProjectPreference(COS_CHAT_PROJECT_STORAGE_KEY)
+    selectedProjectId.value = routeProjectId.value || ''
+  },
+  { immediate: true },
+)
+
 function onProjectSelect(event: Event): void {
-  selectedProjectId.value = (event.target as HTMLSelectElement).value
+  const id = (event.target as HTMLSelectElement).value
+  selectedProjectId.value = id
+  rememberProject(id)
 }
 
 function pageFlipLabel(url: string): string {
@@ -203,11 +233,17 @@ function sendFromConversation(payload: ComposerPayload): Promise<string | null> 
   return Promise.resolve(send(withProjectContext(payload), context))
 }
 
+// Feedback #102: the project context travels as structured message data
+// (projectId/projectName), never glued onto the message text. No project is
+// selected -> no context fields are attached.
 function withProjectContext(payload: ComposerPayload): ComposerPayload {
-  const name = selectedProject.value?.name?.trim()
-  const text = payload.text.trim()
-  if (!name || !text) return payload
-  return { ...payload, text: `{project: ${name}} ${text}` }
+  const id = selectedProjectId.value.trim()
+  const name = selectedProject.value?.name?.trim() ?? ''
+  if (!id && !name) return payload
+  const data: Record<string, unknown> = { ...(payload.data ?? {}) }
+  if (id) data.projectId = id
+  if (name) data.projectName = name
+  return { ...payload, data }
 }
 
 function navigateTo(path: string): void {
@@ -263,14 +299,6 @@ watch(
   () => focusComposer(),
 )
 
-/**
- * Feedback 137: outside click with draft content (text, images or a quoted
- * reference) keeps the compact bar; an empty composer hides the whole window.
- */
-function draftHasContent(): boolean {
-  return conversationRef.value?.draftHasContent() ?? false
-}
-
 function onDocumentPointerDown(event: PointerEvent): void {
   if (!chatStore.open) return
   const target = event.target as Element | null
@@ -278,7 +306,12 @@ function onDocumentPointerDown(event: PointerEvent): void {
   if (chatRoot.value?.contains(target)) return
   // The topbar CoS toggle owns its own click-to-expand behaviour.
   if (target.closest?.('[data-testid="cos-status-toggle"]')) return
-  chatStore.collapse(draftHasContent())
+  // The image viewer is teleported to <body>; pointerdowns inside it belong to
+  // the preview (close/overlay/prev/next), not to an outside click (issue 120).
+  if (target.closest?.('[data-testid="msg-image-viewer"]')) return
+  // Feedback #003: outside click always falls back to the persistent input
+  // bar, even with an empty composer. Only the header 「-」 fully closes it.
+  chatStore.collapse()
 }
 
 function onComposerPointerDown(): void {
@@ -288,6 +321,16 @@ function onComposerPointerDown(): void {
 function onComposerFocusIn(): void {
   if (chatStore.collapsed) chatStore.expand()
 }
+
+/** <=720 (issue #125 M6): while the sheet is open, make the page behind it inert. */
+function syncPageInert(): void {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return
+  const narrow = window.matchMedia?.('(max-width: 720px)').matches ?? false
+  const main = document.querySelector<HTMLElement>('.main')
+  if (main) main.inert = Boolean(chatStore.open && narrow)
+}
+
+watch(() => chatStore.open, syncPageInert)
 
 /* -------------------------------------------------------------------------- */
 /* Keyboard (⌘K opens/focuses CoS Chat; ⌘J toggles; never steals typing)      */
@@ -341,6 +384,12 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+  <div
+    v-if="chatStore.open"
+    class="cos-chat-scrim"
+    data-testid="cos-chat-scrim"
+    aria-hidden="true"
+  ></div>
   <aside
     v-show="chatStore.visible"
     ref="chatRoot"
@@ -371,6 +420,14 @@ onBeforeUnmount(() => {
           :selected="project.id === selectedProjectId"
         >{{ project.name }}</option>
       </select>
+      <button
+        type="button"
+        class="cos-chat-minimize"
+        data-testid="cos-chat-minimize"
+        aria-label="关闭 CoS 对话窗"
+        title="关闭 CoS 对话窗（点外面只收起到输入栏）"
+        @click="chatStore.close()"
+      >-</button>
     </div>
     <div
       v-if="status.state !== 'ok'"
@@ -438,7 +495,6 @@ onBeforeUnmount(() => {
     </div>
 
     <BossConversation
-      ref="conversationRef"
       :cos="conversationCos"
       :room-id="bossRoomId"
       :messages="messages"
@@ -486,13 +542,20 @@ onBeforeUnmount(() => {
   min-width: 0;
   min-height: 0;
   border: 1px solid var(--hair-strong);
-  border-radius: 14px;
+  border-radius: var(--radius-14);
   background: var(--sheet);
   box-shadow: var(--shadow);
   overflow: hidden;
   color: var(--ink);
-  /* Feedback 133/175: opening paints the prepared window on the first frame
-     (no expand animation); the collapse transition lives on .is-collapsed. */
+  /* Feedback #003: expanding and collapsing both animate the window frame
+     (width/position/height); the body still switches instantly. */
+  interpolate-size: allow-keywords;
+  transition:
+    transform .24s var(--ease, cubic-bezier(.22, .61, .36, 1)),
+    width .22s var(--ease, cubic-bezier(.22, .61, .36, 1)),
+    max-width .22s var(--ease, cubic-bezier(.22, .61, .36, 1)),
+    height .24s var(--ease, cubic-bezier(.22, .61, .36, 1)),
+    border-radius .22s var(--ease, cubic-bezier(.22, .61, .36, 1));
 }
 /* Collapsed: a compact input bar resting near the bottom of the viewport,
    leaving a real gap to the bottom edge (feedback 092 — never half cut off). */
@@ -501,12 +564,14 @@ onBeforeUnmount(() => {
   width: 440px;
   height: auto;
   transform: translate(-50%, calc(50dvh - 100% - 24px));
-  /* Feedback 175: only the input bar shrinks + drops; width and transform run
-     together with no delay (the chat body disappears immediately). */
+  /* Feedback 175/#003: only the input bar shrinks + drops; width and transform
+     run together with no delay (the chat body disappears immediately). */
   transition:
     transform .24s var(--ease, cubic-bezier(.22, .61, .36, 1)),
     width .22s var(--ease, cubic-bezier(.22, .61, .36, 1)),
-    max-width .22s var(--ease, cubic-bezier(.22, .61, .36, 1));
+    max-width .22s var(--ease, cubic-bezier(.22, .61, .36, 1)),
+    height .24s var(--ease, cubic-bezier(.22, .61, .36, 1)),
+    border-radius .22s var(--ease, cubic-bezier(.22, .61, .36, 1));
 }
 .cos-chat-project-header {
   flex: 0 0 auto;
@@ -522,8 +587,8 @@ onBeforeUnmount(() => {
 .cos-chat-project-label {
   flex: 0 0 auto;
   color: var(--muted);
-  font-size: 10.5px;
-  line-height: 1.5;
+  font-size: var(--font-size-10-5);
+  line-height: var(--line-height-base);
   white-space: nowrap;
 }
 .cos-chat-project-select {
@@ -531,16 +596,37 @@ onBeforeUnmount(() => {
   min-width: 0;
   max-width: 100%;
   border: 1px solid var(--hair);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   background: var(--sheet-2);
   color: var(--ink);
-  font-size: 11px;
-  line-height: 1.5;
-  padding: 2px var(--space-1-5);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-base);
+  padding: var(--space-0-5) var(--space-1-5);
   cursor: pointer;
 }
 .cos-chat-project-select:hover { border-color: var(--copper); }
 .cos-chat-project-select:focus-visible { outline: 2px solid var(--copper); outline-offset: 1px; }
+/* Feedback #003: the rightmost 「-」 is the only control that fully closes the
+   window; outside clicks just fall back to the input bar. */
+.cos-chat-minimize {
+  flex: 0 0 auto;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: var(--font-size-15);
+  line-height: var(--line-height-1);
+  cursor: pointer;
+}
+.cos-chat-minimize:hover { background: var(--sheet-2); color: var(--ink); }
+.cos-chat-minimize:focus-visible { outline: 2px solid var(--copper); outline-offset: 1px; }
 .cos-chat-error {
   position: relative;
   flex: 0 0 auto;
@@ -558,32 +644,120 @@ onBeforeUnmount(() => {
   gap: var(--space-2);
   flex-wrap: wrap;
 }
-.cos-chat-error-copy { min-width: 0; display: grid; gap: 2px; flex: 1 1 140px; }
-.cos-chat-error-message { font-size: 11.5px; font-weight: 600; line-height: 1.5; color: var(--ink); }
-.cos-chat-error-detail { font-size: 10px; line-height: 1.5; color: var(--ink-2); overflow-wrap: anywhere; }
+.cos-chat-error-copy { min-width: 0; display: grid; gap: var(--space-0-5); flex: 1 1 140px; }
+.cos-chat-error-message { font-size: var(--font-size-11-5); font-weight: var(--font-weight-semibold); line-height: var(--line-height-base); color: var(--ink); }
+.cos-chat-error-detail { font-size: var(--font-size-xs); line-height: var(--line-height-base); color: var(--ink-2); overflow-wrap: anywhere; }
 .cos-chat-error-actions { display: flex; align-items: center; gap: var(--space-1-5); flex: 0 0 auto; }
-.cos-chat-error-action { font-size: 10.5px; line-height: 1.5; color: var(--red); }
+.cos-chat-error-action { font-size: var(--font-size-10-5); line-height: var(--line-height-base); color: var(--red); }
 .cos-chat-model-panel {
   display: grid;
   gap: var(--space-2);
   padding: var(--space-2-5);
   border: 1px solid var(--hair-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: var(--sheet);
   box-shadow: var(--shadow);
 }
 .cos-chat-model-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-2); }
-.cos-chat-model-title { display: grid; gap: 2px; font-size: 12px; font-weight: 600; color: var(--ink); }
-.cos-chat-model-title small { font-size: 10px; font-weight: 400; color: var(--muted); }
+.cos-chat-model-title { display: grid; gap: var(--space-0-5); font-size: var(--font-size-md); font-weight: var(--font-weight-semibold); color: var(--ink); }
+.cos-chat-model-title small { font-size: var(--font-size-xs); font-weight: var(--font-weight-regular); color: var(--muted); }
 .cos-chat-model-close {
   border: 0;
   background: none;
   color: var(--muted);
-  font-size: 15px;
-  line-height: 1;
+  font-size: var(--font-size-15);
+  line-height: var(--line-height-1);
   padding: 0 var(--space-1);
   cursor: pointer;
 }
 .cos-chat-model-close:hover { color: var(--ink); }
-.cos-chat-model-busy { font-size: 11px; color: var(--amber); }
+.cos-chat-model-busy { font-size: var(--font-size-sm); color: var(--amber); }
+
+/* <=720 (issue #125 M6): the floating window becomes a bottom sheet so the
+   page (room) composer no longer peeks out below it; a scrim blocks the page
+   behind it; the collapsed draft bar sits above the MobileNav tab bar. */
+.cos-chat-scrim { display: none; }
+@media (max-width: 720px) {
+  .cos-chat-scrim {
+    display: block;
+    position: fixed;
+    left: 0;
+    right: 0;
+    /* The phone topbar is 48px (issue #125 A-10) + the notch safe-area inset. */
+    top: calc(48px + var(--safe-top, 0px));
+    bottom: 0;
+    z-index: 39;
+    background: rgba(12, 14, 20, .32);
+  }
+  .cos-chat {
+    top: auto;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    width: 100%;
+    max-width: none;
+    height: min(88dvh, calc(100dvh - 48px - var(--safe-top, 0px)));
+    max-height: calc(100dvh - 48px - var(--safe-top, 0px));
+    transform: none;
+    border-radius: 14px 14px 0 0;
+    border-bottom: 0;
+    padding-bottom: var(--safe-bottom, 0px);
+    transition:
+      bottom .24s var(--ease, cubic-bezier(.22, .61, .36, 1)),
+      left .22s var(--ease, cubic-bezier(.22, .61, .36, 1)),
+      right .22s var(--ease, cubic-bezier(.22, .61, .36, 1)),
+      height .24s var(--ease, cubic-bezier(.22, .61, .36, 1)),
+      border-radius .22s var(--ease, cubic-bezier(.22, .61, .36, 1));
+  }
+  .cos-chat.is-collapsed {
+    top: auto;
+    left: var(--space-2);
+    right: var(--space-2);
+    bottom: calc(56px + var(--safe-bottom, 0px) + var(--space-2));
+    width: auto;
+    max-width: none;
+    height: auto;
+    transform: none;
+    border-radius: 14px;
+    padding-bottom: 0;
+    transition:
+      bottom .24s var(--ease, cubic-bezier(.22, .61, .36, 1)),
+      left .22s var(--ease, cubic-bezier(.22, .61, .36, 1)),
+      right .22s var(--ease, cubic-bezier(.22, .61, .36, 1)),
+      height .24s var(--ease, cubic-bezier(.22, .61, .36, 1)),
+      border-radius .22s var(--ease, cubic-bezier(.22, .61, .36, 1));
+  }
+  .cos-chat-minimize {
+    width: 44px;
+    height: 44px;
+    margin-right: calc(-1 * var(--space-2));
+  }
+}
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .cos-chat-project-label,
+  .cos-chat-error-detail,
+  .cos-chat-error-action,
+  .cos-chat-model-title small {
+    font-size: 11px;
+  }
+}
+/* issue #136 (<=720): the CoS project select matches the phone control height. */
+@media (max-width: 720px) {
+  .cos-chat-project-select { min-height: var(--control-height); }
+  /* issue #139 (<=720): 16px floor for the select and its option rows. */
+  .cos-chat-project-select { font-size: var(--control-font-size); }
+  .cos-chat-project-select option { font-size: var(--control-font-size); }
+}
+
+
+/* Feedback #003: expanded/collapsed animation degrades to none when the Boss
+   prefers reduced motion. */
+@media (prefers-reduced-motion: reduce) {
+  .cos-chat,
+  .cos-chat.is-collapsed {
+    transition: none;
+  }
+}
 </style>

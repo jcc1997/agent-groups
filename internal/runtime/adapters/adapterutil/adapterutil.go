@@ -233,6 +233,15 @@ func (e *Emitter) Fatal(code, message string) {
 	e.Encode(FatalFrame{Type: "fatal", Error: &ResultError{Code: code, Message: Truncate(message, 4000)}})
 }
 
+// FatalRetryable emits a fatal frame whose error is marked retryable so a
+// manager may decide to retry it. The supervisor still classifies any
+// non-TURN_TIMEOUT/non-crash code as a terminal error (ErrorRecoverable=false),
+// so the platform never auto-loops on it.
+func (e *Emitter) FatalRetryable(code, message string) {
+	code, _ = NormalizeError(code, message, false)
+	e.Encode(FatalFrame{Type: "fatal", Error: &ResultError{Code: code, Message: Truncate(message, 4000), Retryable: true}})
+}
+
 // CodeModelUnavailable is the unified error code emitted when the selected
 // model cannot be used (unknown, inaccessible or disabled model).
 const CodeModelUnavailable = "MODEL_UNAVAILABLE"
@@ -381,10 +390,11 @@ func isAlphaNum(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
 }
 
-// NormalizeError maps adapter/provider model-unavailable and rate-limit
-// failures onto the unified MODEL_UNAVAILABLE / RATE_LIMITED codes and makes
-// them non-retryable. Precedence: AUTH_REQUIRED → MODEL_UNAVAILABLE →
-// RATE_LIMITED; anything else is returned unchanged.
+// NormalizeError maps adapter/provider model-unavailable, rate-limit and
+// upstream-unavailable failures onto the unified MODEL_UNAVAILABLE /
+// RATE_LIMITED / UPSTREAM_UNAVAILABLE codes and makes them non-retryable.
+// Precedence: AUTH_REQUIRED → MODEL_UNAVAILABLE → RATE_LIMITED →
+// UPSTREAM_UNAVAILABLE; anything else is returned unchanged.
 func NormalizeError(code, message string, retryable bool) (string, bool) {
 	if strings.EqualFold(code, "AUTH_REQUIRED") || IsAuthMessage(message) {
 		return "AUTH_REQUIRED", false
@@ -399,6 +409,9 @@ func NormalizeError(code, message string, retryable bool) (string, bool) {
 	}
 	if strings.EqualFold(code, CodeRateLimited) || IsRateLimitMessage(code) || IsRateLimitMessage(message) {
 		return CodeRateLimited, false
+	}
+	if strings.EqualFold(code, CodeUpstreamUnavailable) || IsUpstreamUnavailableMessage(code) || IsUpstreamUnavailableMessage(message) {
+		return CodeUpstreamUnavailable, false
 	}
 	return code, retryable
 }

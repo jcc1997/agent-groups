@@ -160,7 +160,7 @@ function statusTone(status: string | undefined): PillTone {
 }
 .issue-row-number {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: var(--font-size-xs);
   color: var(--muted);
   white-space: nowrap;
 }
@@ -177,7 +177,7 @@ function statusTone(status: string | undefined): PillTone {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   min-width: 0;
 }
 .issue-row-leader {
@@ -194,7 +194,7 @@ function statusTone(status: string | undefined): PillTone {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11.5px;
+  font-size: var(--font-size-11-5);
   color: var(--ink-2);
 }
 .issue-leader-name.muted {
@@ -202,22 +202,22 @@ function statusTone(status: string | undefined): PillTone {
 }
 .issue-row-tasks {
   font-family: var(--mono);
-  font-size: 10px;
+  font-size: var(--font-size-xs);
   color: var(--ink-2);
   white-space: nowrap;
 }
 .issue-priority {
-  font-size: 10.5px;
+  font-size: var(--font-size-10-5);
   color: var(--muted);
   white-space: nowrap;
 }
 .issue-priority--high {
   color: var(--red);
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
 }
 .issue-priority--medium {
   color: var(--copper);
-  font-weight: 600;
+  font-weight: var(--font-weight-semibold);
 }
 .issue-priority--low {
   color: var(--muted);
@@ -225,8 +225,71 @@ function statusTone(status: string | undefined): PillTone {
 .issue-row-updated {
   font-family: var(--mono);
   font-size: var(--list-meta-size);
-  line-height: 1.5;
+  line-height: var(--line-height-base);
   color: var(--muted);
   white-space: nowrap;
+}
+
+/* Phones (<=720): the 7-column table does not fit. Show each issue as a
+   compact multi-line row that keeps number, title, status, owner, tasks,
+   priority and updated time all on screen (no horizontal scroll). */
+@media (max-width: 720px) {
+  .issue-list-head { display: none; }
+  .issue-row {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      'num title title'
+      'status status leader'
+      'priority tasks updated';
+    row-gap: var(--space-1-25);
+    column-gap: var(--space-2);
+    min-width: 0;
+    padding: var(--space-2-75) var(--space-2-5);
+    align-items: center;
+  }
+  .issue-row-number {
+    grid-area: num;
+    align-self: start;
+    padding-top: 3px;
+  }
+  .issue-row-title {
+    grid-area: title;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow: hidden;
+  }
+  .issue-row-status {
+    grid-area: status;
+    justify-self: start;
+  }
+  .issue-row-leader {
+    grid-area: leader;
+    justify-self: end;
+    max-width: 56vw;
+  }
+  .issue-priority {
+    grid-area: priority;
+    justify-self: start;
+  }
+  .issue-row-tasks {
+    grid-area: tasks;
+    justify-self: start;
+    margin-left: var(--space-1);
+  }
+  .issue-row-updated {
+    grid-area: updated;
+    justify-self: end;
+  }
+}
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .issue-row-number,
+  .issue-row-tasks,
+  .issue-priority {
+    font-size: 11px;
+  }
 }
 </style>

@@ -33,13 +33,13 @@ const props = defineProps<{
 .ui-list-toolbar__title {
   margin: 0;
   font-family: var(--serif);
-  font-size: 16px;
-  font-weight: 500;
+  font-size: var(--font-size-2xl);
+  font-weight: var(--font-weight-medium);
   color: var(--ink);
 }
 .ui-list-toolbar__count {
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: var(--font-size-2xs);
   color: var(--muted);
 }
 .ui-list-toolbar__actions {
@@ -47,5 +47,12 @@ const props = defineProps<{
   align-items: center;
   gap: var(--space-2);
   flex: 0 0 auto;
+}
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .ui-list-toolbar__count {
+    font-size: 11px;
+  }
 }
 </style>

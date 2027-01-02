@@ -107,9 +107,9 @@ watch(
 }
 .confirm-title {
   font-family: var(--serif);
-  font-size: 22px;
+  font-size: var(--font-size-22);
   font-weight: var(--font-weight-medium);
-  line-height: 1.25;
+  line-height: var(--line-height-1-25);
 }
 .confirm-body {
   font-size: var(--font-size-md);
@@ -121,7 +121,7 @@ watch(
 }
 .confirm-note-error {
   color: var(--red);
-  font-size: 10.5px;
+  font-size: var(--font-size-10-5);
 }
 .confirm-danger {
   background: var(--red);
@@ -132,5 +132,12 @@ watch(
   background: var(--red);
   border-color: var(--red);
   opacity: .9;
+}
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .confirm-note-error {
+    font-size: 11px;
+  }
 }
 </style>

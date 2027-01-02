@@ -134,7 +134,25 @@ const (
 	sessionCreateTimeout = 20 * time.Second
 	interruptHTTPTimeout = 5 * time.Second
 	permissionTimeout    = 8 * time.Second
+
+	// compactStartTimeout bounds POST /api/session/{id}/compact. Compaction
+	// itself then runs asynchronously until session.compaction.ended/failed.
+	compactStartTimeout = 15 * time.Second
 )
+
+// compactTimeout bounds how long the adapter waits for session.compaction.ended
+// (or .failed) after POST /api/session/{id}/compact was accepted. A variable
+// only so tests can shorten it; production waits generously since compaction
+// is a summarisation model call (#146).
+var compactTimeout = 3 * time.Minute
+
+// SetCompactTimeoutForTest lowers the compaction completion timeout for tests
+// and returns the previous value.
+func SetCompactTimeoutForTest(limit time.Duration) time.Duration {
+	old := compactTimeout
+	compactTimeout = limit
+	return old
+}
 
 // Config is the adapter config document: the D2 §4 base fields plus OpenCode
 // specific optional extensions.
@@ -213,39 +231,8 @@ type turnState struct {
 	// tokens accumulates this turn's token deltas derived from the session's
 	// cumulative session.usage.updated counters; usageSeen marks that at least
 	// one readable usage update arrived for this turn.
-	tokens    tokenCounts
+	tokens    adapterutil.TokenCounts
 	usageSeen bool
-}
-
-// tokenCounts is the per-turn or cumulative OpenCode token counter shape
-// (tokens only; cost is never used by Hub accounting).
-type tokenCounts struct {
-	Input      int64
-	Output     int64
-	Reasoning  int64
-	CacheRead  int64
-	CacheWrite int64
-}
-
-func (t *tokenCounts) add(other tokenCounts) {
-	t.Input += other.Input
-	t.Output += other.Output
-	t.Reasoning += other.Reasoning
-	t.CacheRead += other.CacheRead
-	t.CacheWrite += other.CacheWrite
-}
-
-// asMap renders the OpenCode tokens object shape (cache nested).
-func (t tokenCounts) asMap() map[string]any {
-	return map[string]any{
-		"input":     t.Input,
-		"output":    t.Output,
-		"reasoning": t.Reasoning,
-		"cache": map[string]any{
-			"read":  t.CacheRead,
-			"write": t.CacheWrite,
-		},
-	}
 }
 
 // persistedSessionUsage is the last observed session-cumulative token counter
@@ -281,9 +268,9 @@ func (a *Adapter) loadSessionUsage() {
 		return
 	}
 	if a.sessionUsage == nil {
-		a.sessionUsage = map[string]tokenCounts{}
+		a.sessionUsage = map[string]adapterutil.TokenCounts{}
 	}
-	a.sessionUsage[a.sessionID] = tokenCounts{
+	a.sessionUsage[a.sessionID] = adapterutil.TokenCounts{
 		Input: p.Input, Output: p.Output, Reasoning: p.Reasoning,
 		CacheRead: p.CacheRead, CacheWrite: p.CacheWrite,
 	}
@@ -291,7 +278,7 @@ func (a *Adapter) loadSessionUsage() {
 
 // persistSessionUsage atomically records the latest cumulative counters for
 // the current session (0600 alongside session.txt).
-func (a *Adapter) persistSessionUsage(counts tokenCounts) {
+func (a *Adapter) persistSessionUsage(counts adapterutil.TokenCounts) {
 	if a.configDir == "" || a.sessionID == "" {
 		return
 	}
@@ -326,16 +313,16 @@ func usageInt(v any) (int64, bool) {
 	}
 }
 
-// parseTokenCounts converts a decoded tokens object into tokenCounts. Missing
-// fields count as zero; ok is false when tokens is not an object with any
-// recognized counter. Nested cache.read/cache.write win over top-level
+// parseTokenCounts converts a decoded tokens object into
+// adapterutil.TokenCounts. Missing fields count as zero; ok is false when
+// tokens is not an object with any recognized counter. Nested cache.read/cache.write win over top-level
 // cacheRead/cache_read fallbacks when both are present.
-func parseTokenCounts(tokens any) (tokenCounts, bool) {
+func parseTokenCounts(tokens any) (adapterutil.TokenCounts, bool) {
 	m, ok := tokens.(map[string]any)
 	if !ok {
-		return tokenCounts{}, false
+		return adapterutil.TokenCounts{}, false
 	}
-	var out tokenCounts
+	var out adapterutil.TokenCounts
 	found := false
 	readParsed, writeParsed := false, false
 	take := func(dst *int64, v any) bool {
@@ -370,25 +357,6 @@ func parseTokenCounts(tokens any) (tokenCounts, bool) {
 	return out, found
 }
 
-// deltaTokenCounts subtracts the previous cumulative session counters from the
-// current ones. When a cumulative counter goes backwards (session reset /
-// rollback), the current value is used as the delta for that counter.
-func deltaTokenCounts(prev, cur tokenCounts) tokenCounts {
-	sub := func(c, p int64) int64 {
-		if c >= p {
-			return c - p
-		}
-		return c
-	}
-	return tokenCounts{
-		Input:      sub(cur.Input, prev.Input),
-		Output:     sub(cur.Output, prev.Output),
-		Reasoning:  sub(cur.Reasoning, prev.Reasoning),
-		CacheRead:  sub(cur.CacheRead, prev.CacheRead),
-		CacheWrite: sub(cur.CacheWrite, prev.CacheWrite),
-	}
-}
-
 type interruptResult struct {
 	requestID string
 	err       error
@@ -407,6 +375,14 @@ type promptResult struct {
 	gen  uint64
 	kind string
 	err  error
+}
+
+// compactResult is the outcome of the POST /api/session/{id}/compact call.
+// seq matches the compaction request it belongs to so a late result from an
+// already-timed-out request can never resolve a newer one.
+type compactResult struct {
+	seq int64
+	err error
 }
 
 // pendingPrompt tracks one in-flight prompt HTTP call. gen is the loop-side
@@ -446,7 +422,7 @@ type Adapter struct {
 	runtimeVersion string
 	// sessionUsage stores the last cumulative token counters observed per
 	// session so each turn can report its own delta.
-	sessionUsage map[string]tokenCounts
+	sessionUsage map[string]adapterutil.TokenCounts
 
 	// Local server connection details. Never logged or persisted.
 	baseURL    string
@@ -474,6 +450,8 @@ type Adapter struct {
 	forceEnd         chan string
 	interruptResults chan interruptResult
 	promptResults    chan promptResult
+	compactResults   chan compactResult
+	compactTimeouts  chan int64
 	stopCh           chan struct{}
 	stopOnce         sync.Once
 	cleanupOnce      sync.Once
@@ -502,6 +480,14 @@ type Adapter struct {
 	// timeout or cancel (see turnState.awaitingExecutionStart).
 	staleProgressBarrier bool
 	cancelTimer          *time.Timer
+
+	// Compact (#146): at most one in-flight session compaction. compactPending
+	// marks that POST /api/session/{id}/compact was accepted and we still owe
+	// the hub a compact_result; compactSeq invalidates stale results/timers.
+	compactPending bool
+	compactReqID   string
+	compactSeq     int64
+	compactTimer   *time.Timer
 
 	ready    bool
 	finished bool
@@ -549,6 +535,8 @@ func New(cfg Config) (*Adapter, error) {
 		forceEnd:         make(chan string, 1),
 		interruptResults: make(chan interruptResult, 8),
 		promptResults:    make(chan promptResult, 32),
+		compactResults:   make(chan compactResult, 4),
+		compactTimeouts:  make(chan int64, 4),
 		stopCh:           make(chan struct{}),
 		rootCtx:          rootCtx,
 		rootCancel:       rootCancel,
@@ -1349,6 +1337,10 @@ func (a *Adapter) loop(ctx context.Context) {
 			a.onInterruptResult(res)
 		case res := <-a.promptResults:
 			a.onPromptResult(res)
+		case res := <-a.compactResults:
+			a.onCompactResult(res)
+		case seq := <-a.compactTimeouts:
+			a.onCompactTimeout(seq)
 		case <-ctx.Done():
 			a.shutdown()
 			return
@@ -1365,6 +1357,8 @@ func (a *Adapter) handleInbound(in adapterproto.Inbound) {
 		a.handleSend(in)
 	case "cancel", "interrupt":
 		a.handleCancel(in)
+	case "compact":
+		a.handleCompact(in)
 	case "stop":
 		a.shutdown()
 	default:
@@ -1468,6 +1462,141 @@ func (a *Adapter) onTurnTimeout() {
 	t.timedOut = true
 	a.turns.StopTurnTimer()
 	a.requestInterrupt(engTurn.RequestID)
+}
+
+// ---------------------------------------------------------------------------
+// compaction (#146)
+// ---------------------------------------------------------------------------
+
+// handleCompact triggers one OpenCode session compaction (POST
+// /api/session/{id}/compact) and answers the hub only after
+// session.compaction.ended confirms completion. It never fakes success:
+// missing session, an active turn, an already running compaction, a rejected
+// compact request and a missing completion notification all produce an
+// explicit compact_result error. The session itself is never reset/deleted.
+func (a *Adapter) handleCompact(in adapterproto.Inbound) {
+	if strings.TrimSpace(in.RequestID) == "" {
+		in.RequestID = a.nextID("compact")
+	}
+	if a.sessionID == "" {
+		a.emit.CompactResult(in.RequestID, false, "NO_SESSION", "opencode session is not ready yet")
+		return
+	}
+	if a.turns != nil && a.turns.ActiveTurn() != nil {
+		a.emit.CompactResult(in.RequestID, false, "TURN_ACTIVE", "cannot compact while a turn is active")
+		return
+	}
+	if a.compactPending {
+		a.emit.CompactResult(in.RequestID, false, "COMPACT_IN_PROGRESS", "a compaction is already running for this session")
+		return
+	}
+	a.compactPending = true
+	a.compactReqID = in.RequestID
+	a.compactSeq++
+	seq := a.compactSeq
+	sid := a.sessionID
+	a.bgWG.Add(1)
+	go func() {
+		defer a.bgWG.Done()
+		ctx, cancel := context.WithTimeout(a.rootCtx, compactStartTimeout)
+		defer cancel()
+		// v2: POST /api/session/{sessionID}/compact, body {} — queues a
+		// compaction message ("Session.Inbox.Compaction") and starts the
+		// summarisation; completion is reported over SSE.
+		_, _, err := a.doJSON(ctx, http.MethodPost, "/api/session/"+url.PathEscape(sid)+"/compact", map[string]any{}, compactStartTimeout)
+		select {
+		case a.compactResults <- compactResult{seq: seq, err: err}:
+		case <-a.stopCh:
+		}
+	}()
+}
+
+// onCompactResult handles the POST /compact outcome: a rejected request fails
+// the hub's compact_result immediately; an accepted one arms the completion
+// timer (session.compaction.ended/failed resolves it first when it arrives).
+func (a *Adapter) onCompactResult(res compactResult) {
+	if a.finished || !a.compactPending || a.compactSeq != res.seq {
+		return
+	}
+	if res.err != nil {
+		reqID := a.compactReqID
+		a.clearCompact()
+		a.emit.CompactResult(reqID, false, "COMPACT_START_FAILED", "opencode session compact failed: "+a.sanitize(res.err.Error()))
+		return
+	}
+	a.armCompactTimeout(res.seq)
+}
+
+// armCompactTimeout bounds the wait for the compaction completion event so a
+// lost event can never leave the hub hanging.
+func (a *Adapter) armCompactTimeout(seq int64) {
+	if a.compactTimer != nil {
+		a.compactTimer.Stop()
+	}
+	a.compactTimer = time.AfterFunc(compactTimeout, func() {
+		select {
+		case a.compactTimeouts <- seq:
+		case <-a.stopCh:
+		}
+	})
+}
+
+// onCompactTimeout answers an explicit COMPACT_TIMEOUT when OpenCode never
+// reported session.compaction.ended/failed in time.
+func (a *Adapter) onCompactTimeout(seq int64) {
+	if a.finished || !a.compactPending || a.compactSeq != seq {
+		return
+	}
+	reqID := a.compactReqID
+	a.clearCompact()
+	a.emit.CompactResult(reqID, false, "COMPACT_TIMEOUT",
+		fmt.Sprintf("opencode did not report session.compaction.ended within %s", compactTimeout))
+}
+
+// completeCompact resolves the in-flight compaction when OpenCode reports
+// session.compaction.ended/messages.completed for this session. A completion
+// with no compaction in flight (e.g. an auto-compaction triggered by the
+// server itself) is ignored.
+func (a *Adapter) completeCompact(source string) {
+	if !a.compactPending {
+		a.logf("ignoring %s (no compaction in flight)", source)
+		return
+	}
+	reqID := a.compactReqID
+	a.clearCompact()
+	a.emit.CompactResult(reqID, true, "", "")
+}
+
+// failCompact answers the in-flight compaction with an explicit error when
+// OpenCode reports session.compaction.failed.
+func (a *Adapter) failCompact(source string, err *opencodeError) {
+	if !a.compactPending {
+		a.logf("ignoring %s (no compaction in flight)", source)
+		return
+	}
+	reqID := a.compactReqID
+	a.clearCompact()
+	message := "opencode compaction failed"
+	if err != nil {
+		if err.Message != "" {
+			message += ": " + err.Message
+		} else if err.Type != "" {
+			message += ": " + err.Type
+		}
+	}
+	a.emit.CompactResult(reqID, false, "COMPACT_FAILED", a.sanitize(message))
+}
+
+// clearCompact drops the in-flight compaction bookkeeping and invalidates any
+// pending timer/result for it.
+func (a *Adapter) clearCompact() {
+	if a.compactTimer != nil {
+		a.compactTimer.Stop()
+		a.compactTimer = nil
+	}
+	a.compactPending = false
+	a.compactReqID = ""
+	a.compactSeq++
 }
 
 // noteTurnProgress resets the active turn's idle timer when ev is meaningful
@@ -1877,7 +2006,7 @@ func (a *Adapter) finishTurn() {
 		data["toolCalls"] = t.toolCalls
 	}
 	if t.usageSeen {
-		data["usage"] = t.tokens.asMap()
+		data["usage"] = t.tokens.AsMap()
 	}
 	a.logf("turn finished requestId=%s reason=%s", engTurn.RequestID, reason)
 	a.turns.FinishTurnData(data)
@@ -2230,9 +2359,9 @@ func (a *Adapter) handleEvent(ev opencodeEvent) {
 		a.emit.Event("usage", usage)
 		if counts, ok := parseTokenCounts(tokens); ok {
 			if a.sessionUsage == nil {
-				a.sessionUsage = map[string]tokenCounts{}
+				a.sessionUsage = map[string]adapterutil.TokenCounts{}
 			}
-			delta := deltaTokenCounts(a.sessionUsage[a.sessionID], counts)
+			delta := counts.Delta(a.sessionUsage[a.sessionID])
 			a.sessionUsage[a.sessionID] = counts
 			a.persistSessionUsage(counts)
 			// Only credit the active turn when the same stale/cancel barrier
@@ -2241,7 +2370,7 @@ func (a *Adapter) handleEvent(ev opencodeEvent) {
 			// next turn). The baseline above still advances so the next delta
 			// does not re-count this event either.
 			if a.turn != nil && progressOK {
-				a.turn.tokens.add(delta)
+				a.turn.tokens = a.turn.tokens.Add(delta)
 				a.turn.usageSeen = true
 			}
 		}
@@ -2289,9 +2418,48 @@ func (a *Adapter) handleEvent(ev opencodeEvent) {
 	case "permission.asked":
 		a.handlePermissionAsked(ev)
 
+	// #146: session compaction (POST /api/session/{id}/compact). Only events of
+	// this adapter's session count; the completion events resolve the in-flight
+	// compact_result.
+	case "session.compaction.started":
+		if !a.eventForSession(ev) {
+			return
+		}
+		if a.compactPending {
+			// The summarisation actually began: restart the completion window
+			// from here so queue time before the start does not count.
+			a.armCompactTimeout(a.compactSeq)
+			a.logf("compaction started")
+		}
+
+	case "session.compaction.delta":
+		// Streaming summary text: progress only, no hub event.
+
+	case "session.compaction.ended":
+		if !a.eventForSession(ev) {
+			return
+		}
+		a.completeCompact("session.compaction.ended")
+
+	case "session.compaction.failed":
+		if !a.eventForSession(ev) {
+			return
+		}
+		var d compactionFailedEvent
+		_ = json.Unmarshal(ev.Data, &d)
+		a.failCompact("session.compaction.failed", &d.Error)
+
 	default:
 		a.logf("unhandled opencode event type=%q", ev.Type)
 	}
+}
+
+// compactionFailedEvent is the v2 session.compaction.failed payload: it
+// carries the same structured error shape as session.execution.failed.
+type compactionFailedEvent struct {
+	SessionID string        `json:"sessionID"`
+	Reason    string        `json:"reason"`
+	Error     opencodeError `json:"error"`
 }
 
 // opencodeError is the structured error carried by execution/step/tool events

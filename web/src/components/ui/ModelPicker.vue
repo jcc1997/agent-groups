@@ -258,7 +258,7 @@ function onSearchKeydown(event: KeyboardEvent): void {
 .model-picker { display: grid; gap: var(--space-1-5); }
 .model-list {
   display: grid;
-  gap: 2px;
+  gap: var(--space-0-5);
   max-height: 176px;
   overflow-y: auto;
   border: 1px solid var(--hair);
@@ -297,10 +297,10 @@ function onSearchKeydown(event: KeyboardEvent): void {
 .model-badge { flex: 0 0 auto; font-size: var(--font-size-2xs); line-height: var(--line-height-relaxed); padding: 0 var(--space-1-5); border: 1px solid currentColor; border-radius: var(--radius-pill); }
 .model-badge--probe { color: var(--green); }
 .model-badge--catalog { color: var(--amber); }
-.model-note { margin: 0; padding: var(--space-1-5) var(--space-2); font-size: 10.5px; color: var(--muted); }
+.model-note { margin: 0; padding: var(--space-1-5) var(--space-2); font-size: var(--font-size-10-5); color: var(--muted); }
 .model-error { margin: 0; font-size: var(--font-size-sm); color: var(--red); line-height: var(--line-height-relaxed); }
 .model-retry { justify-self: start; }
-.model-hint { margin: 0; font-size: 10.5px; color: var(--muted); line-height: var(--line-height-relaxed); }
+.model-hint { margin: 0; font-size: var(--font-size-10-5); color: var(--muted); line-height: var(--line-height-relaxed); }
 .model-selected {
   display: flex;
   align-items: center;
@@ -348,9 +348,17 @@ function onSearchKeydown(event: KeyboardEvent): void {
   background: none;
   color: var(--muted);
   font-size: var(--font-size-xl);
-  line-height: 1;
+  line-height: var(--line-height-1);
   cursor: pointer;
   padding: 0 var(--space-1);
 }
 .model-clear:hover { color: var(--red); }
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .model-note,
+  .model-hint {
+    font-size: 11px;
+  }
+}
 </style>

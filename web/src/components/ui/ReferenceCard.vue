@@ -56,18 +56,12 @@ function knownProjectOf(issueId: string): string | undefined {
 
 async function openFile(id: string): Promise<void> {
   // An <a href> cannot attach the bearer token, so resolve the bytes first.
-  // Open the tab synchronously (user gesture) and point it at the object URL.
-  const popup = typeof window !== 'undefined' ? window.open('', '_blank') : null
+  // Stay in the current window: window.open('', '_blank') opens a second app
+  // window in PWA standalone mode (#119).
   try {
     const src = await resolveChatImageSrc({ id, url: `/api/v1/images/${encodeURIComponent(id)}` })
-    if (popup) {
-      popup.opener = null
-      popup.location.href = src
-    } else {
-      window.location.assign(src)
-    }
+    window.location.assign(src)
   } catch (cause) {
-    popup?.close()
     ui.toast(`文件打开失败：${errorMessage(cause)}`, 'error')
   }
 }
@@ -170,21 +164,21 @@ async function open(): Promise<void> {
   place-items: center;
   width: 26px;
   height: 26px;
-  border-radius: 7px;
+  border-radius: var(--radius-7);
   background: var(--copper-soft);
   color: var(--copper-ink);
 }
-.reference-card-copy { display: grid; gap: 1px; min-width: 0; flex: 1 1 auto; }
+.reference-card-copy { display: grid; gap: var(--space-0-25); min-width: 0; flex: 1 1 auto; }
 .reference-card-title {
   font-family: var(--serif);
-  font-size: 13.5px;
-  line-height: 1.35;
+  font-size: var(--font-size-13-5);
+  line-height: var(--line-height-1-35);
   overflow-wrap: anywhere;
 }
 .reference-card-meta {
   font-family: var(--mono);
-  font-size: 9.5px;
-  line-height: 1.45;
+  font-size: var(--font-size-9-5);
+  line-height: var(--line-height-1-45);
   color: var(--muted);
   overflow-wrap: anywhere;
 }
@@ -205,4 +199,11 @@ async function open(): Promise<void> {
   cursor: pointer;
 }
 .reference-card-quote:hover { border-color: var(--ink-2); color: var(--ink); }
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .reference-card-meta {
+    font-size: 11px;
+  }
+}
 </style>

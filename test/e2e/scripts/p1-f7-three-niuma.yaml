@@ -370,8 +370,8 @@
         limit: 100
       save: 阿强可见
     - no_reply: { reason: 收到大家都要知道的事 }
-  # 第 5-6 段：多留两段 read+save 吸收可能多出来的【派工】/ @派活 唤醒（4 次或 5 次
-  # wake 都要能走到广播）。
+  # 第 5-6 段：多留两段 read+save 吸收可能多出来的【派工】/ @派活 / 时序拆分唤醒
+  # （4–6 次 wake 都要能走到广播；第 6 次来自 anchor 单独唤醒 + 一次时序拆分）。
   - - room_read:
         roomId: $阿强.roomId
         afterSeq: 0

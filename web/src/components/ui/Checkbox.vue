@@ -54,7 +54,7 @@ function onChange(event: Event): void {
   align-items: center;
   gap: var(--space-1-5);
   vertical-align: middle;
-  line-height: 1;
+  line-height: var(--line-height-1);
   cursor: pointer;
 }
 .ui-checkbox--disabled {
@@ -69,7 +69,7 @@ function onChange(event: Event): void {
   margin: 0;
   flex: 0 0 auto;
   border: 1px solid var(--hair-strong);
-  border-radius: 4px;
+  border-radius: var(--radius-4);
   background: var(--sheet);
   cursor: inherit;
   transition: background-color .15s var(--ease), border-color .15s var(--ease), box-shadow .15s var(--ease);

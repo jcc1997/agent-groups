@@ -221,6 +221,7 @@ function normalizeAgentBase(payload: unknown): Agent {
     provider: pickString(record, 'provider'),
     status: normalizeAgentStatus(statusRaw),
     statusRaw: statusRaw || 'unknown',
+    archivedAt: pickString(record, 'archivedAt', 'archived_at') ?? undefined,
     directRoomId: directRoomIdOf(record),
     leaderId: pickString(record, 'leaderId', 'leader_id'),
     currentTask: currentTaskOf(record),

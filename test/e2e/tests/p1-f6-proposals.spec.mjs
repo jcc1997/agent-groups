@@ -85,12 +85,6 @@ test('P1 F6: Leader sends two Proposals; CoS approves one and rejects the other 
     await page.getByTestId('setup-cos-runtime').selectOption('fake');
     await expect(page.getByTestId('setup-cos-create')).toBeEnabled({ timeout: 15_000 });
     await page.getByTestId('setup-cos-create').click();
-    await expect(page).toHaveURL(/\/rooms$/, { timeout: 30_000 });
-    await expect(page.getByTestId('app-shell')).toBeVisible({ timeout: 25_000 });
-    const cosChat = page.locator('[data-testid="cos-chat"]');
-    // Feedback 174: CoS Chat starts hidden on page entry; nothing to close.
-    await expect(cosChat).toHaveAttribute('data-cos-chat-state', 'hidden', { timeout: 20_000 });
-    await hideCosChat(page);
 
     /* ------------------- prep built by scripted CoS --------------------- */
     const setup = await waitUntilApi(async () => {
@@ -246,6 +240,15 @@ test('P1 F6: Leader sends two Proposals; CoS approves one and rejects the other 
     }, { timeout: 30_000, message: 'p1-f6-proposals.yaml 全部演完' });
     assertNoFakeScriptFailures(iso.state.nodeDataDir);
 
+    /* -------------------- UI landed after onboarding --------------------- */
+    await expect(page).toHaveURL(/\/rooms$/, { timeout: 30_000 });
+    await expect(page.getByTestId('app-shell')).toBeVisible({ timeout: 25_000 });
+    const cosChat = page.locator('[data-testid="cos-chat"]');
+    // Feedback #003: CoS Chat is persistent — page entry paints the input-only
+    // bar, so the helper fully closes it from the header 「-」 before page work.
+    await expect(cosChat).toHaveAttribute('data-cos-chat-state', 'collapsed', { timeout: 20_000 });
+    await hideCosChat(page);
+
     /* ------------------------------ UI: Leader room --------------------- */
     await page.getByTestId('nav-leaders').click();
     await expect(page).toHaveURL(/\/rooms$/);
@@ -315,13 +318,14 @@ test('P1 F6: Leader sends two Proposals; CoS approves one and rejects the other 
     await expect(page.getByTestId('room-name')).toHaveText('小周 的 Office', { timeout: 15_000 });
     const teamRoot = page
       .locator('.room-body [data-testid="message-item"]')
-      .filter({ hasText: '@阿牛 做这个 task「实现断网记账和本地存储」' })
+      .filter({ hasText: '【派工】实现断网记账和本地存储' })
       .first();
     await expect(teamRoot).toBeVisible({ timeout: 20_000 });
     await expect(teamRoot.getByTestId('thread-summary')).toBeVisible({ timeout: 15_000 });
     await teamRoot.getByTestId('thread-summary').click();
     const threadPanel = page.getByTestId('thread-panel');
     await expect(threadPanel).toBeVisible({ timeout: 10_000 });
+    await expect(threadPanel.getByTestId('thread-root')).toContainText('【派工】实现断网记账和本地存储');
     const replyTexts = await threadPanel.locator('[data-testid="thread-reply"]').allInnerTexts();
     expect(replyTexts).toHaveLength(2);
     expectInOrder(replyTexts, [

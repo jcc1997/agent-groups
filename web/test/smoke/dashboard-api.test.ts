@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  fetchLeadTime,
   getDashboardLeaders,
   getDashboardPending,
   getDashboardSeries,
@@ -10,6 +11,8 @@ import {
   normalizeDashboardRange,
   normalizeDashboardSeries,
   normalizeDashboardSummary,
+  normalizeLeadTimeMetrics,
+  normalizeLeadTimeRange,
 } from '../../src/api/dashboard'
 
 function jsonResponse(status: number, payload: unknown): Response {
@@ -403,5 +406,144 @@ describe('dashboard #229 normalizers', () => {
       { issueId: 'i1', issueNumber: 100, issueTitle: 'UI' },
       { issueId: 'i2', issueNumber: 101 },
     ])
+  })
+})
+
+describe('lead time metrics (#128 T3)', () => {
+  it('normalizes the T1 backend shape (camelCase) and tolerates snake_case/missing fields', () => {
+    const metrics = normalizeLeadTimeMetrics({
+      projectId: 'p1',
+      range: '30d',
+      bucket: 'day',
+      from: '2026-12-01T12:00:00Z',
+      to: '2026-12-31T12:00:00Z',
+      generatedAt: '2026-12-31T12:00:00Z',
+      leadTime: {
+        count: 3,
+        p50Seconds: 3600,
+        p90Seconds: 7200,
+        meanSeconds: 4200,
+        maxSeconds: 7200,
+        buckets: [
+          { at: '2026-12-31T00:00:00Z', count: 1, p50Seconds: 3600, p90Seconds: 3600, meanSeconds: 3600 },
+          { at: '2026-12-30T00:00:00Z', count: 0 },
+        ],
+      },
+      stages: {
+        queue: { count: 2, p50Seconds: 600, p90Seconds: 1200, meanSeconds: 900, missing: 1 },
+        deliver: { count: 2, p50Seconds: 3000, p90Seconds: 6000, meanSeconds: 4500, missing: 1 },
+      },
+      approvals: {
+        handback: { count: 1, p50Seconds: 120, p90Seconds: 120, meanSeconds: 120 },
+        finalRollup: { count: 2, p50Seconds: 240, p90Seconds: 480, meanSeconds: 360 },
+        proposal: { count: 0 },
+        pendingTop: [
+          {
+            kind: 'handback',
+            requestMessageId: 'm1',
+            roomId: 'r1',
+            issueId: 'i1',
+            issueNumber: 7,
+            issueTitle: 'T',
+            taskId: 't1',
+            createdAt: '2026-12-30T00:00:00Z',
+            waitSeconds: 129600,
+          },
+        ],
+      },
+      taskCycle: { count: 2, p50Seconds: 1800, p90Seconds: 3600, meanSeconds: 2700, missing: 1 },
+      slowest: [
+        { kind: 'taskCycle', issueId: 'i1', issueNumber: 7, issueTitle: 'T', taskId: 't1', seconds: 7200, at: '2026-12-30T00:00:00Z' },
+        { kind: 'approval', approvalKind: 'final_rollup', issueId: 'i1', seconds: 4800, at: '2026-12-29T00:00:00Z' },
+      ],
+      basis: { issuesTotal: 5, acceptedWithClosedAt: 3, missingStages: 2, requestsDecided: 3, tasksTotal: 4, tasksWithDoneAt: 2, notes: ['n1'] },
+    })
+    expect(metrics.range).toBe('30d')
+    expect(metrics.leadTime).toMatchObject({
+      count: 3,
+      p50Seconds: 3600,
+      p90Seconds: 7200,
+      meanSeconds: 4200,
+      maxSeconds: 7200,
+    })
+    // Buckets are sorted oldest first; missing percentiles become null.
+    expect(metrics.leadTime.buckets.map((b) => b.at)).toEqual([
+      '2026-12-30T00:00:00Z',
+      '2026-12-31T00:00:00Z',
+    ])
+    expect(metrics.leadTime.buckets[0]).toEqual({
+      at: '2026-12-30T00:00:00Z',
+      count: 0,
+      p50Seconds: null,
+      p90Seconds: null,
+      meanSeconds: null,
+    })
+    expect(metrics.stages.queue).toMatchObject({ count: 2, p50Seconds: 600, missing: 1 })
+    expect(metrics.approvals.finalRollup).toMatchObject({ count: 2, p50Seconds: 240 })
+    expect(metrics.approvals.pendingTop[0]).toMatchObject({
+      kind: 'handback',
+      requestMessageId: 'm1',
+      issueNumber: 7,
+      taskId: 't1',
+      waitSeconds: 129600,
+    })
+    expect(metrics.taskCycle).toMatchObject({ count: 2, p50Seconds: 1800, missing: 1 })
+    expect(metrics.slowest[0]).toMatchObject({ kind: 'taskCycle', seconds: 7200 })
+    expect(metrics.slowest[1]).toMatchObject({ kind: 'approval', approvalKind: 'final_rollup', seconds: 4800 })
+    expect(metrics.basis).toMatchObject({
+      issuesTotal: 5,
+      acceptedWithClosedAt: 3,
+      missingStages: 2,
+      requestsDecided: 3,
+      tasksTotal: 4,
+      tasksWithDoneAt: 2,
+    })
+    expect(metrics.basis.notes).toEqual(['n1'])
+
+    // snake_case + missing fields normalize without throwing.
+    const snake = normalizeLeadTimeMetrics({
+      range: '7d',
+      lead_time: { count: 1, p50_seconds: 10, buckets: [{ at: '2026-12-31T00:00:00Z', count: 1, p50_seconds: 10 }] },
+      stages: { queue: { count: 1, p50_seconds: 5, missing_count: 2 } },
+      approvals: { final_rollup: { count: 1, p90_seconds: 99 }, pending_top: [{ request_message_id: 'm9', kind: 'handback', wait_seconds: 30 }] },
+      task_cycle: { count: 1, p50_seconds: 20 },
+    })
+    expect(snake.range).toBe('7d')
+    expect(snake.leadTime.p50Seconds).toBe(10)
+    expect(snake.leadTime.buckets).toHaveLength(1)
+    expect(snake.stages.queue.missing).toBe(2)
+    expect(snake.approvals.finalRollup.p90Seconds).toBe(99)
+    expect(snake.approvals.pendingTop[0]?.requestMessageId).toBe('m9')
+    expect(snake.approvals.pendingTop[0]?.waitSeconds).toBe(30)
+    expect(snake.taskCycle.p50Seconds).toBe(20)
+    expect(snake.slowest).toEqual([])
+    expect(snake.leadTime.buckets[0]?.p90Seconds).toBeNull()
+  })
+
+  it('normalizes lead time ranges (no 24h; default 30d)', () => {
+    expect(normalizeLeadTimeRange('7d')).toBe('7d')
+    expect(normalizeLeadTimeRange('30d')).toBe('30d')
+    expect(normalizeLeadTimeRange('all')).toBe('all')
+    expect(normalizeLeadTimeRange('全部')).toBe('all')
+    expect(normalizeLeadTimeRange('24h')).toBe('30d')
+    expect(normalizeLeadTimeRange(undefined)).toBe('30d')
+  })
+
+  it('calls GET /api/v1/metrics/lead-time with range, projectId, bucket and top', async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse(200, { ok: true, data: { range: '7d', leadTime: { count: 0 } } }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const result = await fetchLeadTime({ range: '7d', projectId: 'proj-2', bucket: 'week', top: 3 })
+    expect(result.range).toBe('7d')
+    const [url] = fetchMock.mock.calls[0] as unknown as [string]
+    expect(url).toBe('/api/v1/metrics/lead-time?range=7d&projectId=proj-2&bucket=week&top=3')
+
+    // Defaults: range=30d and no projectId.
+    fetchMock.mockClear()
+    await fetchLeadTime()
+    const [defaultUrl] = fetchMock.mock.calls[0] as unknown as [string]
+    expect(defaultUrl).toBe('/api/v1/metrics/lead-time?range=30d')
   })
 })

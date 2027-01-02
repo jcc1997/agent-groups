@@ -179,6 +179,7 @@ describe('issueList pure helpers (URL filters, sort, labels)', () => {
       track: '前端',
       leader: 'lead-a',
       priority: '',
+      q: '',
     })
 
     const next = withIssueListFilters(

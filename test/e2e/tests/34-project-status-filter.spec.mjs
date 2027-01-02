@@ -260,7 +260,8 @@ test('T34 project status filter: default incomplete, status switch, history deep
   await expect(page.locator('[data-testid="issue-row"]')).toHaveCount(1, { timeout: 20_000 });
   await selectStatus(page, 'accepted');
   await expect(page.getByTestId('issues-filter-empty')).toBeVisible();
-  await expect(page.getByTestId('issues-filter-empty')).toContainText('当前筛选下没有 issue');
+  await expect(page.getByTestId('issues-filter-empty')).toContainText('没有匹配的 issue');
+  await expect(page.getByTestId('issues-filter-empty')).toContainText('换个关键词或调整筛选条件');
   await expect(page.getByTestId('issues-empty')).toHaveCount(0);
   await page.getByTestId('issues-filter-clear').click();
   await expect(page.locator('[data-testid="issue-row"]')).toHaveCount(1);
@@ -312,16 +313,14 @@ test('T34 project status filter: default incomplete, status switch, history deep
     };
   });
   expect(narrow.docWidth).toBeLessThanOrEqual(narrow.viewport + 1);
-  // Narrow viewport keeps the same aligned columns inside the horizontal list scroller.
-  expect(narrow.listScrollWidth).toBeGreaterThanOrEqual(760);
-  expect(narrow.listScrollWidth).toBeGreaterThan(narrow.listClientWidth);
+  // <=720 (#125 A-03): the 7-column table becomes a stacked card row — no
+  // horizontal scroller, the column header is hidden, and all 7 cells still
+  // render (number/title, status/owner, priority/tasks/updated).
+  expect(narrow.listScrollWidth).toBeLessThanOrEqual(narrow.listClientWidth + 1);
   expect(narrow.cellLefts).toHaveLength(7);
-  narrow.headLefts.forEach((left, index) => {
-    expect(Math.abs(narrow.cellLefts[index] - left), `narrow cell ${index} aligns`).toBeLessThanOrEqual(2);
-  });
+  expect(narrow.headLefts.every((left) => left === 0)).toBe(true);
   expect(narrow.statusWidth).toBeLessThanOrEqual(140);
-  expect(narrow.rowHeight).toBeGreaterThan(0);
-  expect(narrow.rowHeight).toBeLessThanOrEqual(48);
+  expect(narrow.rowHeight).toBeGreaterThan(48);
 
   // View filtering only: every issue's status/data is unchanged.
   for (const id of fixtureIds) {

@@ -514,7 +514,17 @@ func TestWorkT5WorkOverview(t *testing.T) {
 		}
 	}
 	ovAgain, err := f.e.app.WorkOverview(f.ctx)
-	if err != nil || !reflect.DeepEqual(ov, ovAgain) {
+	// PendingHandbacks carry clock-relative Age/AgeSeconds (computed at read
+	// time); the two calls can straddle a second boundary under -race load, so
+	// compare with those two derived fields normalized away.
+	normalizeOverviewAge := func(o shared.WorkOverview) shared.WorkOverview {
+		for i := range o.PendingHandbacks {
+			o.PendingHandbacks[i].AgeSeconds = 0
+			o.PendingHandbacks[i].Age = ""
+		}
+		return o
+	}
+	if err != nil || !reflect.DeepEqual(normalizeOverviewAge(ov), normalizeOverviewAge(ovAgain)) {
 		t.Fatalf("WorkOverview not stable:\nfirst=%+v\nsecond=%+v\nerr=%v", ov, ovAgain, err)
 	}
 

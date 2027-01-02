@@ -1,6 +1,6 @@
 import { nextTick } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Agent, Room, RoomMember } from '../../src/api/types'
 import type { ExecutionNode } from '../../src/api/nodes'
 import { listRooms } from '../../src/api/rooms'
@@ -762,7 +762,22 @@ describe('room list search and shared header', () => {
     expect(info.find('svg circle').exists()).toBe(true)
   })
 
-  it('176 renders the room header row with the settings entry inside the measured column', async () => {
+  it('aligns the room header row with the room body padding and centers the settings gear (176)', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const pageSource = readFileSync(resolve(process.cwd(), 'src/components/leader/DesktopLeaderPage.vue'), 'utf8')
+    const appCss = readFileSync(resolve(process.cwd(), 'src/styles/app.css'), 'utf8')
+    // Header inset mirrors the message area: 14px top/bottom, 20px sides on
+    // desktop (the same values as .room-body), 12px/16px on mobile.
+    expect(pageSource).toMatch(/\.room-head \{ padding: var\(--space-3-5\) var\(--space-5\); \}/)
+    expect(pageSource).toMatch(/\.room-head \{ padding: var\(--space-3\) var\(--space-4\); \}/)
+    expect(appCss).toMatch(/\.room-body \{ padding: var\(--space-3-5\) var\(--space-5\) var\(--space-5\); \}/)
+    // The gear is positioned inside the measured header column (not the card
+    // edge) and vertically centered on the 24px header row.
+    expect(appCss).toMatch(/\.room-head-inner \{ position: relative; \}/)
+    expect(appCss).toMatch(/\.room-config-entry \{ position: absolute; right: 0; top: 50%; transform: translateY\(-50%\); \}/)
+    expect(appCss).not.toMatch(/\.room-config-entry \{[^}]*top:\s*15px/)
+
     const { wrapper } = mountPage({ name: 'leader', leaderId: 'room-leader-1', room: 'direct' })
     await waitFor(() => wrapper.find('[data-testid="room-head-row"]').exists())
     const inner = wrapper.get('.room-head-inner')
@@ -771,7 +786,26 @@ describe('room list search and shared header', () => {
     expect(inner.get('.room-config-entry[data-testid="room-info"]').exists()).toBe(true)
   })
 
-  it('194 marks the active room row in list and rail (aria-current)', async () => {
+  it('shows the nav-style left highlight bar on the active room row in list and rail (194)', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const appCss = readFileSync(resolve(process.cwd(), 'src/styles/app.css'), 'utf8')
+    // Same copper rounded bar as .nav-item.active::before.
+    expect(appCss).toMatch(/\.nav-item\.active::before \{[^}]*width:\s*2px;[^}]*border-radius:\s*var\(--radius-2\);[^}]*background:\s*var\(--copper\)/)
+    expect(appCss).toMatch(
+      /\.leader-row\.active::before \{[^}]*content:\s*"";[^}]*position:\s*absolute;[^}]*width:\s*2px;[^}]*border-radius:\s*var\(--radius-2\);[^}]*background:\s*var\(--copper\)/,
+    )
+    expect(appCss).toMatch(/\.leader-row\.active::before \{\s*left:\s*calc\(var\(--space-2-5\) \* -1\);\s*\}/)
+    // The list column must not clip the bar outside the row: the scroll
+    // container starts 12px left of the rows and rows keep their padding, so
+    // the bar sits in the gutter and never overlaps the avatar.
+    expect(appCss).toMatch(
+      /\.leader-index \{\s*display:\s*flex;\s*flex-direction:\s*column;\s*min-height:\s*0;\s*overflow:\s*visible;\s*\}/,
+    )
+    expect(appCss).toMatch(
+      /\.leader-index > \.leader-index-inner \{[^}]*margin-left: calc\(var\(--space-3\) \* -1\);[^}]*padding-left: var\(--space-3\);/,
+    )
+
     const baseProps = {
       rooms: ROOMS,
       agents: AGENTS,
@@ -878,6 +912,25 @@ describe('room list search and shared header', () => {
     wrapper.unmount()
   })
 
+  it('aligns the avatar with the room name and keeps a stable rail animation anchor', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const appCss = readFileSync(resolve(process.cwd(), 'src/styles/app.css'), 'utf8')
+    // 141/142: three-line rows are top-aligned; avatar top = room name top.
+    expect(appCss).toMatch(/\.leader-layout:not\(\.is-open\) \.leader-row \{[^}]*align-items:\s*flex-start/)
+    expect(appCss).toMatch(/\.leader-layout:not\(\.is-open\) \.leader-row \{[^}]*padding:\s*var\(--space-3\) var\(--space-5\) var\(--space-2-5\)/)
+    expect(appCss).toMatch(/\.leader-layout:not\(\.is-open\) \.leader-row \.leader-main \{[^}]*align-self:\s*flex-start/)
+    // 143: collapsed rail keeps the same avatar anchor (left/top padding) and
+    // fades text instead of removing it, so width transitions do not jump.
+    expect(appCss).toMatch(/\.leader-layout\.is-open \.leader-row \{[^}]*padding:\s*var\(--space-3\) 0 var\(--space-2-5\) var\(--space-5\)/)
+    expect(appCss).toMatch(/\.leader-layout\.is-open \.leader-row \.ui-row__leading \{[^}]*transform:\s*none/)
+    expect(appCss).toMatch(/\.leader-layout\.is-open \.leader-row \.leader-main \{[^}]*display:\s*grid/)
+    expect(appCss).toMatch(/\.leader-layout\.is-open \.leader-row \.leader-main \{[^}]*opacity:\s*0/)
+    expect(appCss).toMatch(/\.leader-layout:not\(\.is-open\) \.leader-row \.leader-main \{[^}]*opacity:\s*1/)
+    expect(appCss).toMatch(/\.leader-index \{[^}]*transition:\s*width \.32s var\(--ease\), flex-basis \.32s var\(--ease\)/)
+    expect(appCss).toMatch(/\.leader-rail-name \{[^}]*top:\s*calc\(var\(--space-3\) \+ 32px \+ var\(--space-1-5\)\)/)
+  })
+
   it('expands the collapsed rail and focuses the search input from the room page', async () => {
     const { wrapper } = mountPage({ name: 'leader', leaderId: 'room-leader-1', room: 'direct' })
     await waitFor(() => wrapper.find('[data-testid="room-head-row"]').exists())
@@ -917,6 +970,56 @@ describe('TeamAvatar fixed grid', () => {
     expect(empty.findAll('.team-avatar-cell')).toHaveLength(4)
     expect(empty.findAll('.team-avatar-cell:not(.is-empty)')).toHaveLength(1)
   })
+
+  it('constrains its 2×2 tracks so cells cannot outgrow the fixed box (feedback 135)', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const sfc = readFileSync(resolve(process.cwd(), 'src/components/ui/TeamAvatar.vue'), 'utf8')
+    const style = sfc.slice(sfc.indexOf('<style'))
+    // The fixed-size root must pin both of its own tracks, otherwise its auto
+    // row grows to the grid's content height and the rows overflow the box.
+    expect(style).toMatch(/\.team-avatar\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/)
+    expect(style).toMatch(/\.team-avatar\s*\{[^}]*grid-template-rows:\s*minmax\(0,\s*1fr\)/)
+    // The 2×2 rows and columns share the inner box equally, with min 0.
+    expect(style).toMatch(/\.team-avatar-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/)
+    expect(style).toMatch(/\.team-avatar-grid\s*\{[^}]*grid-template-rows:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/)
+    // Cells lay out as blocks without the inherited line-box strut, and the
+    // avatar child is a block filling the cell.
+    expect(style).toMatch(/\.team-avatar-cell\s*\{[^}]*line-height:\s*0/)
+    expect(style).toMatch(/\.team-avatar-cell :deep\(\.avatar\)\s*\{[^}]*display:\s*block/)
+  })
+})
+
+describe('room list scrollbar and overflow (issue #37)', () => {
+  it('hides the list scrollbar, keeps it scrollable, and blocks horizontal overflow', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const sfc = readFileSync(
+      resolve(process.cwd(), 'src/components/leader/DesktopLeaderIndex.vue'),
+      'utf8',
+    )
+    const style = sfc.slice(sfc.indexOf('<style'))
+    // Strip block comments so explanatory prose cannot satisfy or trip the
+    // declaration assertions below.
+    const inner = (style.match(/\.leader-index-inner\s*\{[^}]*\}/)?.[0] ?? '').replace(/\/\*[\s\S]*?\*\//g, '')
+    expect(inner).toMatch(/scrollbar-width:\s*none/)
+    expect(inner).toMatch(/overflow-x:\s*hidden/)
+    expect(inner).toMatch(/min-width:\s*0/)
+    // #96: the -12px gutter must not be re-clamped; a max-width here squeezes
+    // the inner's margin box to the aside width and clips the list on the right.
+    expect(inner).not.toMatch(/max-width/)
+    expect(style).toMatch(/\.leader-index-inner::-webkit-scrollbar\s*\{[^}]*display:\s*none/)
+
+    // The list still scrolls vertically (wheel / keyboard) in the desktop layout.
+    const appCss = readFileSync(resolve(process.cwd(), 'src/styles/app.css'), 'utf8')
+    expect(appCss).toMatch(/\.leader-index > \.leader-index-inner \{[^}]*overflow-y:\s*auto/)
+    // The gutter that keeps the active row's ::before bar visible stays in place.
+    expect(appCss).toMatch(
+      /\.leader-index > \.leader-index-inner \{[^}]*margin-left: calc\(var\(--space-3\) \* -1\);[^}]*padding-left: var\(--space-3\);/,
+    )
+    // Rail labels stay clipped inside the collapsed sidebar.
+    expect(style).toMatch(/:global\(\.leader-layout\.is-open \.leader-rail-meta\)\s*\{[^}]*max-width:\s*100%/)
+  })
 })
 
 describe('room sidebar archived toggle narrow state (issue #62)', () => {
@@ -954,6 +1057,18 @@ describe('room sidebar archived toggle narrow state (issue #62)', () => {
     collapsed.unmount()
   })
 
+  it('also hides the archived toggle on narrow screens (max-width: 720px)', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const sfc = readFileSync(
+      resolve(process.cwd(), 'src/components/leader/DesktopLeaderIndex.vue'),
+      'utf8',
+    )
+    const style = sfc.slice(sfc.indexOf('<style'))
+    expect(style).toMatch(
+      /@media\s*\(max-width:\s*720px\)\s*\{\s*\.archived-toggle\s*\{\s*display:\s*none;\s*\}\s*\}/,
+    )
+  })
 })
 
 describe('room sidebar preferences (issue #43)', () => {
@@ -1092,4 +1207,120 @@ describe('room sidebar width and expansion persistence (issue #43)', () => {
     second.unmount()
   })
 
+  it('keeps every :global() selector whole so Vue cannot mangle the scoped CSS (regression)', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const sfc = readFileSync(
+      resolve(process.cwd(), 'src/components/leader/DesktopLeaderIndex.vue'),
+      'utf8',
+    )
+    const style = sfc.slice(sfc.indexOf('<style'))
+    const css = style.replace(/\/\*[\s\S]*?\*\//g, '')
+    // Vue's scoped compiler turns `global(A) B { ... }` into `A { ... }`,
+    // dropping B; that once hid the whole leader layout. Each :global(...) must
+    // wrap the complete selector, so only `{` may follow its closing paren.
+    const re = /:global\(/g
+    const trailing: string[] = []
+    let match: RegExpExecArray | null
+    while ((match = re.exec(css))) {
+      let depth = 1
+      let i = match.index + match[0].length
+      while (i < css.length && depth > 0) {
+        if (css[i] === '(') depth++
+        else if (css[i] === ')') depth--
+        i++
+      }
+      const brace = css.indexOf('{', i)
+      trailing.push(css.slice(i, brace < 0 ? undefined : brace).trim())
+    }
+    expect(trailing.length).toBeGreaterThan(0)
+    expect(trailing).toEqual(trailing.map(() => ''))
+    // The resizer-hiding rule stays inside a single :global(...).
+    expect(style).toMatch(
+      /:global\(\.leader-layout:not\(\.is-narrow\) \.leader-index-resizer\)\s*\{\s*display:\s*none;\s*\}/,
+    )
+  })
+})
+
+describe('phone (<=720) room pane — T125-2a (M0/M3/M4)', () => {
+  const originalWidth = window.innerWidth
+  const setWidth = (value: number) =>
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value })
+
+  afterEach(() => {
+    setWidth(originalWidth)
+  })
+
+  it('opens /rooms/:id in the single pane: SplitLayout is collapsed, header hidden, back bar shown (M0/M3)', async () => {
+    setWidth(390)
+    const { wrapper, onNavigate } = mountPage({ name: 'leader', leaderId: 'room-leader-1', room: 'direct' })
+    await waitFor(() => wrapper.find('[data-testid="message-item"]').exists())
+
+    // Desktop rail rules must not hide the room: the layout is collapsed and
+    // the room + composer are rendered next to it (M0).
+    const layout = wrapper.get('.leader-layout')
+    expect(layout.classes()).toContain('is-open')
+    expect(layout.classes()).toContain('collapsed')
+    expect(layout.classes()).not.toContain('is-compact')
+    expect(wrapper.find('[data-testid="room-head-row"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="chat-composer"]').exists()).toBe(true)
+    expect(wrapper.find('section.room').exists()).toBe(true)
+
+    // Compact phone shell: no page header, back-to-list bar instead (M3).
+    expect(wrapper.find('.page-title').exists()).toBe(false)
+    expect(wrapper.find('.compact-room-bar').exists()).toBe(true)
+    await wrapper.get('.compact-room-back').trigger('click')
+    expect(onNavigate).toHaveBeenLastCalledWith('/rooms')
+  })
+
+  it('keeps the phone list page on the list: no collapsed pane, page header visible (M0/M3)', async () => {
+    setWidth(390)
+    const { wrapper } = mountPage({ name: 'leaders' })
+    await waitFor(() => wrapper.find('[data-testid="leader-row"]').exists())
+    expect(wrapper.get('.leader-layout').classes()).not.toContain('collapsed')
+    expect(wrapper.get('.page-title').text()).toBe('房间')
+    expect(wrapper.find('.compact-room-bar').exists()).toBe(false)
+  })
+
+  it('gives the phone room head its own name row, a title and the same meta order (M4)', async () => {
+    setWidth(390)
+    const { wrapper } = mountPage({ name: 'leader', leaderId: 'room-leader-1', room: 'direct' })
+    await waitFor(() => wrapper.find('[data-testid="room-head-row"]').exists())
+
+    const row = wrapper.get('[data-testid="room-head-row"]')
+    const name = row.get('[data-testid="room-name"]')
+    expect(name.text()).toBe('小周')
+    // Truncation never loses the full name.
+    expect(name.attributes('title')).toBe('小周')
+    expect(row.find('.room-head-break').exists()).toBe(true)
+    // Order stays name -> status -> node -> runtime -> model.
+    const html = row.html()
+    const positions = ['room-name', 'room-status', 'room-head-node', 'room-head-runtime', 'room-head-model'].map(
+      (id) => html.indexOf(`data-testid="${id}"`),
+    )
+    expect(positions.every((pos) => pos >= 0)).toBe(true)
+    expect([...positions].sort((a, b) => a - b)).toEqual(positions)
+    // The settings entry is still there for Leader rooms.
+    expect(wrapper.find('[data-testid="room-info"]').exists()).toBe(true)
+  })
+
+  it('keeps the desktop rail rules desktop-only and the phone overrides inside <=720 (source contract)', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const appCss = readFileSync(resolve(process.cwd(), 'src/styles/app.css'), 'utf8')
+    const pageSfc = readFileSync(resolve(process.cwd(), 'src/components/leader/DesktopLeaderPage.vue'), 'utf8')
+
+    // .leader-layout.is-open .leader-main{display:none} must sit inside a
+    // min-width:721px block so it never hides phone rows/rooms.
+    expect(appCss).toMatch(/@media \(min-width: 721px\) \{\s*\.leader-layout\.is-closed \{/)
+    expect(appCss).not.toMatch(/(?:^|\n)\.leader-layout\.is-open \.leader-main \{ display: none; \}/)
+    expect(appCss).toMatch(/\n  \.leader-layout\.is-open \.leader-main \{ display: none; \}/)
+    // SplitLayout gets the same collapsed binding as the index rail.
+    expect(pageSfc).toMatch(
+      /<SplitLayout[\s\S]*?:collapsed="paneState === 'open' && !isCompact"[\s\S]*?>/,
+    )
+    // Phone room-head layout lives in its own <=720 block.
+    expect(pageSfc).toMatch(/@media \(max-width: 720px\) \{\s*\.room-head-row \{\s*flex-wrap: wrap;/)
+    expect(pageSfc).toMatch(/\.room-head-break \{ display: block; flex: 0 0 100%; height: 0; \}/)
+  })
 })

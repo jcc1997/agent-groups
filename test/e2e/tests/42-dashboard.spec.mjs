@@ -12,6 +12,7 @@ import {
   mcpTool,
   openApp,
   openShell,
+  showCosChat,
   startIsolatedHub,
   uid,
 } from '../helpers.mjs';
@@ -289,6 +290,85 @@ test('没有数据时：空态文字，不把 0 当作真实数据画出来', as
   await expect(page.getByTestId('dash-chart-token-note')).toContainText('从第一次产生用量起开始记录');
 });
 
+test('Lead time 区块：自带 7d|30d|all，切范围只重取 lead-time；项目筛选也带上 projectId', async ({ page }) => {
+  const hub = await openDashboard(page);
+  await waitForFirstLoad(page);
+  await expect(page.getByTestId('dash-leadtime')).toBeVisible();
+  await expect(page.getByTestId('dash-leadtime-p50')).toBeVisible();
+  await expect(page.getByTestId('dash-leadtime-trend')).toBeVisible();
+
+  const seriesRequests = [];
+  page.on('request', (req) => {
+    if (req.url().includes('/api/v1/dashboard/series')) seriesRequests.push(req.url());
+  });
+
+  const rangeReq = page.waitForRequest(
+    (req) => req.url().includes('/api/v1/metrics/lead-time') && req.url().includes('range=7d'),
+  );
+  await page.getByTestId('dash-leadtime-range-7d').click();
+  await rangeReq;
+  await expect(page.getByTestId('dash-leadtime-range-7d')).toHaveClass(/is-active/);
+  // The charts range (24h|7d|30d|all) is independent: switching lead-time alone must not refetch series.
+  expect(seriesRequests).toEqual([]);
+
+  const project = await createProjectApi(hub, uid('E-dash LT 项目'));
+  const scopedReq = page.waitForRequest(
+    (req) => req.url().includes('/api/v1/metrics/lead-time') && req.url().includes(`projectId=${project.id}`),
+  );
+  await hideCosChat(page);
+  await page.getByTestId('dash-project-select').click();
+  await page.locator(`[role="option"][data-value="${project.id}"]`).click();
+  await scopedReq;
+  await expect(page.getByTestId('dash-leadtime-range-7d')).toHaveClass(/is-active/);
+});
+
+test('Lead time 空数据显示空态，接口失败只影响本区块', async ({ page }) => {
+  await page.route('**/api/v1/metrics/lead-time*', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        ok: true,
+        data: {
+          range: '30d',
+          bucket: 'day',
+          leadTime: { count: 0, buckets: [] },
+          stages: { queue: {}, deliver: {} },
+          approvals: { pendingTop: [] },
+          taskCycle: {},
+          slowest: [],
+          basis: {
+            issuesTotal: 0,
+            acceptedWithClosedAt: 0,
+            missingStages: 0,
+            requestsDecided: 0,
+            tasksTotal: 0,
+            tasksWithDoneAt: 0,
+          },
+        },
+      }),
+    }),
+  );
+  await openDashboard(page);
+  await waitForFirstLoad(page);
+  await expect(page.getByTestId('dash-leadtime-empty')).toContainText('样本 0');
+  await expect(page.getByTestId('dash-leadtime-trend-empty')).toBeVisible();
+
+  await page.unroute('**/api/v1/metrics/lead-time*');
+  await page.route('**/api/v1/metrics/lead-time*', (route) =>
+    route.fulfill({
+      status: 500,
+      contentType: 'application/json',
+      body: JSON.stringify({ ok: false, error: { code: 'INTERNAL', message: 'lead-time 接口失败（e2e）' } }),
+    }),
+  );
+  await page.getByTestId('dash-refresh').click();
+  await expect(page.getByTestId('dash-error-leadtime')).toContainText('lead-time 接口失败（e2e）');
+  // Other sections keep working.
+  await expect(page.getByTestId('dash-chart-issue')).toBeVisible();
+  await expect(page.getByTestId('dash-error-series')).toHaveCount(0);
+});
+
 const DASHBOARD_PATHS = [
   '/api/v1/dashboard/summary',
   '/api/v1/dashboard/leaders',
@@ -351,4 +431,51 @@ test('待审批与 CoS 工具 pending_requests 条目一致', async () => {
   } finally {
     await iso.stop();
   }
+});
+
+// #134 — the Dashboard project filter and the CoS Chat project switcher both
+// remember the last choice in localStorage across a reload.
+test('项目筛选：刷新后恢复上次选择的项目（切回全部项目也被记住）', async ({ page }) => {
+  const hub = await openDashboard(page);
+  await waitForFirstLoad(page);
+  const project = await createProjectApi(hub, uid('E-dash 记住项目'));
+
+  await hideCosChat(page);
+  await page.getByTestId('dash-project-select').click();
+  await page.locator(`[role="option"][data-value="${project.id}"]`).click();
+  await expect(page.getByTestId('dash-project-select')).toContainText(project.name);
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('ag.dashboard.projectId'))).toBe(project.id);
+
+  const leadersReq = page.waitForRequest(
+    (req) => req.url().includes('/api/v1/dashboard/leaders') && req.url().includes(`projectId=${project.id}`),
+  );
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect(page.getByTestId('dashboard-page')).toBeVisible({ timeout: 25_000 });
+  await leadersReq;
+  await expect(page.getByTestId('dash-project-select')).toContainText(project.name);
+
+  // 切回「全部项目」也是一个选择：空串落盘，刷新后不再回到项目过滤。
+  await hideCosChat(page);
+  await page.getByTestId('dash-project-select').click();
+  await page.locator('[role="option"][data-value=""]').click();
+  await expect(page.getByTestId('dash-project-select')).toContainText('全部项目');
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('ag.dashboard.projectId'))).toBe('');
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect(page.getByTestId('dashboard-page')).toBeVisible({ timeout: 25_000 });
+  await expect(page.getByTestId('dash-project-select')).toContainText('全部项目');
+});
+
+test('CoS 对话项目选择：刷新后恢复上次选择', async ({ page }) => {
+  const hub = await openDashboard(page);
+  await waitForFirstLoad(page);
+  const project = await createProjectApi(hub, uid('E-dash CoS 项目'));
+
+  await showCosChat(page);
+  await page.getByTestId('cos-chat-project-select').selectOption(project.id);
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('ag.cosChat.projectId'))).toBe(project.id);
+
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await expect(page.getByTestId('dashboard-page')).toBeVisible({ timeout: 25_000 });
+  await showCosChat(page);
+  await expect(page.getByTestId('cos-chat-project-select')).toHaveValue(project.id);
 });

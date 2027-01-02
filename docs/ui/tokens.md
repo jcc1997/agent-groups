@@ -14,7 +14,7 @@ Agent Groups Web UI 的设计 token 用 CSS 自定义属性表达。**唯一权�
 
 ## 现状说明
 
-- 系统 token 全部定义在 `tokens.css`，共 171 个。除 `tokens.css` 自身的派生引用外，每个 token 都至少被一处样式通过 `var()` 使用；未被引用的死 token 已删除。
+- 系统 token 全部定义在 `tokens.css`，共 203 个。除 `tokens.css` 自身的派生引用外，每个 token 都至少被一处样式通过 `var()` 使用；未被引用的死 token 已删除。
 - 同名不同值的旧定义已统一为设置页实际生效的值：`--settings-head-num` 为 `18px`，`--settings-head-gap` 为 `6px`。
 - 字号、圆角、动效时长已有语义 token（见「字体」「圆角与形状约定」「阴影与动效」）；新代码优先用它们，而不是直接写 px。
 
@@ -51,7 +51,7 @@ Agent Groups Web UI 的设计 token 用 CSS 自定义属性表达。**唯一权�
 | `--sans` | `-apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "PingFang SC", "Microsoft YaHei", sans-serif` | 系统无衬线字体栈 | 正文、按钮、表单、导航 |
 | `--mono` | `ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace` | 等宽字体栈 | kicker、编号、meta、路径、代码与标签 |
 
-字号、行高的 token 分散在「页头 / 房间 / 设置 / 列表」各节的尺寸 token 里；没有全局字号阶梯，新增时优先复用已有尺寸 token。
+字号、行高的 token 分散在「页头 / 房间 / 设置 / 列表」各节的尺寸 token 里；没有全局字号阶梯，新增时优先复用已有尺寸 token。高频半档字号（`--font-size-8-5` 等）与精确数字行高（`--line-height-1-55` 等）也收为 token，命名后缀即取值（px / 行高数值）。
 
 | Token | 值 | 用途 | 何时用 |
 |---|---|---|---|
@@ -64,12 +64,28 @@ Agent Groups Web UI 的设计 token 用 CSS 自定义属性表达。**唯一权�
 | `--font-size-2xl` | `16px` | 卡片标题 | 卡片与分组标题 |
 | `--font-size-3xl` | `21px` | 页面副标题 | 页面内二级标题 |
 | `--font-size-4xl` | `28px` | 大数字 | 统计值、大标题 |
+| `--font-size-8-5` | `8.5px` | 微小标签 | 密集 meta、徽章旁注（精确半档） |
+| `--font-size-9-5` | `9.5px` | 小标签 | 次级 meta、状态小字（精确半档） |
+| `--font-size-10-5` | `10.5px` | 紧凑说明 | 密集列表说明、表单小字（精确半档） |
+| `--font-size-11-5` | `11.5px` | 次要正文 | 紧凑段落、辅助说明（精确半档） |
+| `--font-size-12-5` | `12.5px` | 小标题 | 紧凑标题、列表标题（精确半档） |
+| `--font-size-8` | `8px` | 极小标签 | 字节/数值微标签 |
+| `--font-size-13-5` | `13.5px` | 略大正文 | 紧凑小标题 |
+| `--font-size-15` | `15px` | 小标题 | 区块标题 |
+| `--font-size-17` | `17px` | 卡片标题 | 面板/卡片标题 |
+| `--font-size-18` | `18px` | 分组标题 | 设置分组标题 |
+| `--font-size-20` | `20px` | 次级大标题 | 弹出面板标题 |
+| `--font-size-22` | `22px` | 面板标题 | 大面板、设置页标题 |
+| `--font-size-24` | `24px` | 页面标题 | 页面标题 |
+| `--font-size-26` | `26px` | 大标题 | 封面/大数字标题 |
+| `--font-size-32` | `32px` | 展示标题 | 大号数字与展示标题 |
 
 | Token | 值 | 用途 | 何时用 |
 |---|---|---|---|
 | `--font-weight-regular` | `400` | 常规字重 | 正文 |
 | `--font-weight-medium` | `500` | 中等字重 | 列表行标题、按钮 |
 | `--font-weight-semibold` | `600` | 半粗 | 小标题、强调 |
+| `--font-weight-bold` | `700` | 粗体 | 富文本标题、强强调 |
 
 | Token | 值 | 用途 | 何时用 |
 |---|---|---|---|
@@ -78,6 +94,17 @@ Agent Groups Web UI 的设计 token 用 CSS 自定义属性表达。**唯一权�
 | `--line-height-base` | `1.5` | 默认行高 | 正文 |
 | `--line-height-relaxed` | `1.6` | 宽松行高 | 长段落、引用 |
 | `--line-height-loose` | `1.7` | 阅读行高 | 长文阅读 |
+| `--line-height-1` | `1` | 无额外行距 | 精确控高的标签、按钮文字 |
+| `--line-height-1-2` | `1.2` | 紧凑行高 | 紧凑标签、meta |
+| `--line-height-1-3` | `1.3` | 偏紧行高 | 标题、短标签 |
+| `--line-height-1-45` | `1.45` | 中等偏紧行高 | 紧凑正文 |
+| `--line-height-1-55` | `1.55` | 中等行高 | 正文段落、富文本 |
+| `--line-height-1-65` | `1.65` | 偏松行高 | 长段落 |
+| `--line-height-1-25` | `1.25` | 紧凑行高 | 紧凑标题 |
+| `--line-height-1-35` | `1.35` | 偏紧行高 | 短标签、卡片标题 |
+| `--line-height-1-75` | `1.75` | 宽松行高 | 长文段落 |
+| `--line-height-1-8` | `1.8` | 更宽松行高 | 长文阅读、富文本 |
+| `--line-height-1-1` | `1.1` | 紧行高 | 大数字、统计值 |
 
 ## 间距
 
@@ -119,7 +146,10 @@ Agent Groups Web UI 的设计 token 用 CSS 自定义属性表达。**唯一权�
 | `--space-14` | `56px` | 14 步 | 大留白 |
 | `--space-16` | `64px` | 16 步 | 页面级大留白 |
 | `--space-18` | `72px` | 18 步 | Boss 气泡左缩进 |
+| `--safe-top` | `env(safe-area-inset-top, 0px)` | 移动端顶部安全区 | 顶栏与贴顶浮层的上内边距 |
 | `--safe-bottom` | `env(safe-area-inset-bottom, 0px)` | 移动端底部安全区 | 底部吸附的弹窗与输入区 |
+| `--control-height` | `44px` | 移动端表单控件统一高度 | ≤720 的 button / select / input 同高（触控基准） |
+| `--control-font-size` | `16px` | 移动端表单控件字号 | ≤720 的 input / select / textarea 与 option 字号（防 iOS 聚焦自动放大） |
 
 ## 外壳与布局
 
@@ -148,6 +178,9 @@ Agent Groups Web UI 的设计 token 用 CSS 自定义属性表达。**唯一权�
 | `--page-sub-mt` | `9px` | 副标题上边距 | 标题下方 |
 | `--page-sub-size` | `13px` | 副标题字号 | 标题下方说明 |
 | `--page-sub-lh` | `1.55` | 副标题行高 | 与副标题字号成对使用 |
+| `--project-header-h` | `72px` | 项目区页头固定高度 | 项目区页头外盒（≤720 覆盖为 `60px`） |
+| `--project-header-sub-h` | `20px` | 项目区页头副标题槽高度 | 副标题行：有无说明都占位，切换页面高度不变 |
+| `--project-header-back-w` | `48px` | 项目区页头返回列宽度 | 返回列：`/projects` 留空也保留，标题左起点不横移 |
 
 ## 房间与对话
 
@@ -262,16 +295,21 @@ Agent Groups Web UI 的设计 token 用 CSS 自定义属性表达。**唯一权�
 
 | Token | 值 | 用途 | 何时用 |
 |---|---|---|---|
+| `--radius-2` | `2px` | 极小圆角 | 微型徽章、像素级细调 |
 | `--radius-xs` | `3px` | 小圆角 | 行内代码、标签 |
+| `--radius-4` | `4px` | 小圆角（4px 档） | 小标签、紧凑控件 |
 | `--radius-sm` | `5px` | 控件圆角 | 输入、小控件 |
 | `--radius-md` | `6px` | 按钮圆角 | 按钮、代码块 |
+| `--radius-7` | `7px` | 圆角（7px 档） | 紧凑气泡角、小卡片 |
 | `--radius-lg` | `8px` | 卡片圆角 | 卡片、设置控件 |
+| `--radius-9` | `9px` | 圆角（9px 档） | 紧凑面板、行内卡片 |
 | `--radius-xl` | `10px` | 面板圆角 | 面板、设置卡片 |
 | `--radius-2xl` | `12px` | 大面板圆角 | 大面板、弹窗 |
+| `--radius-14` | `14px` | 大圆角（14px 档） | 浮层、弹窗大圆角 |
 | `--radius-pill` | `999px` | 胶囊 | 状态 chip、开关 |
 | `--radius-circle` | `50%` | 圆形 | 头像、圆形图标按钮 |
 
-列表表面另有 `--list-radius`、`--list-pill-radius`、`--list-badge-radius`。当前约定：控件 6px（`--radius-md`），面板 10–12px，胶囊 999px，头像 50%。新增组件优先复用这些既有取值，不要发明新圆角体系。
+列表表面另有 `--list-radius`、`--list-pill-radius`、`--list-badge-radius`。当前约定：控件 6px（`--radius-md`），面板 10–12px，胶囊 999px，头像 50%；4px 小圆角用 `--radius-4`。新增组件优先复用这些既有取值，不要发明新圆角体系。
 
 ## 断点
 

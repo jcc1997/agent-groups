@@ -1214,3 +1214,41 @@ describe('BoardView standalone', () => {
     expect(wrapper.get('[data-testid="board-empty"]').text()).toContain('还没有内容')
   })
 })
+
+describe('docs page: phone knowledge tree default (issue #125 A-12)', () => {
+  it('starts with the knowledge tree collapsed at <=720 and expands from the restore button', async () => {
+    const original = window.matchMedia
+    try {
+      window.matchMedia = ((query: string) => ({
+        matches: query.includes('max-width: 720px'),
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      })) as unknown as typeof window.matchMedia
+      const hub = docsHub({ extraFiles: [{ path: 'docs/other.md', content: '# Other\n' }] })
+      const { wrapper } = await mountProjectPage(`/projects/proj-1/docs/${GUIDE_PATH}`, hub)
+      await flushPromises()
+      await nextTick()
+      expect(wrapper.get('.knowledge-browser').classes()).toContain('tree-closed')
+      expect(wrapper.get('.knowledge-browser').classes()).not.toContain('tree-open')
+      const restore = wrapper.get('.knowledge-browser-main [data-testid="knowledge-tree-toggle"]')
+      await restore.trigger('click')
+      await nextTick()
+      expect(wrapper.get('.knowledge-browser').classes()).toContain('tree-open')
+    } finally {
+      window.matchMedia = original
+    }
+  })
+
+  it('keeps the tree open by default at desktop widths', async () => {
+    const hub = docsHub({ extraFiles: [{ path: 'docs/other.md', content: '# Other\n' }] })
+    const { wrapper } = await mountProjectPage(`/projects/proj-1/docs/${GUIDE_PATH}`, hub)
+    await flushPromises()
+    await nextTick()
+    expect(wrapper.get('.knowledge-browser').classes()).toContain('tree-open')
+  })
+})

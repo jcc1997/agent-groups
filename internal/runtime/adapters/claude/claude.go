@@ -474,7 +474,8 @@ var fallbackPlatformTools = []string{
 	"kb_context", "kb_delete", "kb_index", "kb_read", "kb_search", "kb_write",
 	"knowledge_append", "knowledge_delete", "knowledge_list",
 	"knowledge_read", "knowledge_search", "knowledge_write",
-	"metrics_query", "no_reply", "node_list", "notice_list", "page_router",
+	"lead_time", "metrics_query", "no_reply", "node_list", "notice_list", "page_router",
+	"patrol_run_end", "patrol_run_start", "patrol_status",
 	"platform_skills_resync", "playbook_read", "playbook_update",
 	"project_create", "project_list", "project_read", "project_update",
 	"request_withdraw",
@@ -1184,37 +1185,26 @@ func parseClaudeUsage(raw json.RawMessage) map[string]any {
 			}
 			i = int64(f)
 		}
-		if i < 0 {
-			i = 0
-		}
 		return i, true
 	}
-	var input, output, cacheRead, cacheWrite int64
+	var counts adapterutil.TokenCounts
 	found := false
 	if v, ok := take("input_tokens"); ok {
-		input, found = v, true
+		counts.Input, found = v, true
 	}
 	if v, ok := take("output_tokens"); ok {
-		output, found = v, true
+		counts.Output, found = v, true
 	}
 	if v, ok := take("cache_read_input_tokens"); ok {
-		cacheRead, found = v, true
+		counts.CacheRead, found = v, true
 	}
 	if v, ok := take("cache_creation_input_tokens"); ok {
-		cacheWrite, found = v, true
+		counts.CacheWrite, found = v, true
 	}
 	if !found {
 		return nil
 	}
-	return map[string]any{
-		"input":     input,
-		"output":    output,
-		"reasoning": int64(0),
-		"cache": map[string]any{
-			"read":  cacheRead,
-			"write": cacheWrite,
-		},
-	}
+	return counts.ClampNonNegative().AsMap()
 }
 
 func (a *Adapter) handleTurnTimeout(ctx context.Context) {

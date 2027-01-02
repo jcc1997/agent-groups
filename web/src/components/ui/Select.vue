@@ -289,8 +289,8 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', onDocumentMoused
   border-radius: var(--radius-md);
   background: var(--paper);
   color: var(--ink);
-  font-size: 12.5px;
-  line-height: 1.2;
+  font-size: var(--font-size-12-5);
+  line-height: var(--line-height-1-2);
   text-align: left;
   cursor: pointer;
   transition:
@@ -340,7 +340,7 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', onDocumentMoused
   left: 0;
   z-index: var(--z-dropdown);
   display: grid;
-  gap: 1px;
+  gap: var(--space-0-25);
   min-width: 100%;
   max-height: 240px;
   margin: 0;
@@ -360,7 +360,7 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', onDocumentMoused
   padding: var(--space-1-5) var(--space-2);
   border-radius: var(--radius-sm);
   color: var(--ink-2);
-  font-size: 12.5px;
+  font-size: var(--font-size-12-5);
   white-space: nowrap;
   cursor: pointer;
 }
@@ -380,5 +380,12 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', onDocumentMoused
 .ui-select-check {
   flex: 0 0 auto;
   color: var(--copper);
+}
+/* issue #136 (<=720): the shared Select trigger matches the phone control height. */
+@media (max-width: 720px) {
+  .ui-select-trigger { height: var(--control-height); }
+  /* issue #139 (<=720): trigger + option rows use the 16px phone floor. */
+  .ui-select-trigger,
+  .ui-select-option { font-size: var(--control-font-size); }
 }
 </style>

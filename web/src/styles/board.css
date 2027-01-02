@@ -45,16 +45,16 @@
 
 .board-h2 {
   font-family: var(--serif);
-  font-size: 26px;
-  font-weight: 500;
-  line-height: 1.25;
+  font-size: var(--font-size-26);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-1-25);
   margin: var(--space-0-5) 0 var(--space-2);
 }
 
 .board-p,
 .board-li {
-  font-size: 13px;
-  line-height: 1.75;
+  font-size: var(--font-size-lg);
+  line-height: var(--line-height-1-75);
 }
 
 .board-p {
@@ -75,7 +75,7 @@
   width: 100%;
   min-width: 100%;
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: var(--font-size-md);
 }
 
 .board-table th,
@@ -88,9 +88,9 @@
 
 .board-table th {
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: var(--font-size-2xs);
   color: var(--muted);
-  font-weight: 400;
+  font-weight: var(--font-weight-regular);
 }
 
 .board-diagram {
@@ -100,14 +100,14 @@
   flex-wrap: wrap;
   border: 1px solid var(--hair);
   padding: var(--space-3);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
 }
 
 .board-node {
   border: 1px solid var(--hair-strong);
   padding: var(--space-1-5) var(--space-2-5);
   background: var(--paper);
-  font-size: 11px;
+  font-size: var(--font-size-sm);
 }
 
 .board-arrow {
@@ -125,7 +125,7 @@
 }
 
 .board-board-area .ui-page-head--board .ui-page-head__title {
-  line-height: 1.2;
+  line-height: var(--line-height-1-2);
 }
 
 .board-board-area .ui-page-head--board .ui-page-head__sub {
@@ -140,7 +140,7 @@
   min-height: 300px;
   max-height: min(520px, calc(100dvh - 160px));
   border: 1px solid var(--hair-strong);
-  border-radius: 10px;
+  border-radius: var(--radius-xl);
   background: var(--sheet-2);
   overflow: hidden;
   position: sticky;
@@ -232,7 +232,7 @@
   width: 24px;
   height: 24px;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--muted);
   cursor: grab;
@@ -245,7 +245,7 @@
   right: 0;
   top: 0;
   font-family: var(--mono);
-  font-size: 8.5px;
+  font-size: var(--font-size-8-5);
   color: var(--copper);
 }
 @media (max-width: 720px) {
@@ -264,4 +264,12 @@
   opacity: 1;
   background: var(--paper);
   box-shadow: 0 12px 32px -20px rgba(27, 26, 23, .5);
+}
+
+/* #125 M13: mobile meta font-size floor (<=720) */
+@media (max-width: 720px) {
+  .board-table th,
+  .board-node-copied {
+    font-size: 11px;
+  }
 }

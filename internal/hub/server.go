@@ -189,6 +189,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/watchdogs", s.requireBoss(http.HandlerFunc(s.handleCreateWatchdog)))
 	mux.Handle("PATCH /api/v1/watchdogs/{id}", s.requireBoss(http.HandlerFunc(s.handlePatchWatchdog)))
 	mux.Handle("DELETE /api/v1/watchdogs/{id}", s.requireBoss(http.HandlerFunc(s.handleDeleteWatchdog)))
+	// #148 automatic patrol status (requireBoss; same read model as the
+	// CoS-only patrol_status MCP tool).
+	mux.Handle("GET /api/v1/patrol/status", s.requireBoss(http.HandlerFunc(s.handlePatrolStatus)))
 	mux.Handle("GET /api/v1/events", s.requireBoss(http.HandlerFunc(s.handleEvents)))
 	mux.Handle("POST /api/v1/ui/commands/{commandId}/result", s.requireBoss(http.HandlerFunc(s.handlePageCommandResult)))
 
@@ -266,6 +269,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/dashboard/leaders", s.requireBoss(http.HandlerFunc(s.handleDashboardLeaders)))
 	mux.Handle("GET /api/v1/dashboard/series", s.requireBoss(http.HandlerFunc(s.handleDashboardSeries)))
 	mux.Handle("GET /api/v1/dashboard/pending", s.requireBoss(http.HandlerFunc(s.handleDashboardPending)))
+	// Lead time metrics read API (issue #128 T2): Boss token only.
+	mux.Handle("GET /api/v1/metrics/lead-time", s.requireBoss(http.HandlerFunc(s.handleLeadTimeMetrics)))
 
 	// Shared MCP endpoint for all runtimes (agent token, D3 §1).
 	mux.Handle("POST /mcp", s.requireAgent(http.HandlerFunc(s.handleMCP)))

@@ -392,11 +392,13 @@ func TestExecutorSeqCheckpointAcrossRestart(t *testing.T) {
 	exec2 := newExecutor(stub2, root, dataDir, "test-version", testLogger())
 	t.Cleanup(func() { _ = exec2.Close() })
 
-	snaps := exec2.Snapshot()
-	if len(snaps) != 1 || snaps[0].AgentID != "restart-seq" ||
-		snaps[0].ProcessState != nodewire.ProcessStateStopped || snaps[0].SessionID != "sess-restart-seq" ||
-		snaps[0].LastAppliedSeq != 2 {
-		t.Fatalf("snapshot after restart = %+v (want stopped, session, lastAppliedSeq=2)", snaps)
+	// V2: a detached state.json entry is not reported in snapshots/digests until
+	// hub.agent.start revives it.
+	if snaps := exec2.Snapshot(); len(snaps) != 0 {
+		t.Fatalf("snapshot after restart = %+v, want no detached entries", snaps)
+	}
+	if digest := exec2.HealthDigest(); len(digest) != 0 {
+		t.Fatalf("health digest after restart = %+v, want no detached entries", digest)
 	}
 
 	// Ack-loss replay of seq 2 after restart: success ack from state, no
@@ -443,6 +445,13 @@ func TestExecutorSeqCheckpointAcrossRestart(t *testing.T) {
 	}
 	if len(spawnSessions) != 1 || spawnSessions[0] != "sess-restart-seq" {
 		t.Fatalf("Spawn after restart sessions = %v, want [sess-restart-seq]", spawnSessions)
+	}
+	// After revive the entry is locally present again and still carries the
+	// persisted lastAppliedSeq.
+	if snap, ok := snapshotFor(exec2, "restart-seq"); !ok ||
+		snap.ProcessState != nodewire.ProcessStateActive ||
+		snap.SessionID != "sess-restart-seq" || snap.LastAppliedSeq != 2 {
+		t.Fatalf("snapshot after revive = %+v (ok=%v)", snap, ok)
 	}
 	ok3 := dispatchAck(t, exec2, deliverFrame("dlv-rs-3b", "restart-seq", "three", "followup", 3))
 	if ok3.ErrorCode != "" || ok3.Seq != 3 || ok3.AppliedMode != "followup" || ok3.ProcessState != nodewire.ProcessStateActive {
@@ -509,13 +518,9 @@ func TestRunWSHelloAndSnapshotCarryLastAppliedSeq(t *testing.T) {
 	}()
 
 	hello := hub.waitHello(t)
-	if len(hello.Agents) != 1 {
-		t.Fatalf("hello.Agents = %+v", hello.Agents)
-	}
-	got := hello.Agents[0]
-	if got.AgentID != agentID || got.ProcessState != nodewire.ProcessStateStopped ||
-		got.SessionID != "sess-seq-ws" || got.LastAppliedSeq != 5 {
-		t.Fatalf("hello.Agents after restart = %+v (want stopped, session, lastAppliedSeq=5)", got)
+	// V2: the detached state.json entry is not reported before it is started.
+	if len(hello.Agents) != 0 {
+		t.Fatalf("hello.Agents = %+v, want no detached state.json entry before start", hello.Agents)
 	}
 
 	// Start revives the persisted entry (session fallback), then seq 6 applies.
@@ -529,6 +534,12 @@ func TestRunWSHelloAndSnapshotCarryLastAppliedSeq(t *testing.T) {
 	if sack.ErrorCode != "" || sack.ProcessState != nodewire.ProcessStateActive || sack.SessionID != "sess-seq-ws" {
 		t.Fatalf("start ack = %+v", sack)
 	}
+	// Once started, the entry is reported again and still carries the persisted
+	// lastAppliedSeq checkpoint.
+	waitLatestSnapshot(t, hub, 8*time.Second, "snapshot lastAppliedSeq=5", func(s nodewire.Snapshot) bool {
+		e, ok := snapshotEntry(s, agentID)
+		return ok && e.LastAppliedSeq == 5
+	})
 
 	deliver6 := nodewire.AgentDeliver{
 		CommandID: "dlv-ws-seq-6", DeliveryID: "dlv-ws-seq-6", AgentID: agentID, Seq: 6, Text: "six", Mode: "followup",
