@@ -1426,3 +1426,12 @@
   .settings-shell .btn-sm { min-height: var(--control-height); }
   .settings-shell .icon-btn { width: var(--control-height); height: var(--control-height); }
 }
+
+/* issue #139 (<=720): settings keeps its underline controls, but their type
+   and native option rows get the 16px mobile floor (no iOS focus zoom). */
+@media (max-width: 720px) {
+  .settings-shell .input,
+  .settings-shell .select,
+  .settings-shell .textarea,
+  .settings-shell .select option { font-size: var(--control-font-size); }
+}
