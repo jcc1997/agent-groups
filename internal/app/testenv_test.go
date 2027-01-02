@@ -46,7 +46,8 @@ import (
 // #70 T3 adds watchdog_create/list/update/cancel (+4) = 84.
 // issue 54 compact adds agent_compact/worker_compact/agent_request_compact (+3) = 89.
 // #128 T2 adds lead_time (CoS-only read-only lead time metrics tool, +1) = 90.
-const wantToolCount = 90
+// #148 T3 adds patrol_status/patrol_run_start/patrol_run_end (+3) = 93.
+const wantToolCount = 93
 
 // fakeRuntime implements runtime.Port for application-layer tests.
 type fakeRuntime struct {

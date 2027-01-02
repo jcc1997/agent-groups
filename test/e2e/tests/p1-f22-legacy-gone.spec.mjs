@@ -177,7 +177,7 @@ test('P1 F22 legacy is gone: every page, all role tool lists and old addresses s
       const tools = rpc.result?.tools;
       expect(Array.isArray(tools), `${role} tools/list tools`).toBe(true);
       const names = tools.map((tool) => tool.name);
-      expect(names.length, `${role} tool count`).toBe(90);
+      expect(names.length, `${role} tool count`).toBe(93);
       expect(new Set(names).size, `${role} tool names unique`).toBe(names.length);
 
       for (const legacy of LEGACY_TOOL_NAMES) {
@@ -187,7 +187,7 @@ test('P1 F22 legacy is gone: every page, all role tool lists and old addresses s
         names.filter((name) => /^(?:meeting|acceptance)(?:_|$)|secretary/i.test(name)),
         `${role} legacy tool names`,
       ).toEqual([]);
-      for (const current of ['whoami', 'room_say', 'page_router', 'issue_create', 'board_edit', 'work_overview', 'hub_search', 'lead_time']) {
+      for (const current of ['whoami', 'room_say', 'page_router', 'issue_create', 'board_edit', 'work_overview', 'hub_search', 'lead_time', 'patrol_status', 'patrol_run_start', 'patrol_run_end']) {
         expect(names, `${role} tools/list missing ${current}`).toContain(current);
       }
       namesByRole[role] = [...names].sort();
