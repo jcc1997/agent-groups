@@ -128,6 +128,12 @@ func computeChannelHealth(agent shared.Agent, proj nodeAgentProjection, hasProj 
 		Outbound: channelUnknown,
 		Overall:  healthUnknown,
 	}
+	// Single turn/freshness query for the broker projection (process state and
+	// last successful-ack time); zero when this agent has no projection.
+	projQ := NodeTurnQuery{}
+	if hasProj {
+		projQ = proj.Query()
+	}
 
 	// Latest inbound positive evidence timestamp (heartbeat and/or digest).
 	if in := latestTime(ev.LastHeartbeatAt, ev.LastDigestAt); !in.IsZero() {
@@ -136,7 +142,7 @@ func computeChannelHealth(agent shared.Agent, proj nodeAgentProjection, hasProj 
 	// Latest outbound positive evidence: last successful command ack or pong;
 	// if neither has been observed on this connection, fall back to the last
 	// digest time (the node proved it processed a Hub request).
-	out := latestTime(proj.LastAckedAt, ev.LastPongAt)
+	out := latestTime(projQ.FreshAt, ev.LastPongAt)
 	if out.IsZero() {
 		out = ev.LastDigestAt
 	}
@@ -176,9 +182,10 @@ func computeChannelHealth(agent shared.Agent, proj nodeAgentProjection, hasProj 
 	}
 
 	digest, hasEntry := ev.Digest[agent.ID]
+	digestQ := DigestTurnQuery(digest)
 	digestState := ""
 	if hasEntry {
-		digestState = strings.TrimSpace(digest.ProcessState)
+		digestState = digestQ.ProcessState
 	}
 
 	// 3) Inbound (agent → Hub): a digest entry with a process state is proof
@@ -188,7 +195,7 @@ func computeChannelHealth(agent shared.Agent, proj nodeAgentProjection, hasProj 
 	inbound := channelOK
 	inboundReason := ""
 	if hasEntry && digestState != "" {
-		if digest.TurnActive && digestSilent(digest.LastEventAt, now) {
+		if digestQ.Active && digestSilent(digest.LastEventAt, now) {
 			inbound = channelDown
 			inboundReason = reasonAgentSilent
 		}
@@ -208,7 +215,7 @@ func computeChannelHealth(agent shared.Agent, proj nodeAgentProjection, hasProj 
 	state := digestState
 	queueFull := hasEntry && digest.QueueFull
 	if state == "" && hasProj {
-		state = strings.TrimSpace(proj.ProcessState)
+		state = projQ.ProcessState
 	}
 	wakeable := isWakeableDBStatus(agent.Status)
 	outbound := channelUnknown
