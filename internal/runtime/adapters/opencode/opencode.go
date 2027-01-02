@@ -134,7 +134,25 @@ const (
 	sessionCreateTimeout = 20 * time.Second
 	interruptHTTPTimeout = 5 * time.Second
 	permissionTimeout    = 8 * time.Second
+
+	// compactStartTimeout bounds POST /api/session/{id}/compact. Compaction
+	// itself then runs asynchronously until session.compaction.ended/failed.
+	compactStartTimeout = 15 * time.Second
 )
+
+// compactTimeout bounds how long the adapter waits for session.compaction.ended
+// (or .failed) after POST /api/session/{id}/compact was accepted. A variable
+// only so tests can shorten it; production waits generously since compaction
+// is a summarisation model call (#146).
+var compactTimeout = 3 * time.Minute
+
+// SetCompactTimeoutForTest lowers the compaction completion timeout for tests
+// and returns the previous value.
+func SetCompactTimeoutForTest(limit time.Duration) time.Duration {
+	old := compactTimeout
+	compactTimeout = limit
+	return old
+}
 
 // Config is the adapter config document: the D2 §4 base fields plus OpenCode
 // specific optional extensions.
@@ -359,6 +377,14 @@ type promptResult struct {
 	err  error
 }
 
+// compactResult is the outcome of the POST /api/session/{id}/compact call.
+// seq matches the compaction request it belongs to so a late result from an
+// already-timed-out request can never resolve a newer one.
+type compactResult struct {
+	seq int64
+	err error
+}
+
 // pendingPrompt tracks one in-flight prompt HTTP call. gen is the loop-side
 // guard: a result whose pendingPrompt is gone (cancelled/stopped) or whose gen
 // no longer matches is stale and ignored, so a late response can never start
@@ -424,6 +450,8 @@ type Adapter struct {
 	forceEnd         chan string
 	interruptResults chan interruptResult
 	promptResults    chan promptResult
+	compactResults   chan compactResult
+	compactTimeouts  chan int64
 	stopCh           chan struct{}
 	stopOnce         sync.Once
 	cleanupOnce      sync.Once
@@ -452,6 +480,14 @@ type Adapter struct {
 	// timeout or cancel (see turnState.awaitingExecutionStart).
 	staleProgressBarrier bool
 	cancelTimer          *time.Timer
+
+	// Compact (#146): at most one in-flight session compaction. compactPending
+	// marks that POST /api/session/{id}/compact was accepted and we still owe
+	// the hub a compact_result; compactSeq invalidates stale results/timers.
+	compactPending bool
+	compactReqID   string
+	compactSeq     int64
+	compactTimer   *time.Timer
 
 	ready    bool
 	finished bool
@@ -499,6 +535,8 @@ func New(cfg Config) (*Adapter, error) {
 		forceEnd:         make(chan string, 1),
 		interruptResults: make(chan interruptResult, 8),
 		promptResults:    make(chan promptResult, 32),
+		compactResults:   make(chan compactResult, 4),
+		compactTimeouts:  make(chan int64, 4),
 		stopCh:           make(chan struct{}),
 		rootCtx:          rootCtx,
 		rootCancel:       rootCancel,
@@ -1299,6 +1337,10 @@ func (a *Adapter) loop(ctx context.Context) {
 			a.onInterruptResult(res)
 		case res := <-a.promptResults:
 			a.onPromptResult(res)
+		case res := <-a.compactResults:
+			a.onCompactResult(res)
+		case seq := <-a.compactTimeouts:
+			a.onCompactTimeout(seq)
 		case <-ctx.Done():
 			a.shutdown()
 			return
@@ -1315,6 +1357,8 @@ func (a *Adapter) handleInbound(in adapterproto.Inbound) {
 		a.handleSend(in)
 	case "cancel", "interrupt":
 		a.handleCancel(in)
+	case "compact":
+		a.handleCompact(in)
 	case "stop":
 		a.shutdown()
 	default:
@@ -1418,6 +1462,141 @@ func (a *Adapter) onTurnTimeout() {
 	t.timedOut = true
 	a.turns.StopTurnTimer()
 	a.requestInterrupt(engTurn.RequestID)
+}
+
+// ---------------------------------------------------------------------------
+// compaction (#146)
+// ---------------------------------------------------------------------------
+
+// handleCompact triggers one OpenCode session compaction (POST
+// /api/session/{id}/compact) and answers the hub only after
+// session.compaction.ended confirms completion. It never fakes success:
+// missing session, an active turn, an already running compaction, a rejected
+// compact request and a missing completion notification all produce an
+// explicit compact_result error. The session itself is never reset/deleted.
+func (a *Adapter) handleCompact(in adapterproto.Inbound) {
+	if strings.TrimSpace(in.RequestID) == "" {
+		in.RequestID = a.nextID("compact")
+	}
+	if a.sessionID == "" {
+		a.emit.CompactResult(in.RequestID, false, "NO_SESSION", "opencode session is not ready yet")
+		return
+	}
+	if a.turns != nil && a.turns.ActiveTurn() != nil {
+		a.emit.CompactResult(in.RequestID, false, "TURN_ACTIVE", "cannot compact while a turn is active")
+		return
+	}
+	if a.compactPending {
+		a.emit.CompactResult(in.RequestID, false, "COMPACT_IN_PROGRESS", "a compaction is already running for this session")
+		return
+	}
+	a.compactPending = true
+	a.compactReqID = in.RequestID
+	a.compactSeq++
+	seq := a.compactSeq
+	sid := a.sessionID
+	a.bgWG.Add(1)
+	go func() {
+		defer a.bgWG.Done()
+		ctx, cancel := context.WithTimeout(a.rootCtx, compactStartTimeout)
+		defer cancel()
+		// v2: POST /api/session/{sessionID}/compact, body {} — queues a
+		// compaction message ("Session.Inbox.Compaction") and starts the
+		// summarisation; completion is reported over SSE.
+		_, _, err := a.doJSON(ctx, http.MethodPost, "/api/session/"+url.PathEscape(sid)+"/compact", map[string]any{}, compactStartTimeout)
+		select {
+		case a.compactResults <- compactResult{seq: seq, err: err}:
+		case <-a.stopCh:
+		}
+	}()
+}
+
+// onCompactResult handles the POST /compact outcome: a rejected request fails
+// the hub's compact_result immediately; an accepted one arms the completion
+// timer (session.compaction.ended/failed resolves it first when it arrives).
+func (a *Adapter) onCompactResult(res compactResult) {
+	if a.finished || !a.compactPending || a.compactSeq != res.seq {
+		return
+	}
+	if res.err != nil {
+		reqID := a.compactReqID
+		a.clearCompact()
+		a.emit.CompactResult(reqID, false, "COMPACT_START_FAILED", "opencode session compact failed: "+a.sanitize(res.err.Error()))
+		return
+	}
+	a.armCompactTimeout(res.seq)
+}
+
+// armCompactTimeout bounds the wait for the compaction completion event so a
+// lost event can never leave the hub hanging.
+func (a *Adapter) armCompactTimeout(seq int64) {
+	if a.compactTimer != nil {
+		a.compactTimer.Stop()
+	}
+	a.compactTimer = time.AfterFunc(compactTimeout, func() {
+		select {
+		case a.compactTimeouts <- seq:
+		case <-a.stopCh:
+		}
+	})
+}
+
+// onCompactTimeout answers an explicit COMPACT_TIMEOUT when OpenCode never
+// reported session.compaction.ended/failed in time.
+func (a *Adapter) onCompactTimeout(seq int64) {
+	if a.finished || !a.compactPending || a.compactSeq != seq {
+		return
+	}
+	reqID := a.compactReqID
+	a.clearCompact()
+	a.emit.CompactResult(reqID, false, "COMPACT_TIMEOUT",
+		fmt.Sprintf("opencode did not report session.compaction.ended within %s", compactTimeout))
+}
+
+// completeCompact resolves the in-flight compaction when OpenCode reports
+// session.compaction.ended/messages.completed for this session. A completion
+// with no compaction in flight (e.g. an auto-compaction triggered by the
+// server itself) is ignored.
+func (a *Adapter) completeCompact(source string) {
+	if !a.compactPending {
+		a.logf("ignoring %s (no compaction in flight)", source)
+		return
+	}
+	reqID := a.compactReqID
+	a.clearCompact()
+	a.emit.CompactResult(reqID, true, "", "")
+}
+
+// failCompact answers the in-flight compaction with an explicit error when
+// OpenCode reports session.compaction.failed.
+func (a *Adapter) failCompact(source string, err *opencodeError) {
+	if !a.compactPending {
+		a.logf("ignoring %s (no compaction in flight)", source)
+		return
+	}
+	reqID := a.compactReqID
+	a.clearCompact()
+	message := "opencode compaction failed"
+	if err != nil {
+		if err.Message != "" {
+			message += ": " + err.Message
+		} else if err.Type != "" {
+			message += ": " + err.Type
+		}
+	}
+	a.emit.CompactResult(reqID, false, "COMPACT_FAILED", a.sanitize(message))
+}
+
+// clearCompact drops the in-flight compaction bookkeeping and invalidates any
+// pending timer/result for it.
+func (a *Adapter) clearCompact() {
+	if a.compactTimer != nil {
+		a.compactTimer.Stop()
+		a.compactTimer = nil
+	}
+	a.compactPending = false
+	a.compactReqID = ""
+	a.compactSeq++
 }
 
 // noteTurnProgress resets the active turn's idle timer when ev is meaningful
@@ -2239,9 +2418,48 @@ func (a *Adapter) handleEvent(ev opencodeEvent) {
 	case "permission.asked":
 		a.handlePermissionAsked(ev)
 
+	// #146: session compaction (POST /api/session/{id}/compact). Only events of
+	// this adapter's session count; the completion events resolve the in-flight
+	// compact_result.
+	case "session.compaction.started":
+		if !a.eventForSession(ev) {
+			return
+		}
+		if a.compactPending {
+			// The summarisation actually began: restart the completion window
+			// from here so queue time before the start does not count.
+			a.armCompactTimeout(a.compactSeq)
+			a.logf("compaction started")
+		}
+
+	case "session.compaction.delta":
+		// Streaming summary text: progress only, no hub event.
+
+	case "session.compaction.ended":
+		if !a.eventForSession(ev) {
+			return
+		}
+		a.completeCompact("session.compaction.ended")
+
+	case "session.compaction.failed":
+		if !a.eventForSession(ev) {
+			return
+		}
+		var d compactionFailedEvent
+		_ = json.Unmarshal(ev.Data, &d)
+		a.failCompact("session.compaction.failed", &d.Error)
+
 	default:
 		a.logf("unhandled opencode event type=%q", ev.Type)
 	}
+}
+
+// compactionFailedEvent is the v2 session.compaction.failed payload: it
+// carries the same structured error shape as session.execution.failed.
+type compactionFailedEvent struct {
+	SessionID string        `json:"sessionID"`
+	Reason    string        `json:"reason"`
+	Error     opencodeError `json:"error"`
 }
 
 // opencodeError is the structured error carried by execution/step/tool events

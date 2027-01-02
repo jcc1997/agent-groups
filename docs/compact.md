@@ -33,7 +33,20 @@ compact 只压缩 Agent 当前的 runtime 会话上下文：不动 task / issue 
 - 完成/失败给发起者一条 `agent.compact` durable notice；Boss 在 CoS Chat 看到系统消息反馈。
 - 相关 audit：`agent.compact_requested` / `agent.compact_queued` / `agent.compact_running` / `agent.compact_done` / `agent.compact_failed`；Boss 命令另记 `agent.compact_command`。
 
-## 现状支持范围
+## 支持矩阵
 
-- **codex**：已接通（`thread/compact/start` + `thread/compacted`）；in-process 与 node 模式（`hub.agent.compact` 控制帧）都支持。
-- **claude / opencode / pi / dsh**：明确返回 `unsupported`（intent 进入 `failed`，reason=`unsupported`）。
+「接通」指 `internal/runtime/supervisor.go` 的 `compact()`（:865）有该 runtime 的分支、adapter（或 DSH plugin）能把 `compact` 走到底并回 `CompactResult`；没接通的一律明确返回 `unsupported`（intent 进入 `failed`，reason=`unsupported`），不假装成功。
+
+| runtime | 当前状态 | 结论与依据 |
+|---|---|---|
+| **codex** | 已接通 | 原生可：`thread/compact/start` + `thread/compacted`，adapter `handleCompact`（`internal/runtime/adapters/codex/codex.go:1115`），`supervisor.compact()` 的 `codex` 分支；in-process 与 node 模式（`hub.agent.compact` 控制帧）都支持 |
+| **opencode** | 已接通 | 原生可：opencode v2.6.0 `POST /api/session/{sessionID}/compact` → SSE `session.compaction.ended/failed`（`GET /api/experimental/session/{id}/context/usage` 的 `compacted/compactionCount` 可证）；adapter `handleCompact`（`internal/runtime/adapters/opencode/opencode.go`），`supervisor.compact()` 的 `opencode` 分支；in-process 与 node 模式（`hub.agent.compact` 控制帧）都支持；真实 v2.6.0 测试 `OPENCODE_REAL_TEST=1`（`compacted=true compactionCount=1`） |
+| **claude** | 未接通（返回 `unsupported`） | 原生可：Claude Agent SDK 文档「Commands in Agent SDK sessions → Compact history with /compact」——把 `/compact` 作为用户消息发给 `-p --input-format stream-json` 会话即可压缩，完成时收到 `system/compact_boundary`（`compact_metadata.trigger/pre_tokens/post_tokens`）；Claude Code 2.1.358 实测：`/compact` → `system/status{status:"compacting"}` → `system/status{compact_result:"success"}` + `compact_boundary`（`pre_tokens` 17731 → `post_tokens` 7942），压缩后下一轮仍答出之前上下文；`claude --help` 没有 compact 子命令 |
+| **pi** | 未接通（返回 `unsupported`） | 原生可：pi 1.6.0 RPC（`pi --mode rpc`）有 `{"type":"compact"}` 命令（安装包 `docs/rpc-commands.md` 的「Compaction → compact」），返回 `{type:"response", command:"compact", success, data:{summary, firstKeptEntryId, tokensBefore, estimatedTokensAfter, usage}}`，事件 `compaction_start`/`compaction_end`；实测 1.6.0：`tokensBefore` 10399 → `estimatedTokensAfter` 9833，压缩后下一轮仍答出之前上下文；`pi --help` 没有 compact 选项/子命令 |
+| **dsh** | 未接通（返回 `unsupported`） | 原生可（DSH 侧）：`@deepseek-ai/dsh-compaction` 的 `CompactionEngine.compactNow(agent, signal, sourceCommandId?)`（`dsh-compaction/src/index.ts:162`），用户面 `/compact` 由 `@deepseek-ai/dsh-command-compact` 注册（`dsh-command-compact/src/index.ts`）；AG 的 `ag` profile（`@deepseek-ai/dsh-base`）默认挂载 `commands` / `compaction-basic` / `command-compact`（`dsh --profile ag --dump-config` 可见）。但 AG 的 DSH 控制面插件 `plugins/dsh` 只处理 `deliver`/`cancel` 帧（协议表见 `plugins/dsh/README.md`），没有 command adapter，hub 侧调不到 `/compact` |
+
+**未接通 runtime 的接入方案与代价**（本 task 不改代码，建议作为后续 task）：
+
+- **claude**：claude adapter 处理 inbound `compact` → 往现有 stream-json 进程写一条 `/compact` 用户消息 → 等 `system/compact_boundary`（或 `system/status{compact_result:"failed"}` 带 `compact_error`）→ 回 `CompactResult`；`supervisor.compact()` 加 `claude` 分支。要处理「回合进行中不压」（现行 adapter 的 inbound switch 只有 `send`/`stop`/`cancel`，`internal/runtime/adapters/claude/claude.go:956`），以及用户消息字面量正好是 `/compact` 时 CLI 会当成命令的歧义。
+- **pi**：pi adapter 处理 inbound `compact` → 走现有 `request()` 发 RPC `{"type":"compact"}` → 用 `response` 的 `success`/`data`（或 `compaction_end.errorMessage`）回 `CompactResult`；`supervisor.compact()` 加 `pi` 分支（现行 inbound switch 见 `internal/runtime/adapters/pi/pi.go:1033`）。纯 RPC，代价最小。
+- **dsh**：hub→plugin 协议加 `compact {requestId}` 帧 + `compact_result`；插件 `inject` 增加 `compaction`，收到后调 `ctx.compaction.compactNow(agent, signal, commandId)`（`null`=没有可压缩历史；`ManualCompactionError` 的 `busy`/`cancelled`/`changed`/`summary`/`commit`/`persistence` 映射成失败原因）；hub 侧照 `cancelDSH`（`internal/runtime/dsh.go:273`）的 requestId 模式加 `compactDSH`，`supervisor.compact()` 加 `dsh` 分支。改动面最大（协议 + 插件 + hub + fake host 测试）。
