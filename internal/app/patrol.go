@@ -105,6 +105,10 @@ func (a *App) patrolLastTick() string {
 // patrol.reminder Notice per target agent, one patrol.remind audit per finding
 // and the patrol_state dedupe rows. It never continues, retries, reassigns or
 // edits anything. Tests call it directly with a fixed now.
+//
+// now is expected in the caller's own Location (the loop passes time.Now()):
+// the quiet window is local time and is evaluated in that Location before now
+// is converted to UTC for all timestamp comparisons and writes.
 func (a *App) runPatrolTick(ctx context.Context, now time.Time) error {
 	localNow := now
 	now = now.UTC()

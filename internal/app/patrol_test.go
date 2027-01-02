@@ -575,6 +575,54 @@ func TestPatrolDisabledWritesNothing(t *testing.T) {
 	}
 }
 
+// TestPatrolLoopPassesLocalTime: patrolLoop hands runPatrolTick a time that
+// keeps its local Location, so quiet_window (local HH:MM-HH:MM) is judged in
+// local time rather than UTC.
+func TestPatrolLoopPassesLocalTime(t *testing.T) {
+	f := newWorkDecisionEnv(t)
+	patrolPatchConfig(t, f.e, map[string]any{
+		"intervalSeconds": 1, "quietWindow": "23:00-23:30", "readyAfterSeconds": 60,
+	})
+	// 23:10 in UTC+8 is 15:10 UTC: inside the local quiet window, outside it
+	// if the loop wrongly passed a UTC clock.
+	zone := time.FixedZone("UTC+8", 8*3600)
+	localNow := time.Date(2026, 1, 2, 23, 10, 0, 0, zone)
+	patrolSetStatus(t, f.e, f.leader, shared.AgentIdle, localNow.Add(-time.Hour))
+	f.seedIssue(f.p1, f.leader, "Ready issue", func(is *shared.Issue) {
+		is.Status = shared.IssueReady
+		is.CreatedAt = localNow.Add(-2 * time.Hour).Format(time.RFC3339)
+		is.UpdatedAt = localNow.Add(-time.Hour).Format(time.RFC3339)
+	})
+	prev := patrolNow
+	patrolNow = func() time.Time { return localNow }
+	t.Cleanup(func() { patrolNow = prev })
+
+	loopCtx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f.e.app.patrolLoop(loopCtx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+
+	deadline := time.Now().Add(10 * time.Second)
+	for f.e.app.patrolLastTick() == "" && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if got, want := f.e.app.patrolLastTick(), localNow.UTC().Format(time.RFC3339); got != want {
+		t.Fatalf("loop lastTickAt = %q, want %q", got, want)
+	}
+	if got := len(patrolNoticesOf(t, f.e, f.leader)); got != 0 {
+		t.Fatalf("quiet-window loop notices = %d, want 0 (local quiet window must mute the loop)", got)
+	}
+	if got := len(patrolStates(t, f.e)); got != 0 {
+		t.Fatalf("quiet-window loop states = %d, want 0", got)
+	}
+}
+
 // TestPatrolEmptyHubIsSilent: nothing to patrol means no notice, audit or
 // state at all.
 func TestPatrolEmptyHubIsSilent(t *testing.T) {
@@ -821,7 +869,18 @@ func TestPatrolNoticeBacklogSelfTarget(t *testing.T) {
 	})
 	now := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
 	patrolSetStatus(t, f.e, f.leader, shared.AgentIdle, now.Add(-time.Hour))
-	patrolSetStatus(t, f.e, f.niuma, shared.AgentIdle, now.Add(-time.Hour))
+	// A bare seeded agent with no room/delivery activity: nothing will push to
+	// it, so its pending notices stay pending (a delivery push would mark the
+	// whole inbox delivered and make the backlog flaky).
+	backlogAgent := "ag_patrol_backlog"
+	if err := f.e.store.CreateAgent(f.ctx, shared.Agent{
+		ID: backlogAgent, Role: shared.RoleNiuma, Name: "Backlog Niuma", LeaderID: f.leader,
+		Status: shared.AgentIdle, Runtime: shared.RuntimeDSH,
+		CreatedAt: now.Add(-time.Hour).Format(time.RFC3339),
+		UpdatedAt: now.Add(-time.Hour).Format(time.RFC3339),
+	}, "{}"); err != nil {
+		t.Fatalf("seed backlog agent: %v", err)
+	}
 	seq := 0
 	insert := func(agentID, kind string, at time.Time) {
 		t.Helper()
@@ -840,31 +899,31 @@ func TestPatrolNoticeBacklogSelfTarget(t *testing.T) {
 		}
 	}
 	// The leader holds patrol.reminder notices only (they never count); the
-	// niuma holds two other notices, below the threshold of 3.
+	// backlog agent holds two other notices, below the threshold of 3.
 	insert(f.leader, noticeKindPatrolReminder, now.Add(-2*time.Hour))
 	insert(f.leader, noticeKindPatrolReminder, now.Add(-2*time.Hour))
-	insert(f.niuma, shared.NoticeKindWatchdogFired, now.Add(-2*time.Hour))
-	insert(f.niuma, shared.NoticeKindWatchdogFired, now.Add(-time.Hour))
+	insert(backlogAgent, shared.NoticeKindWatchdogFired, now.Add(-2*time.Hour))
+	insert(backlogAgent, shared.NoticeKindWatchdogFired, now.Add(-time.Hour))
 
 	patrolTick(t, f.e, now)
-	if got := len(patrolNoticesOf(t, f.e, f.niuma)); got != 0 {
+	if got := len(patrolNoticesOf(t, f.e, backlogAgent)); got != 0 {
 		t.Fatalf("backlog below threshold notices = %d, want 0", got)
 	}
 
 	// One more non-patrol notice reaches the threshold and the oldest is
 	// overdue -> the agent is reminded directly.
-	insert(f.niuma, shared.NoticeKindWatchdogFired, now.Add(-time.Hour))
+	insert(backlogAgent, shared.NoticeKindWatchdogFired, now.Add(-time.Hour))
 	patrolTick(t, f.e, now)
-	notices := patrolNoticesOf(t, f.e, f.niuma)
+	notices := patrolNoticesOf(t, f.e, backlogAgent)
 	if len(notices) != 1 {
 		t.Fatalf("backlog notices = %d, want 1", len(notices))
 	}
 	items := patrolPayloadItems(t, patrolPayload(t, notices[0]))
-	if len(items) != 1 || items[0]["rule"] != work.PatrolRuleNoticeBacklog || items[0]["agentId"] != f.niuma {
+	if len(items) != 1 || items[0]["rule"] != work.PatrolRuleNoticeBacklog || items[0]["agentId"] != backlogAgent {
 		t.Fatalf("backlog items = %v", items)
 	}
 	st := patrolStates(t, f.e)
-	if len(st) != 1 || st[0].TargetAgentID != f.niuma {
-		t.Fatalf("backlog state = %+v, want target niuma itself", st)
+	if len(st) != 1 || st[0].TargetAgentID != backlogAgent {
+		t.Fatalf("backlog state = %+v, want target agent itself", st)
 	}
 }

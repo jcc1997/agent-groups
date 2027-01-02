@@ -9,6 +9,12 @@ import (
 // patrol.interval_seconds unset.
 const defaultPatrolInterval = 300 * time.Second
 
+// patrolNow is the clock the loop hands to runPatrolTick. It keeps the local
+// Location (time.Now(), never .UTC()): quiet_window is documented as local
+// HH:MM-HH:MM and runPatrolTick evaluates it in the caller's Location before
+// converting to UTC for timestamp math. Tests swap this to pin the clock.
+var patrolNow = time.Now
+
 // patrolInterval reads the patrol cadence from config.toml, falling back to
 // defaultPatrolInterval.
 func (a *App) patrolInterval() time.Duration {
@@ -38,7 +44,7 @@ func (a *App) patrolLoop(ctx context.Context) {
 			timer.Stop()
 			return
 		case <-timer.C:
-			if err := a.runPatrolTick(ctx, time.Now().UTC()); err != nil && ctx.Err() == nil {
+			if err := a.runPatrolTick(ctx, patrolNow()); err != nil && ctx.Err() == nil {
 				a.log.Warn("patrol tick failed", "error", err)
 			}
 		}
